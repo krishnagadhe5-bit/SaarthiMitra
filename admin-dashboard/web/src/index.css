@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Segoe UI", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+
+  /* Admin accent — deliberately distinct from the public website's palette. */
+  --color-accent-50: #eef4ff;
+  --color-accent-100: #dbe7ff;
+  --color-accent-500: #2f6fe4;
+  --color-accent-600: #1f5bd0;
+  --color-accent-700: #1a4aab;
+
+  /* Chart tokens (validated reference palette, light mode) */
+  --color-series-1: #257de0;
+  --color-series-2: #f47230;
+  --color-chart-grid: #e7e7e7;
+  --color-chart-axis: #c2c2c2;
+  --color-chart-ink: #666666;
+
+  --animate-fade-in: fade-in 160ms ease-out;
+  --animate-slide-up: slide-up 180ms ease-out;
+  --animate-slide-in-left: slide-in-left 200ms ease-out;
+}
+
+@keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes slide-up { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+@keyframes slide-in-left { from { transform: translateX(-100%) } to { transform: none } }
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; }
+  body { @apply bg-slate-50 text-slate-900 text-sm; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-accent-500; }
+  ::selection { @apply bg-accent-100; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+}
+
+.tabular { font-variant-numeric: tabular-nums; }

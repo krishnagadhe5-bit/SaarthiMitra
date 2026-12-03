@@ -1,0 +1,92 @@
+import express from 'express';
+import { existsSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getDb } from './db/index.js';
+import { loadSession, csrfGuard, passwordChangeGate } from './lib/session.js';
+import { HttpError } from './lib/http.js';
+import authRoutes from './routes/auth.js';
+import dashboardRoutes from './routes/dashboard.js';
+import userRoutes from './routes/users.js';
+import mechanicRoutes from './routes/mechanics.js';
+import requestRoutes from './routes/requests.js';
+import metaRoutes from './routes/meta.js';
+import trackingRoutes from './routes/tracking.js';
+import supportRoutes from './routes/support.js';
+import reviewRoutes from './routes/reviews.js';
+import notificationRoutes from './routes/notifications.js';
+import staffRoutes from './routes/staff.js';
+import settingsRoutes from './routes/settings.js';
+import accountRoutes from './routes/account.js';
+import auditRoutes from './routes/audit.js';
+import financeRoutes from './routes/finance.js';
+import kbRoutes from './routes/kb.js';
+import reportRoutes from './routes/reports.js';
+import { analyticsRouter as aiRoutes, ingestRouter } from './routes/ai.js';
+
+export function createApp() {
+  getDb(); // open + migrate on startup
+  const app = express();
+  app.disable('x-powered-by');
+  if (process.env.SM_TRUST_PROXY) app.set('trust proxy', process.env.SM_TRUST_PROXY);
+
+  app.use((_req, res, next) => {
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'same-origin',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+    });
+    next();
+  });
+
+  const api = express.Router();
+  api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+  api.use(express.json({ limit: '1mb' }));
+  // Machine-to-machine endpoints: bearer API keys only, no cookies, so no CSRF exposure.
+  api.use('/integrations', ingestRouter);
+  api.use(loadSession);
+  api.use(csrfGuard);
+  api.use(passwordChangeGate);
+  api.get('/health', (_req, res) => res.json({ ok: true }));
+  api.use('/auth', authRoutes);
+  api.use('/', metaRoutes);
+  api.use('/dashboard', dashboardRoutes);
+  api.use('/users', userRoutes);
+  api.use('/mechanics', mechanicRoutes);
+  api.use('/requests', requestRoutes);
+  api.use('/tracking', trackingRoutes);
+  api.use('/support', supportRoutes);
+  api.use('/reviews', reviewRoutes);
+  api.use('/notifications', notificationRoutes);
+  api.use('/staff', staffRoutes);
+  api.use('/settings', settingsRoutes);
+  api.use('/account', accountRoutes);
+  api.use('/audit', auditRoutes);
+  api.use('/finance', financeRoutes);
+  api.use('/kb', kbRoutes);
+  api.use('/reports', reportRoutes);
+  api.use('/ai', aiRoutes);
+  api.use((_req, _res, next) => next(new HttpError(404, 'API route not found.', 'not_found')));
+  app.use('/api', api);
+
+  // In production the server also serves the built admin frontend.
+  const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../../web/dist');
+  if (existsSync(dist)) {
+    app.use(express.static(dist, { index: false, maxAge: '1h' }));
+    app.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile(resolve(dist, 'index.html')));
+  }
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, _next) => {
+    if (err?.type === 'entity.parse.failed') err = new HttpError(400, 'Malformed JSON body.', 'bad_json');
+    if (err?.type === 'entity.too.large') err = new HttpError(413, 'Request body too large.', 'too_large');
+    if (err instanceof HttpError) {
+      return res.status(err.status).json({ error: { message: err.message, code: err.code } });
+    }
+    console.error(`[error] ${req.method} ${req.originalUrl}`, err);
+    res.status(500).json({ error: { message: 'Something went wrong on the server. Please try again.', code: 'server_error' } });
+  });
+
+  return app;
+}

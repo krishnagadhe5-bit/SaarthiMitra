@@ -1,0 +1,118 @@
+import { Router } from 'express';
+import { getDb, tx, nowIso } from '../db/index.js';
+import { requirePermission } from '../lib/session.js';
+import { str, oneOf, intParam, pageParams, notFound, badRequest, HttpError } from '../lib/http.js';
+import { audit } from '../lib/audit.js';
+import { ACTIVE_STATUSES } from '../lib/constants.js';
+
+const router = Router();
+router.use(requirePermission('notifications.send'));
+
+// No push / SMS provider is connected yet. Notifications are written to an
+// outbox with every recipient 'awaiting_provider'; nothing claims delivery.
+export const providerConfigured = () => !!process.env.SM_PUSH_PROVIDER;
+
+const AUDIENCES = {
+  all_users: 'All active customers',
+  all_mechanics: 'All verified mechanics',
+  everyone: 'All customers and verified mechanics',
+  city_users: 'Customers in a city',
+  city_mechanics: 'Verified mechanics in a city',
+  online_mechanics: 'Mechanics online now',
+  users_active_requests: 'Customers with an active request',
+  specific_users: 'Specific customers',
+};
+
+function resolveAudience(db, input) {
+  const type = oneOf(input?.type, 'Audience', Object.keys(AUDIENCES), { required: true });
+  const USERS = "SELECT id FROM users WHERE status = 'active' AND blocked = 0";
+  const MECHS = "SELECT id FROM mechanics WHERE verification_status = 'verified'";
+  const ids = (sql, ...p) => db.prepare(sql).all(...p).map((r) => r.id);
+  let users = [], mechanics = [], label = AUDIENCES[type], filter = null;
+
+  if (type === 'all_users') users = ids(USERS);
+  if (type === 'all_mechanics') mechanics = ids(MECHS);
+  if (type === 'everyone') { users = ids(USERS); mechanics = ids(MECHS); }
+  if (type === 'online_mechanics') mechanics = ids(`${MECHS} AND availability = 'online'`);
+  if (type === 'users_active_requests') users = ids(`${USERS} AND id IN (SELECT user_id FROM requests WHERE status IN ${ACTIVE_STATUSES})`);
+  if (type === 'city_users' || type === 'city_mechanics') {
+    const city = str(input.city, 'City', { required: true, max: 80 });
+    filter = { city };
+    label = `${type === 'city_users' ? 'Customers' : 'Verified mechanics'} in ${city}`;
+    if (type === 'city_users') users = ids(`${USERS} AND city = ?`, city);
+    else mechanics = ids(`${MECHS} AND city = ?`, city);
+  }
+  if (type === 'specific_users') {
+    if (!Array.isArray(input.userIds) || !input.userIds.length) throw badRequest('Choose at least one customer.');
+    if (input.userIds.length > 500) throw badRequest('At most 500 customers per notification.');
+    const wanted = [...new Set(input.userIds.map((v) => intParam(v, 'customer')))];
+    users = ids(`${USERS} AND id IN (${wanted.map(() => '?').join(',')})`, ...wanted);
+    filter = { userIds: wanted, excluded: wanted.length - users.length };
+    label = `${users.length} selected customer${users.length === 1 ? '' : 's'}`;
+  }
+  return { type, label, filter, users, mechanics };
+}
+
+router.post('/preview', (req, res) => {
+  const a = resolveAudience(getDb(), req.body?.audience);
+  res.json({ label: a.label, users: a.users.length, mechanics: a.mechanics.length, total: a.users.length + a.mechanics.length, excluded: a.filter?.excluded ?? 0 });
+});
+
+router.post('/', (req, res) => {
+  const kind = oneOf(req.body?.kind, 'Type', ['service', 'emergency', 'general'], { required: true });
+  if (kind === 'emergency' && !req.staff.permissions.includes('notifications.emergency')) {
+    throw new HttpError(403, 'Your role cannot send emergency announcements.', 'forbidden');
+  }
+  const title = str(req.body?.title, 'Title', { required: true, min: 3, max: 80 });
+  const body = str(req.body?.body, 'Message', { required: true, min: 10, max: 500 });
+
+  const out = tx((db) => {
+    const a = resolveAudience(db, req.body?.audience);
+    const count = a.users.length + a.mechanics.length;
+    if (!count) throw badRequest('This audience has no recipients.');
+    const now = nowIso();
+    const id = Number(db.prepare(`INSERT INTO notifications (kind, title, body, audience_type, audience_label, audience_filter, recipient_count, created_by, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(kind, title, body, a.type, a.label, a.filter ? JSON.stringify(a.filter) : null, count, req.staff.id, now).lastInsertRowid);
+    const ins = db.prepare('INSERT INTO notification_recipients (notification_id, recipient_type, recipient_id, status, updated_at) VALUES (?,?,?,?,?)');
+    a.users.forEach((u) => ins.run(id, 'user', u, 'awaiting_provider', now));
+    a.mechanics.forEach((m) => ins.run(id, 'mechanic', m, 'awaiting_provider', now));
+    audit(req, kind === 'emergency' ? 'notification.emergency' : 'notification.create', {
+      entityType: 'notification', entityId: id, summary: `${kind === 'emergency' ? 'Emergency announcement' : 'Notification'} "${title}" to ${a.label} (${count})`,
+    });
+    return { id, recipientCount: count };
+  });
+  res.status(201).json({ ok: true, ...out, delivery: providerConfigured() ? 'queued' : 'awaiting_provider' });
+});
+
+router.get('/', (req, res) => {
+  const db = getDb();
+  const { page, pageSize, offset } = pageParams(req.query);
+  const kind = oneOf(req.query.kind, 'Type', ['service', 'emergency', 'general']);
+  const where = kind ? 'WHERE n.kind = ?' : '';
+  const p = kind ? [kind] : [];
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM notifications n ${where}`).get(...p).n;
+  const items = db.prepare(`SELECT n.id, n.kind, n.title, n.body, n.audience_label, n.recipient_count, n.created_at, s.name AS sender_name,
+      (SELECT COUNT(*) FROM notification_recipients r WHERE r.notification_id = n.id AND r.status = 'awaiting_provider') AS awaiting,
+      (SELECT COUNT(*) FROM notification_recipients r WHERE r.notification_id = n.id AND r.status IN ('sent','delivered')) AS delivered,
+      (SELECT COUNT(*) FROM notification_recipients r WHERE r.notification_id = n.id AND r.status = 'failed') AS failed
+    FROM notifications n LEFT JOIN staff s ON s.id = n.created_by ${where} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`)
+    .all(...p, pageSize, offset);
+  res.json({ items, total, page, pageSize, providerConfigured: providerConfigured() });
+});
+
+router.get('/:id', (req, res) => {
+  const db = getDb();
+  const id = intParam(req.params.id, 'notification id');
+  const n = db.prepare('SELECT n.*, s.name AS sender_name FROM notifications n LEFT JOIN staff s ON s.id = n.created_by WHERE n.id = ?').get(id);
+  if (!n) throw notFound('Notification');
+  const statusCounts = db.prepare('SELECT status, COUNT(*) AS n FROM notification_recipients WHERE notification_id = ? GROUP BY status').all(id);
+  const recipients = db.prepare(`SELECT r.recipient_type, r.recipient_id, r.status, r.updated_at,
+      CASE r.recipient_type WHEN 'user' THEN u.name ELSE m.name END AS name,
+      CASE r.recipient_type WHEN 'user' THEN u.city ELSE m.city END AS city
+    FROM notification_recipients r LEFT JOIN users u ON r.recipient_type = 'user' AND u.id = r.recipient_id
+    LEFT JOIN mechanics m ON r.recipient_type = 'mechanic' AND m.id = r.recipient_id
+    WHERE r.notification_id = ? ORDER BY r.recipient_type, name LIMIT 100`).all(id);
+  res.json({ notification: n, statusCounts, recipients, providerConfigured: providerConfigured() });
+});
+
+export default router;
