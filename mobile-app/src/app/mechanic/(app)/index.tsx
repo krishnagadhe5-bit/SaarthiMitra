@@ -34,7 +34,7 @@ export default function Dashboard() {
   };
 
   const unread = data ? data.notes.filter((n) => !n.read).length : 0;
-  const band = <DutyBand me={me} busy={busy} unread={unread} onToggle={toggle} onProfile={() => go("/more")} onNotifications={() => go("/notifications")} />;
+  const band = <DutyBand me={me} busy={busy} unread={unread} onToggle={toggle} onProfile={() => go("/mechanic/more")} onNotifications={() => go("/mechanic/notifications")} />;
   const pad = { paddingHorizontal: space.lg, gap: space.xl, marginTop: -28 };
 
   let body;
@@ -60,21 +60,21 @@ export default function Dashboard() {
 
     const jobs = (
       <Section title="Active jobs" meta={active.length > 0 ? <JobCounts accepted={accepted} active={inProgress} /> : undefined}
-        action={active.length > 3 ? `See all ${active.length}` : undefined} onAction={() => go("/jobs")}>
+        action={active.length > 3 ? `See all ${active.length}` : undefined} onAction={() => go("/mechanic/jobs")}>
         {active.length === 0 ? (
           <View style={{ backgroundColor: colors.card, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, borderStyle: "dashed" }}>
             <Empty icon="construct-outline" title="No active jobs">Requests you accept appear here with their status, truck and driver.</Empty>
           </View>
-        ) : <View style={{ gap: space.sm }}>{ordered.slice(0, 3).map((j) => <JobRow key={j.id} j={j} onPress={() => go(`/job/${j.id}`)} />)}</View>}
+        ) : <View style={{ gap: space.sm }}>{ordered.slice(0, 3).map((j) => <JobRow key={j.id} j={j} onPress={() => go(`/mechanic/job/${j.id}`)} />)}</View>}
       </Section>
     );
 
     body = (
       <View style={pad}>
-        <DispatchPanel feed={feed} maxKm={me.availability.maxDistanceKm} busy={busy} onView={() => go("/requests")} onGoAvailable={() => toggle(true)} />
+        <DispatchPanel feed={feed} maxKm={me.availability.maxDistanceKm} busy={busy} onView={() => go("/mechanic/requests")} onGoAvailable={() => toggle(true)} />
         {jobs}
-        <Section title="Earnings and rating" action="Job history" onAction={() => go("/history")}>
-          <EarningsPanel earned={earned} pending={pendingPay} completed={done.length} rating={avg} ratingCount={ratings.length} onPress={() => go("/history")} />
+        <Section title="Earnings and rating" action="Job history" onAction={() => go("/mechanic/history")}>
+          <EarningsPanel earned={earned} pending={pendingPay} completed={done.length} rating={avg} ratingCount={ratings.length} onPress={() => go("/mechanic/history")} />
         </Section>
       </View>
     );

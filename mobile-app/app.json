@@ -1,11 +1,16 @@
 {
   "expo": {
-    "name": "SaarthiMitra Mechanic",
-    "slug": "saarthimitra-mechanic",
+    "name": "SaarthiMitra",
+    "slug": "saarthimitra",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "scheme": "saarthimitra",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#FFFFFF",
+    "ios": {
+      "supportsTablet": true
+    },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
@@ -14,7 +19,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.saarthimitra.mechanic",
+      "package": "com.saarthimitra.app",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
@@ -22,20 +27,23 @@
         "POST_NOTIFICATIONS"
       ]
     },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "SaarthiMitra uses your location to set your garage position and to show nearby requests and shops."
+          "locationWhenInUsePermission": "SaarthiMitra uses your location to send help to the right place, to find nearby mechanics, tyre shops and food, and to show mechanics nearby requests."
         }
       ],
       [
         "expo-image-picker",
         {
-          "cameraPermission": "SaarthiMitra needs the camera to take your photo and garage photos.",
-          "photosPermission": "SaarthiMitra needs your photos to upload your profile, garage and documents."
+          "cameraPermission": "SaarthiMitra uses the camera to take photos of vehicle damage, documents, your profile and your garage.",
+          "photosPermission": "SaarthiMitra lets you choose photos of vehicle damage, documents, your profile and your garage."
         }
       ],
       [
@@ -47,12 +55,13 @@
           "backgroundColor": "#FFFFFF"
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      "expo-font"
     ],
-    "scheme": "saarthimitra",
-    "platforms": [
-      "android"
-    ],
-    "backgroundColor": "#F7FAFC"
+    "extra": {
+      "eas": {
+        "projectId": "c0dad9d5-65ed-4fb5-81ed-33c61d017fe6"
+      }
+    }
   }
 }

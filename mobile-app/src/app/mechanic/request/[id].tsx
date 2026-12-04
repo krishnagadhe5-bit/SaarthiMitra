@@ -21,12 +21,12 @@ export default function RequestDetail() {
 
   if (error && !loaded) return <Screen><ErrorState message={error} onRetry={reload} /></Screen>;
   if (!loaded) return <Screen scroll={false}><Spinner /></Screen>;
-  if (!r) return <Screen><Card><Body>This request is no longer available.</Body><Button title="Back to requests" variant="ghost" onPress={() => router.replace("/requests" as Href)} /></Card></Screen>;
-  if (r.status !== "open") return <Redirect href={`/job/${r.id}` as Href} />;
+  if (!r) return <Screen><Card><Body>This request is no longer available.</Body><Button title="Back to requests" variant="ghost" onPress={() => router.replace("/mechanic/requests" as Href)} /></Card></Screen>;
+  if (r.status !== "open") return <Redirect href={`/mechanic/job/${r.id}` as Href} />;
 
   const accept = async () => {
     setBusy(true);
-    try { await api.acceptRequest(r.id); toast.ok("Request accepted"); router.replace(`/job/${r.id}` as Href); }
+    try { await api.acceptRequest(r.id); toast.ok("Request accepted"); router.replace(`/mechanic/job/${r.id}` as Href); }
     catch (e) { toast.error((e as Error).message); router.back(); } finally { setBusy(false); }
   };
 

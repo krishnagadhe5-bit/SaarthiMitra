@@ -15,17 +15,18 @@ import { colors } from "../../mechanic/theme";
  */
 function Gate() {
   const { me, loading } = useAuth();
-  const segments = useSegments();
+  const segments: string[] = useSegments();
   const router = useRouter();
-  const top = (segments[0] as string | undefined) ?? "";
+  // This layout is mounted under /mechanic, so segments[0] is "mechanic" and segments[1] is the screen.
+  const top = (segments[1] as string | undefined) ?? "";
 
   useEffect(() => {
     if (loading) return;
     const go = (href: string) => router.replace(href as Href);
-    if (!me) { if (!["welcome", "login", "register"].includes(top)) go("/login"); return; }
-    if (me.status === "profile_incomplete") { if (top !== "register") go("/register"); return; }
-    if (me.status !== "approved") { if (!["status", "profile", "settings", "register"].includes(top)) go("/status"); return; }
-    if (["", "welcome", "login", "register", "status"].includes(top) && top !== "status") go("/(app)");
+    if (!me) { if (!["welcome", "login", "register"].includes(top)) go("/mechanic/login"); return; }
+    if (me.status === "profile_incomplete") { if (top !== "register") go("/mechanic/register"); return; }
+    if (me.status !== "approved") { if (!["status", "profile", "settings", "register"].includes(top)) go("/mechanic/status"); return; }
+    if (["", "welcome", "login", "register", "status"].includes(top) && top !== "status") go("/mechanic/(app)");
   }, [me, loading, top, router]);
   return null;
 }

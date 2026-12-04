@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { CommonActions } from '@react-navigation/native';
+import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Circle } from 'react-native-svg';
 
@@ -20,23 +20,24 @@ const SVG_SIZE  = LOGO_SIZE;
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-export default function SplashScreen({ navigation }) {
+export default function SplashScreen() {
+  const router = useRouter();
   /* Stage 2 — split figures */
-  const leftX  = useRef(new Animated.Value(-LOGO_SIZE * 1.4)).current;
-  const rightX = useRef(new Animated.Value( LOGO_SIZE * 1.4)).current;
+  const leftX  = useState(() => new Animated.Value(-LOGO_SIZE * 1.4))[0];
+  const rightX = useState(() => new Animated.Value( LOGO_SIZE * 1.4))[0];
 
   /* Stage 3 — ring (must use JS driver for SVG props) */
-  const ringProgress = useRef(new Animated.Value(0)).current;
+  const ringProgress = useState(() => new Animated.Value(0))[0];
 
   /* Stage 4 — brand name */
-  const brandOpacity = useRef(new Animated.Value(0)).current;
-  const brandY       = useRef(new Animated.Value(16)).current;
+  const brandOpacity = useState(() => new Animated.Value(0))[0];
+  const brandY       = useState(() => new Animated.Value(16))[0];
 
   /* Stage 5 — tagline */
-  const taglineOpacity = useRef(new Animated.Value(0)).current;
+  const taglineOpacity = useState(() => new Animated.Value(0))[0];
 
   /* Stage 6 — fade whole screen out */
-  const screenOpacity = useRef(new Animated.Value(1)).current;
+  const screenOpacity = useState(() => new Animated.Value(1))[0];
 
   /* Derived ring values */
   const dashOffset = ringProgress.interpolate({
@@ -106,12 +107,7 @@ export default function SplashScreen({ navigation }) {
                   duration: 500,
                   useNativeDriver: true,
                 }).start(() => {
-                  navigation.dispatch(
-                    CommonActions.reset({
-                      index: 0,
-                      routes: [{ name: 'Welcome' }],
-                    })
-                  );
+                  router.replace('/welcome');
                 });
               }, 400);
 

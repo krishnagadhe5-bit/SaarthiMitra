@@ -61,7 +61,7 @@ src/config.ts         DEMO_MODE (set to false for real use)
 - **Camera and gallery:** `expo-image-picker`; photos are resized with `expo-image-manipulator` before saving.
 - **GPS and map:** `expo-location` + `react-native-maps` (tap or drag the pin). Denied permission shows a clear message and the manual-pin fallback.
 - **Dialer:** driver and shop numbers open the phone dialer (`tel:`); also WhatsApp and Google Maps directions.
-- **Push:** `src/lib/push.ts` documents and implements the flow (permission only when the user turns on App notifications, token registration, tap routing to `/request/<id>`). Android Expo Go cannot receive remote push, so it explains this and works in an installed build.
+- **Push:** `src/lib/push.ts` documents and implements the flow (permission only when the user turns on App notifications, token registration, tap routing to `/mechanic/request/<id>`). Android Expo Go cannot receive remote push, so it explains this and works in an installed build.
 
 ## Before going live
 This build has no server, so it is a functional prototype, not production security.

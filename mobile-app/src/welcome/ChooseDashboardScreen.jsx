@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { useRouter } from 'expo-router';
 
 const { width: SCREEN_W } = Dimensions.get('window');
 const CARD_W = (SCREEN_W - 24 * 2 - 16) / 2;
@@ -12,11 +13,13 @@ const CARD_W = (SCREEN_W - 24 * 2 - 16) / 2;
 const ROLES = [
   {
     id: 'truck-driver',
+    href: '/driver',
     label: 'Truck Driver',
     icon: require('../../assets/welcome/truck-icon.png'),
   },
   {
     id: 'mechanic',
+    href: '/mechanic',
     label: 'Mechanics',
     icon: require('../../assets/welcome/wrench-icon.png'),
   },
@@ -45,8 +48,14 @@ function RoleCard({ id, label, icon, selected, onPress }) {
   );
 }
 
-export default function ChooseDashboardScreen({ navigation }) {
+export default function ChooseDashboardScreen() {
+  const router = useRouter();
   const [selected, setSelected] = useState(null);
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/welcome'));
+  const openDashboard = () => {
+    const role = ROLES.find((r) => r.id === selected);
+    if (role) router.push(role.href);
+  };
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -54,7 +63,7 @@ export default function ChooseDashboardScreen({ navigation }) {
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
 
         {/* back */}
-        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.75}>
+        <TouchableOpacity style={styles.backBtn} onPress={goBack} activeOpacity={0.75}>
           <Text style={styles.backText}>‹  Back</Text>
         </TouchableOpacity>
 
@@ -90,7 +99,7 @@ export default function ChooseDashboardScreen({ navigation }) {
         </View>
 
         {selected && (
-          <TouchableOpacity style={styles.continueBtn} activeOpacity={0.82} onPress={() => {}}>
+          <TouchableOpacity style={styles.continueBtn} activeOpacity={0.82} onPress={openDashboard}>
             <Text style={styles.continueBtnText}>Continue  →</Text>
           </TouchableOpacity>
         )}

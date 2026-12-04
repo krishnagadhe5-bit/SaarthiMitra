@@ -26,7 +26,7 @@ export default function Requests() {
 
   const accept = async (id: string) => {
     setBusyId(id);
-    try { await api.acceptRequest(id); toast.ok("Request accepted. Drive safely!"); router.push(`/job/${id}` as Href); }
+    try { await api.acceptRequest(id); toast.ok("Request accepted. Drive safely!"); router.push(`/mechanic/job/${id}` as Href); }
     catch (e) { toast.error((e as Error).message); reload(); } finally { setBusyId(null); }
   };
 
@@ -65,7 +65,7 @@ export default function Requests() {
         <View style={{ gap: space.md }}>
           {feed.requests.map((r, i) => (
             <RequestListCard key={r.id} r={r} nearest={i === 0} accepting={busyId === r.id} locked={busyId !== null}
-              onView={() => router.push(`/request/${r.id}` as Href)} onAccept={() => accept(r.id)} />
+              onView={() => router.push(`/mechanic/request/${r.id}` as Href)} onAccept={() => accept(r.id)} />
           ))}
           <Text style={{ fontSize: font.sm - 1, lineHeight: 18, color: colors.muted, textAlign: "center" }}>Requests beyond your {maxKm} km limit are hidden.</Text>
         </View>

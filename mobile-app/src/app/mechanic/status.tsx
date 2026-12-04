@@ -30,7 +30,7 @@ export default function VerificationStatus() {
 
   const sim = async (s: VS, note?: string) => {
     setBusy(true);
-    try { setMe(await api.demoSetStatus(s, note)); toast.ok(`Demo: status set to ${s.replace(/_/g, " ")}`); if (s === "approved") router.replace("/(app)" as Href); }
+    try { setMe(await api.demoSetStatus(s, note)); toast.ok(`Demo: status set to ${s.replace(/_/g, " ")}`); if (s === "approved") router.replace("/mechanic/(app)" as Href); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
 
@@ -44,13 +44,13 @@ export default function VerificationStatus() {
         {me.submittedAt ? <Body small muted>Submitted {formatDateTime(me.submittedAt)}</Body> : null}
       </Card>
       {me.statusNote ? <Notice tone={me.status === "rejected" ? "red" : "orange"} title="Note from the review team">{me.statusNote}</Notice> : null}
-      {(me.status === "rejected" || me.status === "additional_info_required") && <Button title="Update my details and resubmit" variant="cta" onPress={() => router.push("/register?edit=1" as Href)} />}
-      {me.status === "approved" && <Button title="Go to dashboard" variant="cta" onPress={() => router.replace("/(app)" as Href)} />}
+      {(me.status === "rejected" || me.status === "additional_info_required") && <Button title="Update my details and resubmit" variant="cta" onPress={() => router.push("/mechanic/register?edit=1" as Href)} />}
+      {me.status === "approved" && <Button title="Go to dashboard" variant="cta" onPress={() => router.replace("/mechanic/(app)" as Href)} />}
 
       {me.status !== "approved" && (
         <Row wrap={false}>
-          <Button title="My Profile" icon="person-outline" variant="ghost" onPress={() => router.push("/profile" as Href)} />
-          <Button title="Settings" icon="settings-outline" variant="ghost" onPress={() => router.push("/settings" as Href)} />
+          <Button title="My Profile" icon="person-outline" variant="ghost" onPress={() => router.push("/mechanic/profile" as Href)} />
+          <Button title="Settings" icon="settings-outline" variant="ghost" onPress={() => router.push("/mechanic/settings" as Href)} />
         </Row>
       )}
       {me.status !== "approved" && <Button title="Logout" variant="danger" onPress={() => { logout(); }} />}

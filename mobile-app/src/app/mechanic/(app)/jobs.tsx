@@ -24,7 +24,7 @@ export default function Jobs() {
   if (!data) return <Screen scroll={false}><JobsSkeleton /></Screen>;
 
   const { active, done } = data;
-  const open = (id: string) => router.push(`/job/${id}` as Href);
+  const open = (id: string) => router.push(`/mechanic/job/${id}` as Href);
   const waitingParts = active.filter((j) => j.jobStatus === "waiting_parts" || !!j.neededParts?.trim()).length;
   const awaitingPay = done.filter((j) => j.payment.status === "awaiting_driver").length;
   const emptyShell = { backgroundColor: colors.card, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, borderStyle: "dashed" as const, padding: space.sm };
@@ -42,7 +42,7 @@ export default function Jobs() {
         active.length === 0 ? (
           <View style={emptyShell}>
             <Empty icon="construct-outline" title="No active jobs">Accept a request to start a job. Its status, truck and driver will appear here.</Empty>
-            <Button title="See new requests" variant="cta" onPress={() => router.push("/requests" as Href)} />
+            <Button title="See new requests" variant="cta" onPress={() => router.push("/mechanic/requests" as Href)} />
           </View>
         ) : (
           <View style={{ gap: space.md }}>{active.map((j) => <ActiveJobCard key={j.id} j={j} onPress={() => open(j.id)} />)}</View>

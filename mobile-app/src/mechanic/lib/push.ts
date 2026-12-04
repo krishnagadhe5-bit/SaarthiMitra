@@ -43,6 +43,6 @@ export async function registerForPush(): Promise<PushResult> {
 
 /** Where a tapped notification should take the mechanic. */
 export function handleNotificationTap(data: { type?: string; requestId?: string } | undefined): string | null {
-  if (data?.type === "sos" && data.requestId) return `/request/${data.requestId}`;
+  if (data?.type === "sos" && data.requestId) return `/mechanic/request/${data.requestId}`;
   return null;
 }

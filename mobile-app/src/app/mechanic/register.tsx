@@ -149,7 +149,7 @@ export default function Register() {
             <Body muted style={{ textAlign: "center" }}>Thank you, {me.personal.fullName.split(" ")[0]}. We received your details.</Body>
             <StatusBadge status={me.status} />
             <Notice tone="blue">Our team will review your documents. You cannot receive live requests until your profile is approved. We will notify you as soon as the review is done.</Notice>
-            <Button title="View verification status" variant="cta" onPress={() => router.replace("/status" as Href)} />
+            <Button title="View verification status" variant="cta" onPress={() => router.replace("/mechanic/status" as Href)} />
           </Card>
         </Stack>
       </Screen>
@@ -172,7 +172,7 @@ export default function Register() {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <SafeAreaView edges={["top"]} style={{ backgroundColor: "#fff", borderBottomWidth: 1, borderBottomColor: colors.line }}>
         <Row wrap={false} style={{ paddingHorizontal: space.sm, paddingTop: space.xs, alignItems: "center" }}>
-          <Pressable onPress={() => (step > 1 ? go(step - 1) : me ? saveExit() : router.replace("/login" as Href))} disabled={busy}
+          <Pressable onPress={() => (step > 1 ? go(step - 1) : me ? saveExit() : router.replace("/mechanic/login" as Href))} disabled={busy}
             accessibilityRole="button" accessibilityLabel={step > 1 ? "Back to previous step" : "Back to login"}
             style={{ flexDirection: "row", alignItems: "center", minHeight: 48, paddingRight: space.md }}>
             <Ionicons name="chevron-back" size={24} color={colors.blue} />
@@ -181,7 +181,7 @@ export default function Register() {
         </Row>
         <Row between wrap={false} style={{ paddingHorizontal: space.lg, paddingTop: space.xs }}>
           <Logo size={18} />
-          <Pressable onPress={me ? saveExit : () => router.replace("/login" as Href)} disabled={busy} accessibilityRole="button" hitSlop={8}>
+          <Pressable onPress={me ? saveExit : () => router.replace("/mechanic/login" as Href)} disabled={busy} accessibilityRole="button" hitSlop={8}>
             <Text style={{ color: colors.blue, fontWeight: "700" }}>{me ? "Save and finish later" : "Cancel"}</Text>
           </Pressable>
         </Row>

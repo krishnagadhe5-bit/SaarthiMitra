@@ -2,6 +2,7 @@ import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 
 /* ── Three-step icon card ── */
 function StepIcon({ iconName, label }) {
@@ -26,7 +27,8 @@ function Dashes() {
   );
 }
 
-export default function WelcomeScreen({ navigation }) {
+export default function WelcomeScreen() {
+  const router = useRouter();
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" />
@@ -68,7 +70,7 @@ export default function WelcomeScreen({ navigation }) {
         <TouchableOpacity
           style={styles.btn}
           activeOpacity={0.82}
-          onPress={() => navigation.navigate('ChooseDashboard')}
+          onPress={() => router.push('/choose-role')}
         >
           <Text style={styles.btnText}>Get Started  →</Text>
         </TouchableOpacity>

@@ -53,7 +53,7 @@ export default function JobDetail() {
 
   if (error && !loaded) return <Screen><ErrorState message={error} onRetry={reload} /></Screen>;
   if (!loaded) return <Screen scroll={false}><Spinner /></Screen>;
-  if (!job) return <Screen><Card><Body>This job was not found or is not assigned to you.</Body><Button title="Back to my jobs" variant="ghost" onPress={() => router.replace("/jobs" as Href)} /></Card></Screen>;
+  if (!job) return <Screen><Card><Body>This job was not found or is not assigned to you.</Body><Button title="Back to my jobs" variant="ghost" onPress={() => router.replace("/mechanic/jobs" as Href)} /></Card></Screen>;
 
   const closed = job.status === "completed";
   const shown = visibleOf(job.jobStatus);
@@ -151,7 +151,7 @@ export default function JobDetail() {
 
       <FinishSheet job={job} visible={finish} onClose={() => setFinish(false)} onDone={(j) => { setData(j); setFinish(false); toast.ok("Repair marked as completed. The driver was notified."); }} />
       <PartsSheet job={job} visible={partsOpen} onClose={() => setPartsOpen(false)} onSaved={reload}
-        onFind={(q) => { setPartsOpen(false); router.push({ pathname: "/parts", params: { q } } as unknown as Href); }} />
+        onFind={(q) => { setPartsOpen(false); router.push({ pathname: "/mechanic/parts", params: { q } } as unknown as Href); }} />
       <ReceiptSheet receipt={receipt} visible={!!receipt} onClose={() => setReceipt(null)} />
     </Screen>
   );

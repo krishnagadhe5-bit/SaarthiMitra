@@ -39,3 +39,19 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# all local env files (only the documented template is shared)
+.env
+.env.*
+!.env.example
+
+# build output
+*.apk
+*.aab
+*.ipa
+coverage/
+
+# editor folders
+.vscode/
+.idea/
+Thumbs.db

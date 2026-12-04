@@ -27,7 +27,7 @@ export default function ProfileTab() {
   return (
     <Screen>
       {/* profile summary */}
-      <Pressable onPress={go("/profile")} accessibilityRole="button" accessibilityHint="Opens your profile details" android_ripple={{ color: colors.line }}
+      <Pressable onPress={go("/mechanic/profile")} accessibilityRole="button" accessibilityHint="Opens your profile details" android_ripple={{ color: colors.line }}
         accessibilityLabel={`${me.personal.fullName}, +91 ${me.mobile}${garage ? `, ${garage}` : ""}, ${STATUS_LABEL[me.status]}`}
         style={[card, { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.lg }]}>
         <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: colors.blueSoft, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
@@ -43,22 +43,22 @@ export default function ProfileTab() {
       </Pressable>
 
       <Group title="Account">
-        <Item icon="person-outline" title="Profile details" onPress={go("/profile")} />
-        <Item icon="shield-checkmark-outline" title="Verification status" onPress={go("/status")} />
+        <Item icon="person-outline" title="Profile details" onPress={go("/mechanic/profile")} />
+        <Item icon="shield-checkmark-outline" title="Verification status" onPress={go("/mechanic/status")} />
       </Group>
 
       <Group title="My Activity">
-        <Item icon="construct-outline" title="Active jobs" onPress={go("/jobs")} />
-        <Item icon="time-outline" title="Job and payment history" onPress={go("/history")} />
-        <Item icon="notifications-outline" title="Notifications" onPress={go("/notifications")} />
+        <Item icon="construct-outline" title="Active jobs" onPress={go("/mechanic/jobs")} />
+        <Item icon="time-outline" title="Job and payment history" onPress={go("/mechanic/history")} />
+        <Item icon="notifications-outline" title="Notifications" onPress={go("/mechanic/notifications")} />
       </Group>
 
       <Group title="Support">
-        <Item icon="help-circle-outline" title="Help and FAQs" onPress={go("/settings?section=help")} />
+        <Item icon="help-circle-outline" title="Help and FAQs" onPress={go("/mechanic/settings?section=help")} />
       </Group>
 
       <Group title="Settings">
-        <Item icon="options-outline" title="Notification settings" onPress={go("/settings?section=notifications")} />
+        <Item icon="options-outline" title="Notification settings" onPress={go("/mechanic/settings?section=notifications")} />
         <Item icon="location-outline" title="Location and camera permissions" onPress={openAppSettings} external />
       </Group>
 

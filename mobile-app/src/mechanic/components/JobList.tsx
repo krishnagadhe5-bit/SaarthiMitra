@@ -25,7 +25,7 @@ export function JobList({ kind }: { kind: "active" | "history" }) {
           <Empty icon={active ? "construct-outline" : "time-outline"} title={active ? "No active jobs" : "No completed jobs yet"}>
             {active ? "Accept a request to start a job." : "Completed repairs and their payment status will be listed here."}
           </Empty>
-          {active && <Button title="See new requests" variant="cta" onPress={() => router.push("/requests" as Href)} />}
+          {active && <Button title="See new requests" variant="cta" onPress={() => router.push("/mechanic/requests" as Href)} />}
         </Card>
       )}
       {jobs.map((j) => (
@@ -39,7 +39,7 @@ export function JobList({ kind }: { kind: "active" | "history" }) {
                 {!active && j.payment.rating ? <Text style={{ color: colors.ink }}>Rated {j.payment.rating}/5</Text> : null}
               </Row>
               {!active && j.completion && <Text style={{ color: colors.muted, fontSize: 13 }}>Completed {formatDateTime(j.completion.completedAt)}</Text>}
-              <Button title={active ? "Open job" : "View report"} variant={active ? "cta" : "ghost"} onPress={() => router.push(`/job/${j.id}` as Href)} />
+              <Button title={active ? "Open job" : "View report"} variant={active ? "cta" : "ghost"} onPress={() => router.push(`/mechanic/job/${j.id}` as Href)} />
             </>} />
         </Card>
       ))}

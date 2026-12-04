@@ -133,7 +133,7 @@ export default function Login() {
         {/* register link */}
         <View style={{ alignItems: "center", gap: 6, marginTop: space.md }}>
           <Text style={{ fontSize: 16, color: colors.muted }}>New to SaarthiMitra?</Text>
-          <Pressable onPress={() => router.replace("/register" as Href)} accessibilityRole="link" hitSlop={8}>
+          <Pressable onPress={() => router.replace("/mechanic/register" as Href)} accessibilityRole="link" hitSlop={8}>
             <Text style={{ fontSize: 17, fontWeight: "800", color: colors.blue, textDecorationLine: "underline" }}>Register as a new mechanic</Text>
           </Pressable>
         </View>

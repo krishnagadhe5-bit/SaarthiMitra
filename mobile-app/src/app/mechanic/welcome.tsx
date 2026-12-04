@@ -37,8 +37,8 @@ export default function Welcome() {
         <Card style={{ gap: 8 }}>
           <Text style={{ fontSize: 17, fontWeight: "800", color: colors.ink }}>Mechanic App</Text>
           <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18 }}>Registration takes about 10 minutes. You can stop anytime and continue later.</Text>
-          <Button title="Register as a New Mechanic" variant="cta" onPress={() => router.push("/register" as Href)} />
-          <Button title="Login as an Existing Mechanic" variant="ghost" onPress={() => router.push("/login" as Href)} />
+          <Button title="Register as a New Mechanic" variant="cta" onPress={() => router.push("/mechanic/register" as Href)} />
+          <Button title="Login as an Existing Mechanic" variant="ghost" onPress={() => router.push("/mechanic/login" as Href)} />
         </Card>
         <View style={{ gap: 12 }}>
           {STEPS.map((s, i) => (
