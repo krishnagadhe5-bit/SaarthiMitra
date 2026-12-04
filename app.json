@@ -1,0 +1,58 @@
+{
+  "expo": {
+    "name": "SaarthiMitra Mechanic",
+    "slug": "saarthimitra-mechanic",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.saarthimitra.mechanic",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA",
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "SaarthiMitra uses your location to set your garage position and to show nearby requests and shops."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "SaarthiMitra needs the camera to take your photo and garage photos.",
+          "photosPermission": "SaarthiMitra needs your photos to upload your profile, garage and documents."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF"
+        }
+      ],
+      "expo-sharing"
+    ],
+    "scheme": "saarthimitra",
+    "platforms": [
+      "android"
+    ],
+    "backgroundColor": "#F7FAFC"
+  }
+}
