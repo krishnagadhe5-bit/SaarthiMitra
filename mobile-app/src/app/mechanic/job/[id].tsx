@@ -1,0 +1,240 @@
+import { useCallback, useState } from "react";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import type { Href } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import * as api from "../../../mechanic/lib/api";
+import { useAuth } from "../../../mechanic/context/Auth";
+import { useToast } from "../../../mechanic/context/Toast";
+import type { JobStatus, RequestView } from "../../../mechanic/types";
+import { VISIBLE_STEPS } from "../../../mechanic/types";
+import { Body, Button, Card, ErrorState, H1, H2, Notice, PhotoGallery, Row, Screen, Sheet, Spinner, Stack, TextField } from "../../../mechanic/components/ui";
+import { ContactRow, DemoBadge, KV, PaymentBadge } from "../../../mechanic/components/RequestCard";
+import { CompletionReport, FinishSheet, ReceiptSheet } from "../../../mechanic/components/completion";
+import { useLoad } from "../../../mechanic/components/useLoad";
+import { ARRIVE_M, useTripTracking } from "../../../mechanic/components/useTripTracking";
+import type { TripState } from "../../../mechanic/components/useTripTracking";
+import { callNumber, openAppSettings, openDirections } from "../../../mechanic/lib/media";
+import { distanceLabel, formatDateTime } from "../../../mechanic/lib/geo";
+import { buildReceipt } from "../../../mechanic/lib/receipt";
+import type { Receipt } from "../../../mechanic/lib/receipt";
+import { DEMO_MODE } from "../../../mechanic/config";
+import { colors, font, radius, space } from "../../../mechanic/theme";
+
+/** Jobs saved before the simplified workflow may be in an on-site stage; they count as "arrived". */
+const onSite = (s?: JobStatus) => s === "arrived" || s === "inspecting" || s === "repairing" || s === "waiting_parts";
+const visibleOf = (s?: JobStatus): JobStatus | undefined => (onSite(s) ? "arrived" : s);
+
+export default function JobDetail() {
+  const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const { me } = useAuth();
+  const toast = useToast();
+  const router = useRouter();
+  const loader = useCallback(() => api.getJob(id), [id]);
+  const { data: job, error, loaded, reload, setData } = useLoad(loader);
+  const [finish, setFinish] = useState(false);
+  const [partsOpen, setPartsOpen] = useState(false);
+  const [manualBusy, setManualBusy] = useState(false);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+
+  const advance = useCallback(async (to: "travelling" | "arrived", by: "gps" | "manual") => {
+    try {
+      setData(await api.advanceTrip(id, to, by));
+      toast.ok(to === "arrived" ? (by === "gps" ? "You have arrived at the breakdown location." : "Marked as arrived.") : "On the way: travelling to the location.");
+      return true;
+    } catch (e) { toast.error((e as Error).message); return false; }
+  }, [id, setData, toast]);
+
+  // Location tracking runs only for an open job that is not yet on site, and only while this screen is in front.
+  const tripStep = job && job.status === "accepted" && (job.jobStatus === "accepted" || job.jobStatus === "travelling") ? job.jobStatus : null;
+  const onReach = useCallback((to: "travelling" | "arrived") => advance(to, "gps"), [advance]);
+  const trip = useTripTracking(job ? { lat: job.location.lat, lng: job.location.lng } : null, tripStep, onReach);
+
+  if (error && !loaded) return <Screen><ErrorState message={error} onRetry={reload} /></Screen>;
+  if (!loaded) return <Screen scroll={false}><Spinner /></Screen>;
+  if (!job) return <Screen><Card><Body>This job was not found or is not assigned to you.</Body><Button title="Back to my jobs" variant="ghost" onPress={() => router.replace("/jobs" as Href)} /></Card></Screen>;
+
+  const closed = job.status === "completed";
+  const shown = visibleOf(job.jobStatus);
+  const canFinish = !closed && onSite(job.jobStatus);
+
+  const markArrived = async () => { setManualBusy(true); await advance("arrived", "manual"); setManualBusy(false); };
+  const openReceipt = async () => {
+    if (!me) return;
+    setReceiptBusy(true);
+    try { const j = await api.ensureInvoice(job.id); setData(j); setReceipt(buildReceipt(me, j)); }
+    catch (e) { toast.error((e as Error).message); } finally { setReceiptBusy(false); }
+  };
+
+  return (
+    <Screen>
+      <Card>
+        <Body small muted>Job {job.id}</Body>
+        <H1>{job.breakdownType}</H1>
+        <Row><DemoBadge r={job} />{closed && <PaymentBadge r={job} />}</Row>
+        <KV label="Driver"><ContactRow r={job} /></KV>
+        <KV label="Truck">{`${job.truck.registration} · ${job.truck.model}`}</KV>
+        <KV label="Breakdown location">{`${job.location.address}\n${job.distanceKm} km from your base`}</KV>
+        <KV label="Problem">{job.description}</KV>
+        <KV label="Damage photos"><PhotoGallery uris={job.photos} /></KV>
+        {!closed && (
+          <Row wrap={false}>
+            <Button title="Contact driver" icon="call" variant="ghost" onPress={() => callNumber(job.driver.phone)} />
+            <Button title="Navigate" icon="navigate" onPress={() => openDirections(job.location.lat, job.location.lng)} />
+          </Row>
+        )}
+      </Card>
+
+      <Card>
+        <H2>Job progress</H2>
+        {VISIBLE_STEPS.map((s, i) => {
+          const reached = job.timeline.find((t) => t.status === s.id) ?? (s.id === "arrived" && onSite(job.jobStatus) ? job.timeline.find((t) => onSite(t.status)) : undefined);
+          const isCur = s.id === shown && !closed;
+          const done = !!reached && !isCur;
+          const how = reached?.by === "gps" ? " · detected by location" : reached?.by === "manual" ? " · marked by you" : "";
+          return (
+            <View key={s.id} style={{ flexDirection: "row", gap: space.md, minHeight: 48 }} accessibilityLabel={`${s.label}${done ? ", done" : isCur ? ", current" : ""}`}>
+              <View style={{ alignItems: "center" }}>
+                <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: isCur ? colors.orange : done ? colors.blue : "#fff", borderWidth: 2, borderColor: isCur ? colors.orange : done ? colors.blue : colors.border }}>
+                  {done ? <Ionicons name="checkmark" size={16} color="#fff" /> : <Text style={{ fontSize: 12, fontWeight: "700", color: isCur ? colors.ink : colors.muted }}>{i + 1}</Text>}
+                </View>
+                {i < VISIBLE_STEPS.length - 1 && <View style={{ flex: 1, width: 2, backgroundColor: done ? colors.blue : colors.line }} />}
+              </View>
+              <View style={{ flex: 1, paddingBottom: space.md }}>
+                <Text style={{ fontWeight: "700", color: colors.ink, fontSize: font.md }}>{s.label}</Text>
+                <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18 }}>{reached ? formatDateTime(reached.at) + how : s.hint}</Text>
+              </View>
+            </View>
+          );
+        })}
+
+        {!closed && tripStep && <TripPanel state={trip.state} sample={job.isDemo} onStart={trip.start} onManual={markArrived} manualBusy={manualBusy} />}
+
+        {!closed && (
+          <Stack gap={space.sm}>
+            {canFinish && <Button title="Repair finished - submit report" icon="checkmark-done" variant="cta" onPress={() => setFinish(true)} />}
+            {job.neededParts ? (
+              <View style={{ flexDirection: "row", gap: space.sm, alignItems: "flex-start", backgroundColor: colors.greySoft, borderRadius: radius.md, padding: space.md }}>
+                <Ionicons name="cube-outline" size={18} color={colors.greyInk} style={{ marginTop: 1 }} />
+                <Text style={{ flex: 1, fontSize: font.sm, lineHeight: 20, color: colors.ink }}><Text style={{ fontWeight: "700" }}>Part needed: </Text>{job.neededParts}</Text>
+              </View>
+            ) : null}
+            <Button title="Need Spare Parts?" icon="cube-outline" variant="ghost" onPress={() => setPartsOpen(true)} />
+          </Stack>
+        )}
+      </Card>
+
+      {closed && job.completion && (
+        <>
+          <Card>
+            <Row between wrap={false}>
+              <H2>Completion report</H2>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.greenSoft, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                <Ionicons name="checkmark-circle" size={14} color={colors.green} /><Text style={{ fontSize: font.xs + 1, fontWeight: "700", color: colors.green }}>Repair completed</Text>
+              </View>
+            </Row>
+            <CompletionReport job={job} />
+          </Card>
+
+          <Button title="Generate Receipt" icon="receipt-outline" variant="cta" loading={receiptBusy} onPress={openReceipt} />
+
+          <Card>
+            <H2>Payment</H2>
+            <Notice tone={job.payment.status === "paid" ? "green" : "orange"} title="Tracked separately from the repair">
+              {job.payment.status === "paid" ? `Driver paid on ${formatDateTime(job.payment.paidAt!)}. Rating: ${job.payment.rating}/5${job.payment.feedback ? ` - "${job.payment.feedback}"` : ""}` : "The driver has been notified and will complete the payment and leave a rating."}
+            </Notice>
+            {DEMO_MODE && job.payment.status !== "paid" && <DemoPay job={job} onDone={async () => { reload(); }} />}
+          </Card>
+        </>
+      )}
+
+      <FinishSheet job={job} visible={finish} onClose={() => setFinish(false)} onDone={(j) => { setData(j); setFinish(false); toast.ok("Repair marked as completed. The driver was notified."); }} />
+      <PartsSheet job={job} visible={partsOpen} onClose={() => setPartsOpen(false)} onSaved={reload}
+        onFind={(q) => { setPartsOpen(false); router.push({ pathname: "/parts", params: { q } } as unknown as Href); }} />
+      <ReceiptSheet receipt={receipt} visible={!!receipt} onClose={() => setReceipt(null)} />
+    </Screen>
+  );
+}
+
+/** Where the automatic Travelling / Arrived detection stands, and what the mechanic can do about it. */
+function TripPanel({ state, sample, onStart, onManual, manualBusy }: { state: TripState; sample: boolean; onStart: () => void; onManual: () => void; manualBusy: boolean }) {
+  let icon: keyof typeof Ionicons.glyphMap = "locate";
+  let title = "Finding your location...";
+  let text = "";
+  let action: { label: string; onPress: () => void } | null = null;
+  let spin = false;
+  switch (state.kind) {
+    case "idle": case "searching": spin = true; text = "Travelling and Arrived update by themselves once your phone has a GPS fix."; break;
+    case "ask": icon = "location-outline"; title = "Turn on arrival detection"; text = "Allow location so the app can mark Travelling and Arrived for you. It is checked only while this screen is open."; action = { label: "Use my location", onPress: onStart }; break;
+    case "denied": icon = "location-outline"; title = "Location permission is off"; text = "Travelling and Arrived cannot update by themselves. Allow location for this app, or mark your arrival yourself below."; action = state.canAskAgain ? { label: "Allow location", onPress: onStart } : { label: "Open phone settings", onPress: openAppSettings }; break;
+    case "gps_off": icon = "warning-outline"; title = "Phone location (GPS) is off"; text = "Turn on location in your phone's quick settings, then try again."; action = { label: "Try again", onPress: onStart }; break;
+    case "error": icon = "warning-outline"; title = "Location is not available"; text = state.message; action = { label: "Try again", onPress: onStart }; break;
+    case "watching": {
+      const weak = state.accuracyM > 100;
+      icon = "navigate";
+      title = `${distanceLabel(state.distanceM)} to the breakdown`;
+      text = weak ? `Weak GPS signal (±${Math.round(state.accuracyM)} m). Waiting for a better fix before updating the status.` : `Arrival is marked automatically within ${ARRIVE_M} m.`;
+      break;
+    }
+  }
+  return (
+    <View style={{ backgroundColor: colors.blueSoft, borderRadius: radius.md, padding: space.md, gap: space.sm }} accessibilityLiveRegion="polite">
+      <View style={{ flexDirection: "row", gap: space.sm, alignItems: "flex-start" }}>
+        {spin ? <ActivityIndicator color={colors.blue} style={{ marginTop: 2 }} /> : <Ionicons name={icon} size={20} color={colors.blue} style={{ marginTop: 1 }} />}
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ fontSize: font.md, lineHeight: 21, fontWeight: "800", color: colors.ink }}>{title}</Text>
+          {text ? <Text style={{ fontSize: font.sm, lineHeight: 20, color: colors.ink }}>{text}</Text> : null}
+        </View>
+      </View>
+      {action && <Button title={action.label} small onPress={action.onPress} />}
+      {sample && <Text style={{ fontSize: font.sm - 1, lineHeight: 18, color: colors.orangeInk, fontWeight: "600" }}>DEMO: this sample job&apos;s location is not a real place, so your phone cannot arrive there. Use &quot;Mark arrived manually&quot; to continue.</Text>}
+      <Pressable onPress={onManual} disabled={manualBusy} accessibilityRole="button" accessibilityHint="Use only if location cannot detect your arrival" style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }}>
+        {manualBusy ? <ActivityIndicator color={colors.blue} /> : <Ionicons name="hand-left-outline" size={18} color={colors.blue} />}
+        <Text style={{ fontSize: font.sm + 1, fontWeight: "700", color: colors.blue }}>Mark arrived manually</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Note which part is needed (does not change the repair status) and look for nearby shops. */
+function PartsSheet({ job, visible, onClose, onSaved, onFind }: { job: RequestView; visible: boolean; onClose: () => void; onSaved: () => void; onFind: (q: string) => void }) {
+  const toast = useToast();
+  const [parts, setParts] = useState(job.neededParts ?? "");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try { await api.setNeededParts(job.id, parts.trim()); onSaved(); return true; }
+    catch (e) { toast.error((e as Error).message); return false; } finally { setBusy(false); }
+  };
+  return (
+    <Sheet visible={visible} title="Need spare parts?" onClose={onClose}>
+      <Stack gap={space.md}>
+        <Body small muted>Note the part you need. This does not change the job status. Then find nearby shops and call them to check stock.</Body>
+        <TextField label="Part needed" value={parts} onChange={setParts} maxLength={300} placeholder="e.g. clutch plate, radiator hose" />
+        <Row wrap={false}>
+          <Button title="Save note" variant="ghost" loading={busy} onPress={async () => { if (await save()) { toast.ok("Parts note saved"); onClose(); } }} />
+          <Button title="Find shops" icon="search" disabled={busy} onPress={async () => { if (parts.trim() !== (job.neededParts ?? "") && !(await save())) return; onFind(parts.split(/[,\n]/)[0]?.trim() ?? ""); }} />
+        </Row>
+      </Stack>
+    </Sheet>
+  );
+}
+
+function DemoPay({ job, onDone }: { job: RequestView; onDone: () => void }) {
+  const toast = useToast();
+  const [rating, setRating] = useState(5);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card flat style={{ borderStyle: "dashed" }}>
+      <Text style={{ fontWeight: "800", color: colors.ink }}>Demo control: act as the driver</Text>
+      <Body small muted>Stands in for the SaarthiMitra driver app until it is connected.</Body>
+      <Row gap={0}>{[1, 2, 3, 4, 5].map((n) => <Pressable key={n} onPress={() => setRating(n)} accessibilityLabel={`${n} stars`} style={{ padding: 4 }}><Ionicons name={n <= rating ? "star" : "star-outline"} size={30} color={n <= rating ? colors.orange : colors.border} /></Pressable>)}</Row>
+      <Button title="Simulate driver payment and rating" variant="ghost" loading={busy} onPress={async () => {
+        setBusy(true);
+        try { await api.demoDriverPays(job.id, rating, "Quick and helpful (demo)"); onDone(); toast.ok("Demo payment and rating recorded"); }
+        catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+      }} />
+    </Card>
+  );
+}

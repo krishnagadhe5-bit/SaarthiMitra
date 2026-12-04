@@ -1,0 +1,125 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from '../../components/T';
+import { colors, font, radius, spacing } from '../../constants/theme';
+import { Button, Notice, Screen } from '../../components/ui';
+import { api } from '../../api/endpoints';
+import { ApiError, errorMessage } from '../../api/client';
+import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
+import { LOCAL_MODE } from '../../local/config';
+import type { AuthScreen } from '../../navigation/types';
+
+const LEN = 6;
+
+export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
+  const { countryCode, phone, purpose } = route.params;
+  const { t } = useApp();
+  const { signIn } = useAuth();
+  const [otp, setOtp] = useState('');
+  const [devOtp, setDevOtp] = useState(route.params.devOtp);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [left, setLeft] = useState(route.params.resendAfter || 30);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+
+  useEffect(() => {
+    if (left <= 0) return;
+    const id = setTimeout(() => setLeft((x) => x - 1), 1000);
+    return () => clearTimeout(id);
+  }, [left]);
+
+  const verify = async (code = otp) => {
+    if (code.length !== LEN) {
+      setError('Enter all 6 digits');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const r = await api.verifyOtp(countryCode, phone, code, purpose);
+      await signIn({ accessToken: r.accessToken, refreshToken: r.refreshToken }, r.isNewUser);
+    } catch (e) {
+      setOtp('');
+      if (e instanceof ApiError && e.code === 'REGISTRATION_MISSING') navigation.navigate('Register');
+      else setError(errorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resend = async () => {
+    setResending(true);
+    setError(null);
+    try {
+      const r = await api.sendOtp(countryCode, phone, purpose);
+      setDevOtp(r.devOtp);
+      setLeft(r.resendAfterSeconds);
+      setOtp('');
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'OTP_COOLDOWN') setLeft((e.details as { retryAfter?: number })?.retryAfter ?? 30);
+      setError(errorMessage(e));
+    } finally {
+      setResending(false);
+    }
+  };
+
+  return (
+    <Screen edges={['left', 'right', 'bottom']}>
+      <Text style={st.info}>OTP for {countryCode} {phone}</Text>
+      {devOtp ? (
+        <>
+          <Notice tone="warning" icon="information-outline" title={LOCAL_MODE ? 'Dummy OTP – not real verification' : 'DEV MODE – no SMS sent'}
+            text={LOCAL_MODE ? `SMS OTP is not connected yet, so no SMS was sent. Use the dummy OTP ${devOtp}.` : `SMS provider is not connected yet. Test OTP: ${devOtp}`} />
+          {LOCAL_MODE ? <Button small title="Fill dummy OTP" variant="secondary" onPress={() => { setOtp(devOtp); verify(devOtp); }} style={{ marginBottom: spacing.md }} /> : null}
+        </>
+      ) : null}
+      <Text style={st.label}>{t('enterOtp')}</Text>
+      <Pressable onPress={() => inputRef.current?.focus()} style={st.boxes} accessibilityLabel="OTP input">
+        {Array.from({ length: LEN }).map((_, i) => (
+          <View key={i} style={[st.box, otp.length === i && st.boxActive, !!error && { borderColor: colors.danger }]}>
+            <Text style={st.digit}>{otp[i] ?? ''}</Text>
+          </View>
+        ))}
+      </Pressable>
+      <TextInput
+        ref={inputRef}
+        value={otp}
+        onChangeText={(s) => {
+          const v = s.replace(/\D/g, '').slice(0, LEN);
+          setOtp(v);
+          if (v.length === LEN) verify(v);
+        }}
+        keyboardType="number-pad"
+        textContentType="oneTimeCode"
+        autoComplete="sms-otp"
+        maxLength={LEN}
+        autoFocus
+        style={st.hidden}
+      />
+      {error ? <Text style={st.error}>{error}</Text> : null}
+      <Button title={t('verify')} icon="check-circle" onPress={() => verify()} loading={loading} style={{ marginTop: spacing.lg }} />
+      <Button
+        title={left > 0 ? `${t('resendOtp')} in ${left}s` : t('resendOtp')}
+        variant="ghost"
+        disabled={left > 0}
+        loading={resending}
+        onPress={resend}
+        style={{ marginTop: spacing.sm }}
+      />
+      <Button title="Change number" variant="ghost" onPress={() => navigation.goBack()} />
+    </Screen>
+  );
+}
+
+const st = StyleSheet.create({
+  info: { fontSize: font.body, color: colors.textMuted, marginBottom: spacing.lg },
+  label: { fontSize: font.body, fontWeight: '700', color: colors.text, marginBottom: spacing.md },
+  boxes: { flexDirection: 'row', justifyContent: 'center', gap: spacing.sm },
+  box: { flex: 1, maxWidth: 52, height: 58, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  boxActive: { borderColor: colors.accent },
+  digit: { fontSize: 24, fontWeight: '800', color: colors.text },
+  hidden: { position: 'absolute', opacity: 0, height: 1, width: 1 },
+  error: { color: colors.danger, marginTop: spacing.md, fontSize: 15 },
+});
