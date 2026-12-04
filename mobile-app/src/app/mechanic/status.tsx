@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import type { Href } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../mechanic/context/Auth";
@@ -21,10 +21,17 @@ const COPY: Record<VS, { icon: keyof typeof Ionicons.glyphMap; color: string; ti
 };
 
 export default function VerificationStatus() {
-  const { me, setMe, logout } = useAuth();
+  const { me, setMe, logout, refresh } = useAuth();
   const toast = useToast();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  // Connected: the review happens in the admin console, so keep checking for its result while this screen is open.
+  const waiting = !DEMO_MODE && !!me && me.status !== "approved";
+  useFocusEffect(useCallback(() => {
+    if (!waiting) return;
+    const t = setInterval(() => { refresh().catch(() => undefined); }, 15000);
+    return () => clearInterval(t);
+  }, [waiting, refresh]));
   if (!me) return null;
   const c = COPY[me.status];
 

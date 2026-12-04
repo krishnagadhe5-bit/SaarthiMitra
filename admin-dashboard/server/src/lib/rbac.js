@@ -29,6 +29,7 @@ export const PERMISSIONS = {
   'kb.edit': 'Write and edit knowledge-base articles',
   'kb.approve': 'Approve, publish and archive knowledge-base articles',
   'settings.manage': 'Change platform settings and integration keys',
+  'data.manage': 'Download the full Excel data export and permanently delete records',
 };
 
 export const PERMISSION_GROUPS = [
@@ -40,7 +41,7 @@ export const PERMISSION_GROUPS = [
   ['Communication', ['notifications.send', 'notifications.emergency']],
   ['Knowledge base', ['kb.view', 'kb.edit', 'kb.approve']],
   ['Finance', ['finance.view', 'finance.manage']],
-  ['System', ['staff.manage', 'audit.view', 'settings.manage']],
+  ['System', ['staff.manage', 'audit.view', 'settings.manage', 'data.manage']],
 ];
 
 const ALL = Object.keys(PERMISSIONS);

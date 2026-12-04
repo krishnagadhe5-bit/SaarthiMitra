@@ -1,20 +1,20 @@
 import { Router } from 'express';
 import { existsSync } from 'node:fs';
-import { resolve, sep, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve, sep } from 'node:path';
 import { getDb, tx, nowIso } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import {
   str, oneOf, intParam, pageParams, likeTerm, maskPhone, maskEmail, notFound, conflict, badRequest, HttpError,
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
-import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { ACTIVE_STATUSES, UPLOAD_DIR } from '../lib/constants.js';
+import { notifyMechanic } from '../lib/mobile.js';
 
 const router = Router();
-const UPLOAD_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../uploads');
 
 export const VERIFICATION = ['pending', 'under_review', 'verified', 'rejected', 'suspended'];
-const REQUIRED_DOCS = ['id_proof', 'driving_license'];
+// The mechanic app collects one identity document; trade certificates and garage photos are optional.
+const REQUIRED_DOCS = ['id_proof'];
 
 // action -> { from: allowed source statuses, to, permission, reasonRequired }
 const TRANSITIONS = {
@@ -190,6 +190,13 @@ router.post('/:id/verification', (req, res, next) => {
                 WHERE id = ?`).run(t.to, reason ?? null, t.to, now, t.to, id);
     db.prepare(`INSERT INTO mechanic_status_history (mechanic_id, from_status, to_status, reason, staff_id, created_at)
                 VALUES (?,?,?,?,?,?)`).run(id, mech.verification_status, t.to, reason ?? null, req.staff.id, now);
+    const appNotice = {
+      approve: 'Congratulations! Your profile is approved. You can now receive requests.',
+      reject: 'Your verification was rejected. See the note for the reason.',
+      suspend: 'Your account was suspended. See the note for the reason.',
+      reactivate: 'Your account is active again. You can receive requests.',
+    }[action];
+    if (appNotice) notifyMechanic(db, id, 'account', appNotice);
     audit(req, `mechanic.${action}`, {
       entityType: 'mechanic', entityId: id,
       summary: `${t.verb} mechanic ${mech.name}`,

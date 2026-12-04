@@ -1,12 +1,15 @@
 import { Router } from 'express';
+import { existsSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import { getDb, tx, nowIso } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import {
   str, oneOf, pageParams, likeTerm, maskPhone, maskEmail, notFound, conflict, badRequest, intParam,
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
-import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { ACTIVE_STATUSES, UPLOAD_DIR } from '../lib/constants.js';
 import { distanceKm, livePosition, bestDistance } from '../lib/location.js';
+import { notifyApp, notifyMechanic } from '../lib/mobile.js';
 
 const router = Router();
 
@@ -139,9 +142,11 @@ router.get('/:id', requirePermission('requests.view'), (req, res) => {
     LEFT JOIN users u ON e.actor_type = 'customer' AND u.id = e.actor_id
     WHERE e.request_id = ? ORDER BY e.created_at ASC, e.id ASC`).all(id);
   const review = db.prepare('SELECT id, rating, comment, created_at, flagged FROM reviews WHERE request_id = ?').get(id) ?? null;
+  // Photos sent from the apps: the driver's photos of the problem and the mechanic's photos of the finished work.
+  const photos = db.prepare('SELECT id, kind, description, created_at FROM request_media WHERE request_id = ? ORDER BY created_at, rowid').all(id);
 
   res.json({
-    request: r, category, customer, mechanic, events, review,
+    request: r, category, customer, mechanic, events, review, photos,
     allowed: {
       assign: ASSIGNABLE.includes(r.status),
       reassign: REASSIGNABLE.includes(r.status),
@@ -185,6 +190,17 @@ router.get('/:id/candidates', requirePermission('requests.manage'), (req, res) =
   res.json({ items: items.slice(0, 30), eligibleCount: items.filter((c) => c.eligible).length, verifiedCount: items.length });
 });
 
+// One photo of a request, for staff who may view the request.
+router.get('/:id/photos/:photoId', requirePermission('requests.view'), (req, res) => {
+  const id = str(req.params.id, 'Request id', { required: true, max: 40 });
+  const photoId = str(req.params.photoId, 'Photo id', { required: true, max: 80 });
+  const photo = getDb().prepare('SELECT file_path, mime_type FROM request_media WHERE id = ? AND request_id = ?').get(photoId, id);
+  const full = photo ? resolve(UPLOAD_DIR, photo.file_path) : null;
+  if (!full || !full.startsWith(UPLOAD_DIR + sep) || !existsSync(full)) throw notFound('Photo');
+  res.set({ 'Content-Type': photo.mime_type, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=3600' });
+  res.sendFile(full);
+});
+
 function addEvent(db, requestId, status, note, staffId) {
   db.prepare(`INSERT INTO request_events (request_id, status, note, actor_type, actor_id, created_at)
               VALUES (?,?,?,?,?,?)`).run(requestId, status, note ?? null, 'staff', staffId, nowIso());
@@ -218,6 +234,11 @@ router.post('/:id/assign', requirePermission('requests.manage'), (req, res) => {
       ? `Reassigned from ${prev?.name ?? 'previous mechanic'} to ${m.name}. Reason: ${note}`
       : `Assigned to ${m.name}${note ? `. ${note}` : ''}`;
     addEvent(db, id, 'mechanic_assigned', eventNote, req.staff.id);
+    // Keep the apps in step: the job starts afresh for the new mechanic, and everyone involved is told.
+    db.prepare("UPDATE request_app SET job_status = 'accepted', timeline = '[]' WHERE request_id = ?").run(id);
+    notifyMechanic(db, mechanicId, 'accepted', `SaarthiMitra assigned request ${id} to you. Open Jobs to see it.`, id);
+    if (r.mechanic_id) notifyMechanic(db, r.mechanic_id, 'info', `Request ${id} was reassigned to another mechanic.`, id);
+    if (!r.is_demo) notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Mechanic assigned', `${m.name} was assigned to your request ${id}.`, id);
     audit(req, isReassign ? 'request.reassign' : 'request.assign', {
       entityType: 'request', entityId: id,
       summary: `${isReassign ? 'Reassigned' : 'Assigned'} request ${id} to ${m.name}`,
@@ -266,6 +287,8 @@ router.post('/:id/cancel', requirePermission('requests.manage'), (req, res) => {
     db.prepare(`UPDATE requests SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, cancelled_by = 'staff',
                 updated_at = ? WHERE id = ?`).run(now, reason, now, id);
     addEvent(db, id, 'cancelled', `Cancelled by staff. Reason: ${reason}`, req.staff.id);
+    if (r.mechanic_id) notifyMechanic(db, r.mechanic_id, 'info', `Request ${id} was cancelled by SaarthiMitra.`, id);
+    if (!r.is_demo) notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Request cancelled', `Your request ${id} was cancelled by SaarthiMitra. Reason: ${reason}`, id);
     audit(req, 'request.cancel', {
       entityType: 'request', entityId: id, summary: `Cancelled request ${id}`, details: { from: r.status, reason },
     });

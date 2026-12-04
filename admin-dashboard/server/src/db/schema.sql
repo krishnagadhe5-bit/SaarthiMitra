@@ -380,3 +380,121 @@ CREATE TABLE IF NOT EXISTS kb_revisions (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_kb_rev ON kb_revisions(article_id);
+
+-- ============================ Mobile app API (/api/v1) ============================
+-- Accounts and state for the truck driver app and the mechanic app. Rows created
+-- through these tables are real platform data (is_demo = 0 on the business tables).
+
+-- One-time passwords. Only a hash is stored. `payload` holds a pending driver registration.
+CREATE TABLE IF NOT EXISTS app_otps (
+  id         INTEGER PRIMARY KEY,
+  actor_type TEXT NOT NULL CHECK (actor_type IN ('driver','mechanic')),
+  phone      TEXT NOT NULL,              -- 10 digits
+  purpose    TEXT NOT NULL,
+  code_hash  TEXT NOT NULL,
+  payload    TEXT,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  sent_at    TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  verified_at TEXT,
+  UNIQUE (actor_type, phone)
+);
+
+-- App sign-in sessions. Only token hashes are stored.
+CREATE TABLE IF NOT EXISTS app_sessions (
+  id                 INTEGER PRIMARY KEY,
+  actor_type         TEXT NOT NULL CHECK (actor_type IN ('driver','mechanic')),
+  actor_id           INTEGER NOT NULL,
+  access_hash        TEXT NOT NULL UNIQUE,
+  access_expires_at  TEXT NOT NULL,
+  refresh_hash       TEXT UNIQUE,
+  refresh_expires_at TEXT,
+  created_at         TEXT NOT NULL,
+  last_used_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_app_sessions_actor ON app_sessions(actor_type, actor_id);
+
+-- Driver details the app keeps beyond the columns of `users` (licence, language, consent...), as JSON.
+CREATE TABLE IF NOT EXISTS driver_profiles (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  data    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS driver_trucks (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reg_number TEXT NOT NULL,
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  data       TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (user_id, reg_number)
+);
+
+-- A mechanic's app account. The onboarding form is kept as JSON; the `mechanics` row that
+-- staff see is created when the mechanic submits the registration for verification.
+CREATE TABLE IF NOT EXISTS mechanic_accounts (
+  id           INTEGER PRIMARY KEY,
+  mobile       TEXT NOT NULL UNIQUE,     -- 10 digits
+  data         TEXT NOT NULL,
+  progress     INTEGER NOT NULL DEFAULT 1,
+  mechanic_id  INTEGER UNIQUE REFERENCES mechanics(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL,
+  submitted_at TEXT
+);
+
+-- What the apps know about a request beyond the columns of `requests`.
+CREATE TABLE IF NOT EXISTS request_app (
+  request_id          TEXT PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE,
+  user_id             INTEGER NOT NULL,
+  client_request_id   TEXT NOT NULL,
+  type                TEXT NOT NULL CHECK (type IN ('BREAKDOWN','MECHANIC','TYRE')),
+  category            TEXT NOT NULL,     -- the driver app's category code, e.g. ENGINE (TYRE for tyre requests)
+  tyre                TEXT,              -- JSON: what a tyre request asked for
+  truck               TEXT,              -- JSON snapshot of the truck at request time
+  location            TEXT,              -- JSON: accuracy, state, source
+  job_status          TEXT,              -- the mechanic app's finer-grained step
+  timeline            TEXT NOT NULL DEFAULT '[]',
+  needed_parts        TEXT,
+  completion          TEXT,
+  invoice_number      TEXT,
+  invoice_at          TEXT,
+  driver_confirmed_at TEXT,
+  UNIQUE (user_id, client_request_id)
+);
+
+-- Photos attached to a request (by the driver) or to its completion report (by the mechanic).
+CREATE TABLE IF NOT EXISTS request_media (
+  id          TEXT PRIMARY KEY,          -- random; also the capability used in the media URL
+  request_id  TEXT NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL CHECK (kind IN ('request','completion')),
+  file_path   TEXT NOT NULL,
+  mime_type   TEXT NOT NULL,
+  description TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_request_media ON request_media(request_id);
+
+-- In-app notifications shown inside the driver and mechanic apps.
+CREATE TABLE IF NOT EXISTS app_notifications (
+  id         INTEGER PRIMARY KEY,
+  actor_type TEXT NOT NULL CHECK (actor_type IN ('driver','mechanic')),
+  actor_id   INTEGER NOT NULL,
+  kind       TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  request_id TEXT,
+  is_read    INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_notifications ON app_notifications(actor_type, actor_id, created_at);
+
+-- Private files an app user uploaded about themselves (profile photo, licence, truck papers).
+-- Served only to the signed-in owner.
+CREATE TABLE IF NOT EXISTS app_files (
+  id         TEXT PRIMARY KEY,
+  actor_type TEXT NOT NULL CHECK (actor_type IN ('driver','mechanic')),
+  actor_id   INTEGER NOT NULL,
+  file_path  TEXT NOT NULL,
+  mime_type  TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);

@@ -114,13 +114,25 @@ The full matrix is on **Team Management → Roles & Permissions**, read live fro
 - **Settings:** display name; platform settings (commission, service targets, support contacts) with audit; integration keys.
 - **Security:** your active sessions with sign-out (one or all others), recent sign-in attempts, change password.
 - **Audit logs:** search and filter by staff, action, record type and date; details view; CSV export.
+- **Data export & delete** (Super Admin, *System*): pick dates (India days), a truck driver or a mechanic. *Download Excel* gives one workbook with a day-by-day sheet, every request, truck drivers and mechanics, including phone numbers. *Delete data* permanently removes the requests in view, a truck driver's account, or a mechanic's account; each needs `DELETE` typed, is audited, and never removes anything with recorded payments.
+
+## Mobile app API
+
+`mobile-app/` talks to `/api/v1` on this server when it runs with `EXPO_PUBLIC_LOCAL_MODE=false`. Start the server with `npm run start:lan` so phones on the same Wi-Fi can reach it (plain `npm start` listens on this computer only).
+
+- **Truck driver app** (`src/routes/mobile/driver.js`): OTP sign-in with refresh tokens, profile, licence and truck details with private photo uploads, Emergency SOS, request tracking, cancel, confirm, rating, problem reports and in-app notifications. A registered driver is a row in `users`; an SOS is a row in `requests`; a rating is a row in `reviews`; a reported problem is a complaint in `support_tickets`.
+- **Mechanic app** (`src/routes/mobile/mechanic.js`): OTP sign-in, the onboarding form, submission for verification, availability, the request feed, accepting, trip and completion reports, receipts and notices. A mechanic appears in the console when they submit the registration, with their ID proof, certificates and garage photos as documents.
+- A mechanic is approved under **Verification** (one identity document is required). Only approved, available mechanics are offered requests, and only within their travel distance. A request is accepted by exactly one mechanic; the driver's phone number is shared with that mechanic only.
+- Staff can still assign, reassign or cancel a request; the apps are told.
+- App users sign in with bearer tokens of which only hashes are stored. These tokens never open the staff API.
+- `npm run clear:demo` removes all demo data so only records from the apps remain.
 
 ### Still needs integration
 
-1. **Customer and mechanic apps → this API.** Until the apps send registrations, requests and status updates here, all business data is demo data. Deactivating or blocking a customer only changes the admin record; the UI says so.
+1. **SMS for app OTPs.** The driver and mechanic apps sign in through this server (see *Mobile app API*), but no SMS provider is connected, so the code is returned to the app and shown with a notice. A phone number therefore identifies an account without proving who owns it. Set `SM_SMS_PROVIDER` once a delivery worker exists; the code is then no longer returned.
 2. **Email provider** for password resets. Until one is configured, the reset link is printed to the API console (outside production only).
-3. **Document file uploads** from mechanics. Document details are stored now, and viewing works once files exist in `server/uploads/`.
-4. **Live mechanic locations.** The mechanic app doesn't report positions yet, so the map shows only demo positions. The candidate list in the Assign dialog says whether each distance comes from a live position or the workshop base.
+3. **Driver licence review.** Drivers can submit licence details and photos from the app; they are stored, but the console has no screen to review them, so they stay *Pending*.
+4. **Tyre shops, chat and online payment.** No tyre shops are on the platform. A tyre request from the driver app is stored as a *Flat Tyre / Puncture* request with everything the driver entered; it is not offered in the mechanic app's feed, so staff assign a mechanic to it. The driver app's messages and payments have nothing to connect to yet and are refused with a clear message. Completion reports carry the amount the mechanic charged; staff can record the payment under Finance.
 5. **Push / SMS provider.** Notifications are stored in an outbox with every recipient `awaiting_provider`. Nothing is marked delivered. Set `SM_PUSH_PROVIDER` once a delivery worker exists.
 6. **Customer-raised tickets.** Customers can't open tickets from the app yet, so staff log them from calls and emails. Ticket updates aren't sent to customers.
 7. **Map tiles.** Tiles come from the public OpenStreetMap servers, which is fine for an internal tool with light use. For heavier use, switch to a commercial tile provider in `web/src/pages/tracking/TrackingPage.tsx`.

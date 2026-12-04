@@ -15,6 +15,7 @@ import { getDb, tx } from '../src/db/index.js';
 import { hashPassword, generatePassword } from '../src/lib/security.js';
 import { ROLES } from '../src/lib/rbac.js';
 import { seedPhase3 } from './seed-phase3.js';
+import { deleteDemoRows } from './demo-rows.js';
 
 const { values } = parseArgs({ options: { reset: { type: 'boolean', default: false } } });
 const db = getDb();
@@ -228,23 +229,7 @@ const password = process.env.SM_DEMO_PASSWORD || generatePassword();
 const passwordHash = await hashPassword(password);
 
 const result = tx(() => {
-  if (values.reset) {
-    db.exec(`
-      DELETE FROM transactions WHERE is_demo = 1;
-      DELETE FROM payouts WHERE is_demo = 1;
-      DELETE FROM ai_conversations WHERE is_demo = 1;
-      DELETE FROM kb_articles WHERE is_demo = 1;
-      DELETE FROM support_tickets WHERE is_demo = 1;
-      DELETE FROM notifications WHERE id IN (SELECT notification_id FROM notification_recipients r
-        WHERE (r.recipient_type = 'user' AND r.recipient_id IN (SELECT id FROM users WHERE is_demo = 1))
-           OR (r.recipient_type = 'mechanic' AND r.recipient_id IN (SELECT id FROM mechanics WHERE is_demo = 1)));
-      DELETE FROM reviews WHERE is_demo = 1;
-      DELETE FROM request_events WHERE request_id IN (SELECT id FROM requests WHERE is_demo = 1);
-      DELETE FROM requests WHERE is_demo = 1;
-      DELETE FROM mechanics WHERE is_demo = 1;
-      DELETE FROM users WHERE is_demo = 1;
-      DELETE FROM staff WHERE is_demo = 1;`);
-  }
+  if (values.reset) deleteDemoRows(db);
 
   // Staff: one demo account per role.
   const staffIds = {};

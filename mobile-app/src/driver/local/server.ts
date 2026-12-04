@@ -443,13 +443,20 @@ route('POST', '/route/suggestions', async ({ db, body }) => {
 });
 
 // No real safety-zone data source exists yet, so none is shown.
-route('GET', '/safety/zones', ({ acc }) => { acc(); return []; });
+route('GET', '/safety/zones', () => []);
 
 // ---------------------------------------------------------------------------------------------
 // Entry point used by api/client.ts
 // ---------------------------------------------------------------------------------------------
+/**
+ * Lookups the phone does itself in every mode: nearby mechanics, tyre shops and food places, route
+ * suggestions and safety zones. They read OpenStreetMap / Google directly and need no SaarthiMitra account,
+ * so they keep working here when a SaarthiMitra backend handles everything else.
+ */
+export const isPhonePath = (rawPath: string) => /^\/(mechanics|tyre-shops|food|route|safety)\//.test(rawPath);
+
 export async function localRequest<T>(method: string, rawPath: string, opts: { body?: unknown; form?: FormData } = {}): Promise<T> {
-  if (!LOCAL_MODE) throw err(500, 'Local mode is off', 'LOCAL_MODE_OFF');
+  if (!LOCAL_MODE && !isPhonePath(rawPath)) throw err(500, 'Local mode is off', 'LOCAL_MODE_OFF');
   const db = await getDb();
   const [path, qs] = rawPath.split('?');
   const query = parseQuery(qs);

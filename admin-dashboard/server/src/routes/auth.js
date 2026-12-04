@@ -6,28 +6,13 @@ import {
 import { createSession, destroySession, requireAuth } from '../lib/session.js';
 import { HttpError, badRequest, str } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
+import { throttle } from '../lib/throttle.js';
 
 const router = Router();
 
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 15;
 const RESET_TOKEN_MINUTES = 30;
-
-// Per-IP throttle for login / reset endpoints (in-memory; per server instance).
-const ipHits = new Map();
-function throttle(req, limit = 20, windowMs = 15 * 60000) {
-  const key = `${req.path}:${req.ip}`;
-  const now = Date.now();
-  const hit = ipHits.get(key);
-  if (!hit || now - hit.start > windowMs) {
-    ipHits.set(key, { start: now, count: 1 });
-    return;
-  }
-  hit.count += 1;
-  if (hit.count > limit) {
-    throw new HttpError(429, 'Too many attempts from this network. Please wait a few minutes and try again.', 'rate_limited');
-  }
-}
 
 const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 

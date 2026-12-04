@@ -13,8 +13,10 @@ export function getDb() {
   if (DB_PATH !== ':memory:') mkdirSync(dirname(DB_PATH), { recursive: true });
   db = new DatabaseSync(DB_PATH);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-  db.exec(readFileSync(resolve(here, 'schema.sql'), 'utf8'));
+  const schema = readFileSync(resolve(here, 'schema.sql'), 'utf8');
+  db.exec(schema);
   migrate(db);
+  rebuildRequestApp(db, schema);
   seedCategories(db);
   return db;
 }
@@ -33,6 +35,26 @@ function migrate(d) {
   for (const [table, col, def] of ADDED_COLUMNS) {
     const cols = d.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
     if (!cols.includes(col)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  }
+}
+
+// request_app first shipped without tyre requests. SQLite cannot change a CHECK constraint in
+// place, so an older table is rebuilt from the current definition and its rows are copied over.
+function rebuildRequestApp(d, schema) {
+  const current = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'request_app'").get().sql;
+  if (current.includes("'TYRE'")) return;
+  const create = /CREATE TABLE IF NOT EXISTS request_app \([^;]*\);/.exec(schema)[0];
+  const cols = d.prepare('PRAGMA table_info(request_app)').all().map((c) => c.name).join(', ');
+  d.exec('BEGIN IMMEDIATE');
+  try {
+    d.exec('ALTER TABLE request_app RENAME TO request_app_old');
+    d.exec(create);
+    d.exec(`INSERT INTO request_app (${cols}) SELECT ${cols} FROM request_app_old`);
+    d.exec('DROP TABLE request_app_old');
+    d.exec('COMMIT');
+  } catch (err) {
+    d.exec('ROLLBACK');
+    throw err;
   }
 }
 

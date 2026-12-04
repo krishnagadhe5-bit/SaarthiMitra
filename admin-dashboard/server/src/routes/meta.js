@@ -17,10 +17,12 @@ router.get('/meta', requireAuth, (_req, res) => {
     demoData: { active: demo.users + demo.mechanics + demo.requests > 0, ...demo },
     categories,
     integrations: {
-      customerAppSync: false,     // the customer app currently stores data only in the browser
+      // True once a driver or mechanic has signed in to the mobile app against this backend.
+      customerAppSync: !!db.prepare('SELECT 1 FROM app_sessions LIMIT 1').get(),
       emailProvider: !!process.env.SM_EMAIL_PROVIDER,
       pushProvider: !!process.env.SM_PUSH_PROVIDER,
-      liveLocationFeed: false,  // the mechanic app does not report positions to this backend yet
+      // True once a real mechanic's phone has reported a position.
+      liveLocationFeed: !!db.prepare('SELECT 1 FROM mechanics WHERE is_demo = 0 AND location_updated_at IS NOT NULL LIMIT 1').get(),
       paymentGateway: false,    // no payment provider: finance entries are recorded by staff
       aiAssistant: false,       // neither app has an AI assistant that reports here yet
     },

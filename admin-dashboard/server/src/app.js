@@ -23,6 +23,8 @@ import financeRoutes from './routes/finance.js';
 import kbRoutes from './routes/kb.js';
 import reportRoutes from './routes/reports.js';
 import { analyticsRouter as aiRoutes, ingestRouter } from './routes/ai.js';
+import mobileRoutes from './routes/mobile/index.js';
+import dataRoutes from './routes/data.js';
 
 export function createApp() {
   getDb(); // open + migrate on startup
@@ -67,7 +69,10 @@ export function createApp() {
   api.use('/kb', kbRoutes);
   api.use('/reports', reportRoutes);
   api.use('/ai', aiRoutes);
+  api.use('/data', dataRoutes);
   api.use((_req, _res, next) => next(new HttpError(404, 'API route not found.', 'not_found')));
+  // The driver and mechanic apps. Mounted first so /api/v1 never reaches the staff API below.
+  app.use('/api/v1', mobileRoutes);
   app.use('/api', api);
 
   // In production the server also serves the built admin frontend.

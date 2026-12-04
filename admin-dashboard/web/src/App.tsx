@@ -43,6 +43,7 @@ const PerformancePage = lazy(() => import('./pages/analytics/PerformancePage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const SecurityPage = lazy(() => import('./pages/SecurityPage'));
 const AuditLogsPage = lazy(() => import('./pages/AuditLogsPage'));
+const DataPage = lazy(() => import('./pages/DataPage'));
 
 function NotFound() {
   return (
@@ -104,6 +105,7 @@ export default function App() {
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="security" element={<SecurityPage />} />
                 <Route path="audit-logs" element={guard(['audit.view'], <AuditLogsPage />)} />
+                <Route path="data" element={guard(['data.manage'], <DataPage />)} />
                 <Route path="*" element={<NotFound />} />
               </Route>
             </Routes>

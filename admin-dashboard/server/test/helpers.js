@@ -27,15 +27,16 @@ export async function setup() {
   });
   after(() => { server.close(); getDb().close(); rmSync(dir, { recursive: true, force: true }); });
 
-  ctx.call = async (method, path, { body, cookie, csrf = true } = {}) => {
+  ctx.call = async (method, path, { body, form, cookie, token, csrf = true } = {}) => {
     const res = await fetch(ctx.base + path, {
       method,
       headers: {
         ...(body ? { 'content-type': 'application/json' } : {}),
         ...(csrf ? { 'x-sm-admin': '1' } : {}),
         ...(cookie ? { cookie } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: form ?? (body ? JSON.stringify(body) : undefined),
     });
     const json = await res.json().catch(() => null);
     return { status: res.status, json, setCookie: res.headers.get('set-cookie') };

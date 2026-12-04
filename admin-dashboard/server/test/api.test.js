@@ -144,7 +144,7 @@ test('mechanic verification state machine', async () => {
   const cookie = await login('mechanic_manager');
   const db = getDb();
   const pending = db.prepare(`SELECT m.id FROM mechanics m WHERE verification_status = 'pending'
-    AND EXISTS (SELECT 1 FROM mechanic_documents d WHERE d.mechanic_id = m.id AND d.doc_type = 'driving_license') LIMIT 1`).get();
+    AND EXISTS (SELECT 1 FROM mechanic_documents d WHERE d.mechanic_id = m.id AND d.doc_type = 'id_proof') LIMIT 1`).get();
   const path = `/mechanics/${pending.id}/verification`;
   assert.equal((await call('POST', path, { cookie, body: { action: 'suspend', reason: 'not yet verified at all' } })).status, 409);
   assert.equal((await call('POST', path, { cookie, body: { action: 'start_review' } })).status, 200);
@@ -156,13 +156,11 @@ test('mechanic verification state machine', async () => {
   assert.deepEqual(hist.slice(-4), ['under_review', 'verified', 'suspended', 'verified']);
 
   // Missing required document blocks approval.
-  const noLicence = db.prepare(`SELECT m.id FROM mechanics m WHERE verification_status IN ('pending','under_review')
-    AND NOT EXISTS (SELECT 1 FROM mechanic_documents d WHERE d.mechanic_id = m.id AND d.doc_type = 'driving_license') LIMIT 1`).get();
-  if (noLicence) {
-    const r = await call('POST', `/mechanics/${noLicence.id}/verification`, { cookie, body: { action: 'approve' } });
-    assert.equal(r.status, 409);
-    assert.match(r.json.error.message, /driving license/);
-  }
+  const noId = db.prepare("SELECT id FROM mechanics WHERE verification_status = 'pending' AND id <> ? LIMIT 1").get(pending.id);
+  db.prepare("DELETE FROM mechanic_documents WHERE mechanic_id = ? AND doc_type = 'id_proof'").run(noId.id);
+  const blocked = await call('POST', `/mechanics/${noId.id}/verification`, { cookie, body: { action: 'approve' } });
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.json.error.message, /id proof/);
 
   // Cannot suspend a mechanic with an active job.
   const busy = db.prepare(`SELECT mechanic_id AS id FROM requests WHERE status IN ('mechanic_assigned','on_the_way','arrived','in_progress') AND mechanic_id IS NOT NULL LIMIT 1`).get();

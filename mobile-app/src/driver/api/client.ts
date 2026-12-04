@@ -3,7 +3,7 @@ import { tokenStore } from '../services/storage';
 import type { AuthTokens } from '../types';
 import { ApiError } from './errors';
 import { LOCAL_MODE } from '../local/config';
-import { localRequest } from '../local/server';
+import { isPhonePath, localRequest } from '../local/server';
 
 export { ApiError };
 
@@ -53,12 +53,13 @@ export interface RequestOptions {
 export async function apiRequest<T>(path: string, opts: RequestOptions = {}, retried = false): Promise<T> {
   const { method = 'GET', body, form, auth = true, timeoutMs } = opts;
 
-  // Local mode (no backend yet): answered on the phone by local/server.ts. No SaarthiMitra server is contacted.
-  if (LOCAL_MODE) {
+  // Local mode (no backend): answered on the phone by local/server.ts. No SaarthiMitra server is contacted.
+  // Nearby-place lookups are answered on the phone in every mode (see isPhonePath).
+  if (LOCAL_MODE || isPhonePath(path)) {
     try {
       return await localRequest<T>(method, path, { body, form });
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401 && auth) {
+      if (LOCAL_MODE && e instanceof ApiError && e.status === 401 && auth) {
         await tokenStore.clear();
         onSessionExpired?.();
       }
@@ -110,7 +111,9 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}, ret
   }
   if (!res.ok) {
     const err = (json as { error?: { message?: string; code?: string; details?: unknown } } | null)?.error;
-    throw new ApiError(err?.message || `Request failed (${res.status})`, res.status, err?.code || 'ERROR', err?.details);
+    // NO_SERVICE: the server has nobody to deliver this kind of request to (e.g. tyre shops). Treated like
+    // "not delivered", so an emergency stays on the phone as NOT SENT with its retry and SMS options.
+    throw new ApiError(err?.message || `Request failed (${res.status})`, res.status, err?.code || 'ERROR', err?.details, err?.code === 'NO_SERVICE');
   }
   return json as T;
 }

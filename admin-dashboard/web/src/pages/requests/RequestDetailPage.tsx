@@ -30,7 +30,7 @@ export default function RequestDetailPage() {
 
   if (error) return <Card><ErrorState error={error} onRetry={reload} /></Card>;
   if (!data) return <PageLoading />;
-  const { request: r, customer, mechanic, events, review, allowed, category } = data;
+  const { request: r, customer, mechanic, events, review, photos, allowed, category } = data;
   const manage = can('requests.manage');
   const terminal = r.status === 'completed' || r.status === 'cancelled';
   const done = () => { setDialog(null); reload(); };
@@ -80,6 +80,28 @@ export default function RequestDetailPage() {
               </div>
             </div>
           </Card>
+
+          {photos.length > 0 && (
+            <Card>
+              <CardHeader title="Photos" description="Sent from the driver and mechanic apps. Select a photo to open it full size." />
+              <ul className="grid grid-cols-2 gap-3 px-5 pb-5 sm:grid-cols-3">
+                {photos.map((p) => {
+                  const src = `/api/requests/${encodeURIComponent(r.id)}/photos/${encodeURIComponent(p.id)}`;
+                  const from = p.kind === 'request' ? 'From the driver' : 'Completed work, from the mechanic';
+                  return (
+                    <li key={p.id}>
+                      <a href={src} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border border-slate-200 bg-slate-50 hover:border-accent-600">
+                        <img src={src} alt={p.description ?? from} loading="lazy" className="aspect-[4/3] w-full object-cover" />
+                      </a>
+                      <p className="mt-1.5 text-xs font-medium text-slate-700">{from}</p>
+                      {p.description && <p className="text-xs text-slate-600">{p.description}</p>}
+                      <p className="text-xs text-slate-500">{fmtDateTime(p.created_at)}</p>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          )}
 
           <Card>
             <CardHeader title="Progress timeline" description="Every status change, who made it, and when" />

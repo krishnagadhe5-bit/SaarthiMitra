@@ -4,7 +4,7 @@ export type Permission =
   | 'requests.view' | 'requests.manage' | 'audit.view' | 'staff.manage' | 'analytics.view' | 'finance.view'
   | 'tracking.view' | 'support.view' | 'support.manage' | 'reviews.view' | 'reviews.moderate'
   | 'notifications.send' | 'notifications.emergency'
-  | 'finance.manage' | 'kb.view' | 'kb.edit' | 'kb.approve' | 'settings.manage';
+  | 'finance.manage' | 'kb.view' | 'kb.edit' | 'kb.approve' | 'settings.manage' | 'data.manage';
 
 export interface Staff {
   id: number;
@@ -98,6 +98,7 @@ export interface RequestDetail {
   };
   events: { id: number; status: RequestStatus; note: string | null; actor_type: string; actor_name: string | null; created_at: string }[];
   review: { id: number; rating: number; comment: string | null; created_at: string; flagged: number } | null;
+  photos: { id: string; kind: 'request' | 'completion'; description: string | null; created_at: string }[];
   allowed: { assign: boolean; reassign: boolean; cancel: boolean; nextStatuses: RequestStatus[] };
 }
 

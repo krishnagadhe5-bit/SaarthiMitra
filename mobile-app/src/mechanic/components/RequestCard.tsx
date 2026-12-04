@@ -41,8 +41,16 @@ export function RequestSummary({ r, full, actions }: { r: RequestView; full?: bo
   );
 }
 
-/** Tap-to-call driver using the phone dialer. */
+/** Tap-to-call driver using the phone dialer. The number is shared only once the mechanic has taken the job. */
 export function ContactRow({ r }: { r: RequestView }) {
+  if (!r.driver.phone) {
+    return (
+      <View style={{ gap: 4 }}>
+        <Text style={{ fontWeight: "600", color: colors.ink }}>{r.driver.name}</Text>
+        <Text style={{ color: colors.muted }}>Phone number is shown after you accept</Text>
+      </View>
+    );
+  }
   return (
     <View style={{ gap: 4 }}>
       <Text style={{ fontWeight: "600", color: colors.ink }}>{r.driver.name}</Text>

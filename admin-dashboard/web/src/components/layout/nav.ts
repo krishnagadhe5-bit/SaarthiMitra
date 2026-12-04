@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Users, Wrench, ShieldCheck, Tags, ClipboardList, Activity, CheckCircle2, XCircle, Map, MessageSquareWarning,
   LifeBuoy, Star, MessageSquareText, Bot, BookOpen, Receipt, IndianRupee, Wallet, FileBarChart, Gauge, UserCog, KeyRound,
-  Bell, History, Settings, Shield, ScrollText, type LucideIcon,
+  Bell, History, Settings, Shield, ScrollText, Database, type LucideIcon,
 } from 'lucide-react';
 import type { Permission } from '../../lib/types';
 
@@ -84,6 +84,7 @@ export const NAV: NavSection[] = [
       { label: 'Settings', to: '/settings', icon: Settings, anyOf: ['dashboard.view'], phase: 3 },
       { label: 'Security', to: '/security', icon: Shield, anyOf: ['dashboard.view'], phase: 3 },
       { label: 'Audit Logs', to: '/audit-logs', icon: ScrollText, anyOf: ['audit.view'], phase: 3 },
+      { label: 'Data Export & Delete', to: '/data', icon: Database, anyOf: ['data.manage'], phase: 3 },
     ],
   },
 ];

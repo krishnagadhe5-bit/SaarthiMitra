@@ -48,4 +48,11 @@ npm run test:counter
 
 ## Settings
 
-Copy `.env.example` to `.env.local` for the truck driver keys (maps, routing, tolls). The mechanic demo switch is `DEMO_MODE` in `src/mechanic/config.ts`.
+Copy `.env.example` to `.env.local` for the truck driver keys (maps, routing, tolls).
+
+`EXPO_PUBLIC_LOCAL_MODE` switches the whole app between two modes:
+
+- `true` (default): local mode. Both apps keep their data on the phone. The mechanic app shows labelled demo requests and the "demo admin" controls (`DEMO_MODE` in `src/mechanic/config.ts` follows this switch).
+- `false`: connected. Both apps use the backend in `admin-dashboard/server` (`/api/v1`), and their data shows in the admin dashboard. See the root `README.md` for the steps.
+
+In connected mode the driver app still looks up nearby mechanics, tyre shops and food places on the phone (`isPhonePath` in `src/driver/local/server.ts`). The mechanic app's two data layers are `src/mechanic/lib/api.local.ts` and `src/mechanic/lib/api.remote.ts`; screens only import `src/mechanic/lib/api.ts`.

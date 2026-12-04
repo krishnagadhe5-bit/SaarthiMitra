@@ -45,7 +45,7 @@ export default function RequestDetail() {
         <KV label="Problem described">{r.description}</KV>
         <KV label="Damage photos"><PhotoGallery uris={r.photos} /></KV>
         <Row wrap={false}>
-          <Button title="Call driver" icon="call" variant="ghost" onPress={() => callNumber(r.driver.phone)} />
+          {r.driver.phone ? <Button title="Call driver" icon="call" variant="ghost" onPress={() => callNumber(r.driver.phone)} /> : null}
           <Button title="Preview route" icon="navigate" variant="ghost" onPress={() => openDirections(r.location.lat, r.location.lng)} />
         </Row>
       </Card>

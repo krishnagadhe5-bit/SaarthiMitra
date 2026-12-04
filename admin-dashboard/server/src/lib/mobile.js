@@ -1,0 +1,222 @@
+// Shared pieces of the mobile app API (/api/v1): phone numbers, one-time passwords,
+// app sessions, in-app notifications, stored photos and request numbering.
+import { randomInt } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { getDb, nowIso } from '../db/index.js';
+import { HttpError } from './http.js';
+import { randomToken, sha256 } from './security.js';
+import { UPLOAD_DIR } from './constants.js';
+
+/** Error in the shape both apps read: { error: { message, code, details } }. */
+export class AppError extends HttpError {
+  constructor(status, message, code, details) {
+    super(status, message, code);
+    this.details = details;
+  }
+}
+export const invalid = (message) => new AppError(400, message, 'VALIDATION_ERROR');
+export const notFoundApp = (what) => new AppError(404, `${what} not found`, 'NOT_FOUND');
+
+/* ---------------- phone numbers ---------------- */
+
+export const isIndianMobile = (s) => typeof s === 'string' && /^[6-9]\d{9}$/.test(s);
+/** "9876543210" -> "+91 98765 43210", the format the admin console stores. */
+export const storedPhone = (digits) => `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+/** "+91 98765 43210" -> "9876543210" */
+export const phoneDigits = (stored) => String(stored ?? '').replace(/\D/g, '').slice(-10);
+
+/* ---------------- one-time passwords ---------------- */
+// No SMS provider is connected yet (SM_SMS_PROVIDER is unset), so the code cannot be delivered.
+// Until one is, the code is returned to the app, which shows it with a clear "no SMS sent" notice.
+// That makes a phone number an identifier, not proof of ownership.
+
+const OTP_MINUTES = 5;
+const OTP_RESEND_SECONDS = 20;
+const OTP_MAX_ATTEMPTS = 5;
+export const smsConnected = () => !!process.env.SM_SMS_PROVIDER;
+
+/** Creates (or replaces) the code for this phone. Returns the fields of the app's OtpResponse. */
+export function createOtp(actorType, phone, purpose, payload = null) {
+  const db = getDb();
+  const prev = db.prepare('SELECT sent_at, payload FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
+  if (prev && Date.now() - Date.parse(prev.sent_at) < OTP_RESEND_SECONDS * 1000 && payload === null) {
+    throw new AppError(429, 'Please wait a few seconds before asking for a new code.', 'OTP_TOO_SOON');
+  }
+  const code = String(randomInt(0, 1000000)).padStart(6, '0');
+  const now = Date.now();
+  db.prepare(`INSERT INTO app_otps (actor_type, phone, purpose, code_hash, payload, attempts, sent_at, expires_at, verified_at)
+              VALUES (?,?,?,?,?,0,?,?,NULL)
+              ON CONFLICT (actor_type, phone) DO UPDATE SET purpose = excluded.purpose, code_hash = excluded.code_hash,
+                payload = COALESCE(excluded.payload, app_otps.payload), attempts = 0, sent_at = excluded.sent_at,
+                expires_at = excluded.expires_at, verified_at = NULL`)
+    .run(actorType, phone, purpose, sha256(`${phone}:${code}`), payload ? JSON.stringify(payload) : null,
+      new Date(now).toISOString(), new Date(now + OTP_MINUTES * 60000).toISOString());
+  return {
+    sent: false, smsDelivered: false, expiresInSeconds: OTP_MINUTES * 60, resendAfterSeconds: OTP_RESEND_SECONDS,
+    ...(smsConnected() ? {} : { devOtp: code }),
+  };
+}
+
+/** Checks the code. On success the row is marked verified and returned (with its parsed payload). */
+export function verifyOtp(actorType, phone, code) {
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
+  if (!row || row.verified_at) throw new AppError(400, 'Please request a new OTP.', 'OTP_MISSING');
+  if (Date.parse(row.expires_at) < Date.now()) throw new AppError(400, 'This OTP has expired. Request a new one.', 'OTP_EXPIRED');
+  if (row.attempts >= OTP_MAX_ATTEMPTS) throw new AppError(429, 'Too many wrong attempts. Request a new OTP.', 'OTP_LOCKED');
+  if (row.code_hash !== sha256(`${phone}:${String(code ?? '').trim()}`)) {
+    db.prepare('UPDATE app_otps SET attempts = attempts + 1 WHERE id = ?').run(row.id);
+    throw new AppError(400, 'That OTP is not correct.', 'OTP_INVALID', { attemptsLeft: OTP_MAX_ATTEMPTS - row.attempts - 1 });
+  }
+  db.prepare('UPDATE app_otps SET verified_at = ? WHERE id = ?').run(nowIso(), row.id);
+  return { ...row, payload: row.payload ? JSON.parse(row.payload) : null };
+}
+
+/** True when this phone passed the OTP check in the last few minutes and has not used it yet. */
+export function consumeVerifiedOtp(actorType, phone) {
+  const db = getDb();
+  const row = db.prepare('SELECT id, verified_at FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
+  if (!row?.verified_at || Date.now() - Date.parse(row.verified_at) > 10 * 60000) return false;
+  db.prepare('DELETE FROM app_otps WHERE id = ?').run(row.id);
+  return true;
+}
+
+/* ---------------- sessions ---------------- */
+
+const ACCESS_HOURS = { driver: 12, mechanic: 7 * 24 };
+const REFRESH_DAYS = 30;
+const TOUCH_EVERY_MS = 60_000;
+
+export function issueSession(actorType, actorId) {
+  const accessToken = `sma_${randomToken()}`;
+  const refreshToken = actorType === 'driver' ? `smr_${randomToken()}` : null;
+  const now = Date.now();
+  getDb().prepare(`INSERT INTO app_sessions (actor_type, actor_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at)
+                   VALUES (?,?,?,?,?,?,?)`)
+    .run(actorType, actorId, sha256(accessToken), new Date(now + ACCESS_HOURS[actorType] * 3600000).toISOString(),
+      refreshToken ? sha256(refreshToken) : null, refreshToken ? new Date(now + REFRESH_DAYS * 86400000).toISOString() : null,
+      new Date(now).toISOString());
+  return { accessToken, refreshToken };
+}
+
+/** Swaps a valid refresh token for a new pair (the old pair stops working). */
+export function rotateSession(refreshToken) {
+  const db = getDb();
+  const s = typeof refreshToken === 'string' ? db.prepare('SELECT * FROM app_sessions WHERE refresh_hash = ?').get(sha256(refreshToken)) : null;
+  if (!s || Date.parse(s.refresh_expires_at) < Date.now()) throw new AppError(401, 'Your session has expired. Please log in again.', 'SESSION_EXPIRED');
+  db.prepare('DELETE FROM app_sessions WHERE id = ?').run(s.id);
+  return issueSession(s.actor_type, s.actor_id);
+}
+
+const bearer = (req) => /^Bearer\s+(sma_[A-Za-z0-9_-]{20,100})$/.exec(req.get('authorization') ?? '')?.[1];
+
+export function endSession(req) {
+  const token = bearer(req);
+  if (token) getDb().prepare('DELETE FROM app_sessions WHERE access_hash = ?').run(sha256(token));
+}
+
+/** Middleware: requires a signed-in app user of this kind and sets req.actorId. */
+export function appAuth(actorType) {
+  return (req, _res, next) => {
+    const expired = new AppError(401, 'Your session has expired. Please log in again.', 'SESSION_EXPIRED');
+    const token = bearer(req);
+    if (!token) return next(expired);
+    const db = getDb();
+    const s = db.prepare('SELECT * FROM app_sessions WHERE access_hash = ?').get(sha256(token));
+    if (!s || s.actor_type !== actorType || Date.parse(s.access_expires_at) < Date.now()) return next(expired);
+    if (!s.last_used_at || Date.now() - Date.parse(s.last_used_at) > TOUCH_EVERY_MS) {
+      const now = nowIso();
+      db.prepare('UPDATE app_sessions SET last_used_at = ? WHERE id = ?').run(now, s.id);
+      if (actorType === 'driver') db.prepare('UPDATE users SET last_active_at = ? WHERE id = ?').run(now, s.actor_id);
+    }
+    req.actorId = s.actor_id;
+    next();
+  };
+}
+
+/* ---------------- notifications ---------------- */
+
+export function notifyApp(db, actorType, actorId, kind, title, body, requestId = null) {
+  db.prepare(`INSERT INTO app_notifications (actor_type, actor_id, kind, title, body, request_id, created_at)
+              VALUES (?,?,?,?,?,?,?)`).run(actorType, actorId, kind, title, body, requestId, nowIso());
+}
+
+/** Tells the mechanic app's user behind a `mechanics` row something (no-op for rows without an app account). */
+export function notifyMechanic(db, mechanicId, kind, body, requestId = null) {
+  const acc = db.prepare('SELECT id FROM mechanic_accounts WHERE mechanic_id = ?').get(mechanicId);
+  if (acc) notifyApp(db, 'mechanic', acc.id, kind, 'SaarthiMitra', body, requestId);
+}
+
+/* ---------------- stored images ---------------- */
+
+const IMAGE_TYPES = {
+  'image/jpeg': { ext: 'jpg', magic: [0xff, 0xd8, 0xff] },
+  'image/png': { ext: 'png', magic: [0x89, 0x50, 0x4e, 0x47] },
+  'image/webp': { ext: 'webp', magic: [0x52, 0x49, 0x46, 0x46] },
+  'application/pdf': { ext: 'pdf', magic: [0x25, 0x50, 0x44, 0x46] },
+};
+// The apps shrink photos before sending; this limit only has to cover an original that could not be shrunk.
+export const MAX_FILE_BYTES = 12 * 1024 * 1024;
+
+/** Finds the real type from the file's first bytes (the declared type is not trusted). */
+export function sniffType(bytes, { allowPdf = false } = {}) {
+  for (const [mime, t] of Object.entries(IMAGE_TYPES)) {
+    if (mime === 'application/pdf' && !allowPdf) continue;
+    if (t.magic.every((b, i) => bytes[i] === b)) return { mime, ext: t.ext };
+  }
+  return null;
+}
+
+/** Writes bytes under uploads/<folder>/ with a random name; returns the path relative to UPLOAD_DIR. */
+export function storeFile(folder, bytes, ext) {
+  mkdirSync(resolve(UPLOAD_DIR, folder), { recursive: true });
+  const rel = join(folder, `${randomToken(16)}.${ext}`);
+  writeFileSync(resolve(UPLOAD_DIR, rel), bytes, { flag: 'wx' });
+  return rel;
+}
+
+/** "data:image/jpeg;base64,..." -> { bytes, mime, ext }, or null when it is not an acceptable file. */
+export function decodeDataUrl(dataUrl, opts) {
+  const m = /^data:[a-z]+\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/]+={0,2})$/.exec(typeof dataUrl === 'string' ? dataUrl : '');
+  if (!m) return null;
+  const bytes = Buffer.from(m[1], 'base64');
+  if (!bytes.length || bytes.length > MAX_FILE_BYTES) return null;
+  const type = sniffType(bytes, opts);
+  return type ? { bytes, ...type } : null;
+}
+
+export function addRequestMedia(db, requestId, kind, bytes, type, description = null) {
+  const id = randomToken(24);
+  const filePath = storeFile(`requests/${requestId}`, bytes, type.ext);
+  db.prepare(`INSERT INTO request_media (id, request_id, kind, file_path, mime_type, description, created_at) VALUES (?,?,?,?,?,?,?)`)
+    .run(id, requestId, kind, filePath, type.mime, description, nowIso());
+  return id;
+}
+
+export const mediaPath = (id) => `/api/v1/media/${id}`;
+
+/* ---------------- requests ---------------- */
+
+export function nextRequestId(db) {
+  const n = db.prepare("SELECT COALESCE(MAX(CAST(substr(id, 6) AS INTEGER)), 0) + 1 AS n FROM requests WHERE id LIKE 'SM-R-%'").get().n;
+  return `SM-R-${String(n).padStart(6, '0')}`;
+}
+
+export function addRequestEvent(db, requestId, status, note, actorType, actorId) {
+  db.prepare(`INSERT INTO request_events (request_id, status, note, actor_type, actor_id, created_at)
+              VALUES (?,?,?,?,?,?)`).run(requestId, status, note, actorType, actorId, nowIso());
+}
+
+/** The driver app's breakdown categories: label shown to mechanics and the console category they map to. */
+export const BREAKDOWN_CATEGORIES = {
+  ENGINE: { label: 'Engine Problem', categoryId: 'engine' },
+  BATTERY: { label: 'Battery Problem', categoryId: 'battery' },
+  BRAKE: { label: 'Brake Problem', categoryId: 'vehicle_breakdown' },
+  CLUTCH: { label: 'Clutch Problem', categoryId: 'vehicle_breakdown' },
+  ELECTRICAL: { label: 'Electrical Problem', categoryId: 'vehicle_breakdown' },
+  FUEL: { label: 'Fuel Problem', categoryId: 'fuel_emergency' },
+  OVERHEATING: { label: 'Vehicle Overheating', categoryId: 'engine' },
+  ACCIDENT: { label: 'Accident / Collision', categoryId: 'emergency' },
+  OTHER: { label: 'Other Mechanical Issue', categoryId: 'general_roadside' },
+};
