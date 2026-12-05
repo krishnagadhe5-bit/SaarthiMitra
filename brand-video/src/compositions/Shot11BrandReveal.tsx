@@ -7,7 +7,6 @@ import {CinematicParticles} from '../components/CinematicParticles';
 import {EndCard} from '../components/EndCard';
 import {HighwayBackground} from '../components/HighwayBackground';
 import {LightTrails} from '../components/LightTrails';
-import {LogoParticleBurst} from '../components/LogoParticleBurst';
 import {LogoReveal} from '../components/LogoReveal';
 import {SafeZoneOverlay} from '../components/SafeZoneOverlay';
 import {TaglineAnimation} from '../components/TaglineAnimation';
@@ -21,7 +20,7 @@ export type Shot11Props = {
 /**
  * Shot 11: final brand reveal of the SaarthiMitra commercial.
  *  0-2 s  highway, particles, orange light trails moving to the centre
- *  2-4 s  trails converge, logo impact reveal with blue/orange particle burst
+ *  2-4 s  trails converge, the logo's two halves slide in from left and right, the two people join hands
  *  4-6 s  brand name with tracking animation and light sweep
  *  6-8 s  tagline, COMING SOON, hold
  */
@@ -47,7 +46,6 @@ export const Shot11BrandReveal: React.FC<Shot11Props> = ({showSafeZones, withAud
         <CinematicParticles opacity={particleFade} />
         <LightTrails opacity={trailFade} />
       </AbsoluteFill>
-      <LogoParticleBurst />
       <LogoReveal />
       <BrandTypography />
       <TaglineAnimation />

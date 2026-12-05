@@ -30,6 +30,17 @@ export const brand = {
     src: 'brand/saarthimitra-icon.png',
     /** Rendered logo diameter in px on the 1080x1920 canvas. */
     size: 440,
+    /**
+     * Pieces for the "handshake" reveal (made by scripts/prepare_logo_split.py):
+     * each half of the round badge carries one person; they slide in from the
+     * left and right and join hands in the centre.
+     */
+    split: {
+      leftBase: 'brand/split/left-base.png',
+      rightBase: 'brand/split/right-base.png',
+      leftFigure: 'brand/split/left-figure.png',
+      rightFigure: 'brand/split/right-figure.png',
+    },
   },
 
   colors: {
@@ -88,7 +99,8 @@ export const brand = {
    */
   timing: {
     trailsStart: 0.1,
-    convergeAt: 2.2, // light trails meet, logo impact
+    halvesEnter: 1.1, // logo halves start sliding in from the sides
+    convergeAt: 2.2, // light trails meet, logo halves join hands (impact)
     logoSettle: 3.4,
     logoMoveUp: 3.2, // logo glides up to make room for the name
     nameStart: 4.0,

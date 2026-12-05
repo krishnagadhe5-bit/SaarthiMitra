@@ -1,5 +1,5 @@
 import React from 'react';
-import {AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Easing, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {brand} from '../brand/brand.config';
 import {clamp, cue, ease} from '../lib/timeline';
 
@@ -12,39 +12,88 @@ export const logoCenterY = (frame: number) =>
     {...clamp, easing: ease.inOut},
   );
 
+/** Glide in fast, then slow right down as the hands meet. */
+const joinEase = Easing.bezier(0.2, 0.75, 0.25, 1);
+
 /**
- * Reveals the official logo where the light trails converge:
- * a short controlled flash, one thin shock-ring, and a spring scale-in.
- * The logo image itself is never recoloured or distorted (uniform scale only),
- * and once settled it has no filter on it, so it stays perfectly sharp.
+ * Horizontal offset of the halves at a (possibly fractional) frame:
+ * starts fully off-screen, reaches 0 exactly at the join.
+ */
+const halfOffset = (frame: number) => {
+  const travel = brand.video.width / 2 + brand.logo.size * 0.6;
+  return interpolate(frame, [cue.halvesEnter, cue.convergeAt], [travel, 0], {...clamp, easing: joinEase});
+};
+
+const MOTION_BLUR_GHOSTS = 4;
+
+/**
+ * "Handshake" logo reveal.
+ * The official badge is split vertically: the left half carries the blue
+ * person, the right half the orange person. They slide in from the screen
+ * edges and meet in the centre, where the two people join hands. At that
+ * moment the pieces are swapped for the untouched original logo, with a
+ * controlled flash, one thin ring and a small scale settle.
+ * The logo is only ever moved and uniformly scaled, never recoloured.
  */
 export const LogoReveal: React.FC = () => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const c = brand.colors;
   const size = brand.logo.size;
-  const t0 = cue.convergeAt - 2;
+  const join = cue.convergeAt;
+  const joined = frame >= join;
 
-  const pop = spring({frame: frame - t0, fps, config: {damping: 14, stiffness: 120, mass: 0.9}});
-  const scale = interpolate(pop, [0, 1], [0.62, 1]);
-  const opacity = interpolate(frame, [t0, t0 + 9], [0, 1], clamp);
-  const blur = interpolate(frame, [t0, t0 + 14], [14, 0], clamp);
+  // Small settle after the hands meet.
+  const settle = spring({frame: frame - join, fps, config: {damping: 12, stiffness: 170}});
+  const scale = joined ? interpolate(settle, [0, 1], [1.05, 1]) : 1;
 
   // Impact flash: quick in, slower out. Peak kept below full white.
-  const flash = interpolate(frame, [t0 - 2, t0 + 2, t0 + 22], [0, 0.7, 0], clamp);
-  // Single expanding ring.
-  const ringP = interpolate(frame, [t0 + 1, t0 + 30], [0, 1], {...clamp, easing: ease.out});
+  const flash = interpolate(frame, [join - 2, join + 1, join + 18], [0, 0.6, 0], clamp);
+  const ringP = interpolate(frame, [join, join + 28], [0, 1], {...clamp, easing: ease.out});
   const ringR = interpolate(ringP, [0, 1], [size * 0.5, size * 1.35]);
   const ringA = interpolate(ringP, [0, 0.15, 1], [0, 0.55, 0]);
   // Soft halo behind the logo that settles to a restrained level.
-  const halo = interpolate(frame, [t0, t0 + 10, t0 + 50], [0, 0.85, 0.38], clamp);
+  const halo = interpolate(frame, [join - 6, join + 8, join + 50], [0, 0.85, 0.38], clamp);
+  const shadow = interpolate(frame, [join, join + 10], [0, 1], clamp);
 
   const cy = logoCenterY(frame);
   const cx = brand.video.width / 2;
+  const box: React.CSSProperties = {
+    position: 'absolute',
+    left: cx - size / 2,
+    top: cy - size / 2,
+    width: size,
+    height: size,
+  };
+
+  const halves = (f: number, opacity: number, key: string) => {
+    const dx = halfOffset(f);
+    const s = brand.logo.split;
+    const piece = (src: string, x: number) => (
+      <Img key={src} src={staticFile(src)} style={{...box, transform: `translateX(${x}px)`}} />
+    );
+    return (
+      <AbsoluteFill key={key} style={{opacity}}>
+        {piece(s.leftBase, -dx)}
+        {piece(s.rightBase, dx)}
+        {piece(s.leftFigure, -dx)}
+        {piece(s.rightFigure, dx)}
+      </AbsoluteFill>
+    );
+  };
+
+  // Motion blur: a few faint copies at sub-frame earlier positions, only
+  // while the halves are moving fast.
+  const speed = Math.abs(halfOffset(frame) - halfOffset(frame - 1));
+  const ghosts =
+    !joined && frame >= cue.halvesEnter && speed > 4
+      ? new Array(MOTION_BLUR_GHOSTS)
+          .fill(0)
+          .map((_, i) => halves(frame - ((i + 1) / MOTION_BLUR_GHOSTS) * 0.9, 0.22 * (1 - i / MOTION_BLUR_GHOSTS), `g${i}`))
+      : null;
 
   return (
     <AbsoluteFill>
-      {/* Halo */}
       <div
         style={{
           position: 'absolute',
@@ -57,7 +106,6 @@ export const LogoReveal: React.FC = () => {
           opacity: halo,
         }}
       />
-      {/* Impact flash */}
       <div
         style={{
           position: 'absolute',
@@ -70,7 +118,6 @@ export const LogoReveal: React.FC = () => {
           opacity: flash,
         }}
       />
-      {/* Shock ring */}
       <div
         style={{
           position: 'absolute',
@@ -84,22 +131,25 @@ export const LogoReveal: React.FC = () => {
           opacity: ringA,
         }}
       />
-      {/* Official logo */}
-      <Img
-        src={staticFile(brand.logo.src)}
-        style={{
-          position: 'absolute',
-          left: cx - size / 2,
-          top: cy - size / 2,
-          width: size,
-          height: size,
-          opacity,
-          transform: `scale(${scale})`,
-          filter: blur > 0.01 ? `blur(${blur}px)` : undefined,
-          boxShadow: '0 20px 60px rgba(0,0,0,0.45)',
-          borderRadius: '50%',
-        }}
-      />
+
+      {frame >= cue.halvesEnter && !joined ? (
+        <>
+          {ghosts}
+          {halves(frame, 1, 'main')}
+        </>
+      ) : null}
+
+      {joined ? (
+        <Img
+          src={staticFile(brand.logo.src)}
+          style={{
+            ...box,
+            transform: `scale(${scale})`,
+            borderRadius: '50%',
+            boxShadow: `0 20px 60px rgba(0,0,0,${0.45 * shadow})`,
+          }}
+        />
+      ) : null}
     </AbsoluteFill>
   );
 };

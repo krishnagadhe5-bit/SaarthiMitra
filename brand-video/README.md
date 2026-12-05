@@ -103,7 +103,7 @@ Outputs go to `brand-video\out\`. The final file is
 | Time | What happens | Component |
 |---|---|---|
 | 0–2 s | Night highway, perspective lane markings, drifting dust, orange light trails heading to the centre | `HighwayBackground`, `CinematicParticles`, `LightTrails` |
-| 2–4 s | Trails converge, short flash + one shock ring + bass impact, a burst of blue and orange particles (the logo's colours), logo springs in, then glides up | `LogoReveal`, `LogoParticleBurst` |
+| 1–4 s | The logo is split vertically: the half with the blue person slides in from the left, the half with the orange person from the right. They meet as the light trails converge and the two people join hands (flash, one ring, bass impact), then the logo glides up | `LogoReveal` |
 | 4–6 s | "SaarthiMitra" letters rise from blur while tracking tightens, orange light sweep, thin orange rule | `BrandTypography` |
 | 6–8 s | Tagline word by word, COMING SOON, ~1 s hold | `TaglineAnimation`, `EndCard` |
 | whole | Music bed, whooshes, impact, shimmer, Hindi narration | `AudioMix` |
@@ -152,6 +152,20 @@ pip install pillow numpy
 python scripts\prepare_logo.py C:\path\to\new-logo.jpg public\brand\saarthimitra-icon.png
 ```
 
+The handshake reveal uses four pieces cut from that PNG (in `public\brand\split\`):
+the left and right halves of the badge, the blue person and the orange person.
+After changing the logo, rebuild them:
+
+```powershell
+python scripts\prepare_logo_split.py public\brand\saarthimitra-icon.png public\brand\split
+```
+
+The script also fills in the short piece of the blue person's forearm that the
+orange hand covers in the logo, so the blue hand isn't floating while the halves
+are apart. The `BRIDGE` points in the script are for the current logo; a
+different logo needs new points (or none). Once the halves meet, the video
+switches to the untouched original logo.
+
 > For the sharpest result, ask your designer for the logo as SVG or a 2048 px
 > PNG; the supplied JPEG has slight compression softness at large sizes.
 
@@ -182,14 +196,14 @@ Everything is in `src\brand\brand.config.ts`:
 
 - `colors.logoBlue` / `colors.logoOrange` – sampled from the official logo and
   used for brand text accents (COMING SOON, tagline accent, rule) and for the
-  dust particles and the particle burst at the logo reveal.
+  dust particles.
 - `colors.orange` – light trails and glow. `colors.navy` – background.
   `colors.steel` – road markings and disclosure text. `colors.white` – brand name.
 - `tagline`, `taglineAccentFromWord`, `comingSoon` – on-screen copy ("Delivering Trust" is shown in logo orange).
 - `disclosure` – optional small line under COMING SOON; it is empty (hidden) now. Put text in it to show it again.
 - `fonts` – font names for reference; actual loading is in `src\brand\fonts.ts`
   (swap the `@remotion/google-fonts/<Font>` import to change a font).
-- `timing` – when each beat starts (seconds). Light trails, SFX and
+- `timing` – when each beat starts (seconds); `halvesEnter` and `convergeAt` control the handshake. Light trails, SFX and
   animations all follow these cues.
 - `layout` – vertical positions and safe-zone margins.
 - `video.durationSec` – total length.
