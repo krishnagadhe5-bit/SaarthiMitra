@@ -2,8 +2,8 @@
   "cli": { "version": ">= 18.7.0", "appVersionSource": "remote" },
   "build": {
     "development": { "developmentClient": true, "distribution": "internal", "android": { "buildType": "apk" } },
-    "preview": { "distribution": "internal", "android": { "buildType": "apk" } },
-    "production": { "autoIncrement": true, "android": { "buildType": "app-bundle" } }
+    "preview": { "env": { "EXPO_PUBLIC_LOCAL_MODE": "false", "EXPO_PUBLIC_API_URL": "https://saarthimitra-admin.onrender.com/api/v1" }, "distribution": "internal", "android": { "buildType": "apk" } },
+    "production": { "env": { "EXPO_PUBLIC_LOCAL_MODE": "false", "EXPO_PUBLIC_API_URL": "https://saarthimitra-admin.onrender.com/api/v1" }, "autoIncrement": true, "android": { "buildType": "app-bundle" } }
   },
   "submit": { "production": {} }
 }
