@@ -7,11 +7,10 @@ export type SfxCue = {src: string; at: number; volume?: number};
 
 /** Default SFX cues, aligned to the storyboard in brand.timing. */
 export const defaultSfxCues = (): SfxCue[] => [
-  {src: brand.audio.whooshIn, at: cue.trailsStart, volume: 0.7},
-  {src: brand.audio.whooshConverge, at: cue.convergeAt - sec(0.75), volume: 0.85},
-  {src: brand.audio.impact, at: cue.convergeAt - 1, volume: 0.8},
-  {src: brand.audio.shimmer, at: cue.sweepStart, volume: 0.55},
-  {src: brand.audio.whooshSoft, at: cue.taglineStart - 6, volume: 0.45},
+  {src: brand.audio.whooshSoft, at: cue.charactersEnter - 4, volume: 0.35},
+  {src: brand.audio.impact, at: cue.handsMeet - 1, volume: 0.6},
+  {src: brand.audio.shimmer, at: cue.ringStart, volume: 0.5},
+  {src: brand.audio.whooshSoft, at: cue.nameStart - 6, volume: 0.4},
 ];
 
 type Props = {

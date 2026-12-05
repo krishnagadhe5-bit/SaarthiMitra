@@ -1,9 +1,8 @@
-import {interpolate} from 'remotion';
 import {brand} from '../brand/brand.config';
-import {FPS, clamp, cue, ease} from './timeline';
+import {FPS, cue} from './timeline';
 
 /**
- * Shared "virtual camera" so the road, light trails and particles all use the
+ * Shared "virtual camera" so everything on the road uses the
  * same perspective. Everything is a pure function of the frame number, so the
  * Studio preview and the rendered MP4 are identical.
  */
@@ -13,14 +12,8 @@ export const FOCAL = 900;
 /** Camera height above the road (world units). */
 export const CAM_HEIGHT = 1;
 
-/** Vanishing point Y: the camera tilts up slightly when the logo moves up. */
-export const vanishingY = (frame: number) =>
-  interpolate(
-    frame,
-    [cue.logoMoveUp, cue.logoMoveUp + 24],
-    [brand.layout.vanishingY, brand.layout.vanishingY - 110],
-    {...clamp, easing: ease.inOut},
-  );
+/** Vanishing point Y (fixed horizon). */
+export const vanishingY = (_frame: number) => brand.layout.vanishingY;
 
 /**
  * Distance travelled along the road. Fast at first, then the vehicle eases to a
@@ -28,10 +21,11 @@ export const vanishingY = (frame: number) =>
  */
 export const roadDistance = (frame: number) => {
   const t = frame / FPS;
-  const tc = cue.convergeAt / FPS;
-  const vFast = 14;
-  const vCruise = 2.5;
-  const tau = 0.6;
+  // The camera glides forward, then eases to a calm cruise as the characters meet.
+  const tc = cue.handsMeet / FPS - 1;
+  const vFast = 6;
+  const vCruise = 1.5;
+  const tau = 0.8;
   if (t <= tc) return vFast * t;
   const dt = t - tc;
   return vFast * tc + (vFast - vCruise) * tau * (1 - Math.exp(-dt / tau)) + vCruise * dt;

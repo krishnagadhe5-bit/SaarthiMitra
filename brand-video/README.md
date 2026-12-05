@@ -1,8 +1,10 @@
 # SaarthiMitra – Shot 11 Brand Reveal (Remotion)
 
 The final 8-second shot of the SaarthiMitra commercial: a dark highway, orange
-light trails that converge on the official logo, the brand name with a light
-sweep, the tagline **"Driving Safety, Delivering Trust"** and **COMING SOON**.
+the two people from the official logo walking in from opposite sides, meeting
+in the centre and shaking hands, then transforming into the official logo,
+followed by the brand name, the tagline **"Driving Safety, Delivering Trust"**
+and **COMING SOON**.
 
 | Spec | Value |
 |---|---|
@@ -102,10 +104,11 @@ Outputs go to `brand-video\out\`. The final file is
 
 | Time | What happens | Component |
 |---|---|---|
-| 0–2 s | Night highway, perspective lane markings, drifting dust, orange light trails heading to the centre | `HighwayBackground`, `CinematicParticles`, `LightTrails` |
-| 1–4 s | The logo is split vertically: the half with the blue person slides in from the left, the half with the orange person from the right. They meet as the light trails converge and the two people join hands (flash, one ring, bass impact), then the logo glides up | `LogoReveal` |
-| 4–6 s | "SaarthiMitra" letters rise from blur while tracking tightens, orange light sweep, thin orange rule | `BrandTypography` |
-| 6–8 s | Tagline word by word, COMING SOON, ~1 s hold | `TaglineAnimation`, `EndCard` |
+| 0–1 s | Dark night highway with perspective lane markings, nothing else | `HighwayBackground` |
+| 1–3 s | The blue person walks in from the left, the orange person from the right (rigged legs, arms, body bob, contact shadows), and both slow to a natural stop | `CharacterLogoReveal` |
+| 3–4 s | They reach out (two-bone IK arms) and shake hands, with two gentle pumps that settle on the logo's exact hand position | `CharacterLogoReveal` |
+| 4–6 s | Still holding hands, legs and the back arms fold into the bodies and the torsos morph into the traced logo silhouettes; the white background opens behind them and the blue border draws itself around them from the bottom up; the vector logo then hands over to the original logo file | `CharacterLogoReveal` |
+| 6–8 s | "SaarthiMitra" letters rise from blur while tracking tightens, thin orange rule; tagline word by word; COMING SOON; ~1 s hold | `BrandTypography`, `TaglineAnimation`, `EndCard` |
 | whole | Music bed, whooshes, impact, shimmer, Hindi narration | `AudioMix` |
 
 ```
@@ -118,12 +121,15 @@ brand-video/
 │     └─ narration/          narration_hi.wav  ← replace with your Hindi VO
 ├─ scripts/
 │  ├─ generate-audio.mjs     rebuilds all music/SFX from code
-│  └─ prepare_logo.py        optional: JPEG logo → round transparent PNG
+│  ├─ prepare_logo.py        optional: JPEG logo → round transparent PNG
+│  └─ trace_logo_geometry.py traces the logo into vector shapes for the morph
 ├─ src/
 │  ├─ brand/brand.config.ts  ★ the one file to edit (logo, colours, text, fonts, audio, timing)
 │  ├─ brand/fonts.ts         Google Fonts loading (Poppins, Inter)
+│  ├─ brand/logo-geometry.json  traced logo: heads, bodies, hand, ring (1024 px space)
+│  ├─ lib/rig.ts             skeletal animation helpers (FK limbs, two-bone IK)
 │  ├─ lib/timeline.ts        seconds→frames, easing curves
-│  ├─ lib/camera.ts          shared perspective camera (road, trails, particles)
+│  ├─ lib/camera.ts          shared perspective camera for the road
 │  ├─ components/            reusable building blocks (see table above)
 │  ├─ compositions/Shot11BrandReveal.tsx
 │  └─ Root.tsx               registers the compositions
@@ -152,19 +158,19 @@ pip install pillow numpy
 python scripts\prepare_logo.py C:\path\to\new-logo.jpg public\brand\saarthimitra-icon.png
 ```
 
-The handshake reveal uses four pieces cut from that PNG (in `public\brand\split\`):
-the left and right halves of the badge, the blue person and the orange person.
-After changing the logo, rebuild them:
+The character animation morphs into a vector trace of the logo
+(`src\brand\logo-geometry.json`). After changing the logo, rebuild the trace:
 
 ```powershell
-python scripts\prepare_logo_split.py public\brand\saarthimitra-icon.png public\brand\split
+pip install pillow numpy opencv-python-headless
+python scripts\trace_logo_geometry.py public\brand\saarthimitra-icon.png src\brand\logo-geometry.json
 ```
 
-The script also fills in the short piece of the blue person's forearm that the
-orange hand covers in the logo, so the blue hand isn't floating while the halves
-are apart. The `BRIDGE` points in the script are for the current logo; a
-different logo needs new points (or none). Once the halves meet, the video
-switches to the untouched original logo.
+The walking rig (shoulder, hip and hand positions) is set up for the current
+logo in `src\components\CharacterLogoReveal.tsx` (`BLUE` and `ORANGE`); a logo
+with different figures needs those points adjusted. At the end of the morph the
+video shows the untouched original logo file on top of the matching vector, so
+the final frames are always the official artwork.
 
 > For the sharpest result, ask your designer for the logo as SVG or a 2048 px
 > PNG; the supplied JPEG has slight compression softness at large sizes.
@@ -195,16 +201,16 @@ Narration line: **"सारथी मित्र... हर सफर में
 Everything is in `src\brand\brand.config.ts`:
 
 - `colors.logoBlue` / `colors.logoOrange` – sampled from the official logo and
-  used for brand text accents (COMING SOON, tagline accent, rule) and for the
-  dust particles.
-- `colors.orange` – light trails and glow. `colors.navy` – background.
+  used for the characters and for brand text accents (COMING SOON, tagline accent, rule).
+- `colors.orange` – soft horizon haze. `colors.navy` – background.
   `colors.steel` – road markings and disclosure text. `colors.white` – brand name.
 - `tagline`, `taglineAccentFromWord`, `comingSoon` – on-screen copy ("Delivering Trust" is shown in logo orange).
 - `disclosure` – optional small line under COMING SOON; it is empty (hidden) now. Put text in it to show it again.
 - `fonts` – font names for reference; actual loading is in `src\brand\fonts.ts`
   (swap the `@remotion/google-fonts/<Font>` import to change a font).
-- `timing` – when each beat starts (seconds); `halvesEnter` and `convergeAt` control the handshake. Light trails, SFX and
-  animations all follow these cues.
+- `timing` – when each beat starts (seconds): `charactersEnter`, `charactersStop`,
+  `reachStart`, `handsMeet`, `shakeEnd`, `morphStart`, `discStart`, `ringStart`,
+  `morphEnd`, `logoLock`, then the text cues. SFX and animations follow these cues.
 - `layout` – vertical positions and safe-zone margins.
 - `video.durationSec` – total length.
 
@@ -225,7 +231,7 @@ motif or filter values there to taste.
 
   ```tsx
   import {HighwayBackground} from './components/HighwayBackground';
-  import {LogoReveal} from './components/LogoReveal';
+  import {CharacterLogoReveal} from './components/CharacterLogoReveal';
   import {BrandTypography} from './components/BrandTypography';
   import {TaglineAnimation} from './components/TaglineAnimation';
   import {EndCard} from './components/EndCard';
@@ -255,6 +261,7 @@ original work of this project and free to use commercially.
 | Tool | Decision |
 |---|---|
 | **Remotion** (`remotion-dev/remotion`) | Used as the video engine. Its licence is free for individuals and for companies with up to 3 employees; larger companies need a Remotion company licence (see remotion.dev/license). Check this before commercial release once SaarthiMitra grows past 3 people. |
+| **flubber** | Used for the body shape morph (MIT licence, pure JavaScript, no network or native code). |
 | **GSAP** | Not used. Remotion's own `interpolate`, `spring` and `Easing` cover every animation here deterministically, and GSAP's timeline would need extra glue to stay frame-accurate during rendering. |
 | **prompt-motion.com** | Reviewed as inspiration only; no code or assets used. |
 | **lemo-opuscar, flick, fframes** | Not used. No code copied, so they add no licence or security exposure. fframes is a separate Rust renderer and would replace Remotion rather than add to it. |

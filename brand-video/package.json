@@ -14,11 +14,13 @@
   "dependencies": {
     "@remotion/cli": "4.0.548",
     "@remotion/google-fonts": "4.0.548",
+    "flubber": "^0.4.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "remotion": "4.0.548"
   },
   "devDependencies": {
+    "@types/flubber": "^0.4.0",
     "@types/react": "^19.3.3",
     "typescript": "^7.0.2"
   }

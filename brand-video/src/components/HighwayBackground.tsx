@@ -2,7 +2,7 @@ import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {brand} from '../brand/brand.config';
 import {CENTER_X, project, roadDistance, vanishingY} from '../lib/camera';
-import {clamp, cue} from '../lib/timeline';
+import {clamp} from '../lib/timeline';
 
 const {width: W, height: H} = brand.video;
 const c = brand.colors;
@@ -29,13 +29,8 @@ export const HighwayBackground: React.FC<Props> = ({dim = 0}) => {
   const vpY = vanishingY(frame);
   const dist = roadDistance(frame);
 
-  // Horizon glow breathes up at the logo impact, then settles.
-  const glow = interpolate(
-    frame,
-    [0, cue.convergeAt - 6, cue.convergeAt + 4, cue.convergeAt + 40],
-    [0.16, 0.24, 0.42, 0.22],
-    clamp,
-  );
+  // Very soft, constant horizon haze (no glow effects).
+  const glow = 0.14;
 
   const dashes: React.ReactNode[] = [];
   const offset = dist % DASH_SPACING;
@@ -94,7 +89,7 @@ export const HighwayBackground: React.FC<Props> = ({dim = 0}) => {
         </defs>
 
         <rect width={W} height={H} fill="url(#sky)" />
-        {/* Horizon haze, very soft, so the light trails have somewhere to go. */}
+        {/* Horizon haze, very soft. */}
         <ellipse cx={CENTER_X} cy={vpY} rx={760} ry={300} fill="url(#haze)" opacity={glow} />
         {/* Faint horizon line */}
         <rect x={0} y={vpY - 1} width={W} height={2} fill={c.steel} opacity={0.08} />

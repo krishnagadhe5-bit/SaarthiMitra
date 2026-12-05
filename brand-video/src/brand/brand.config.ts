@@ -31,16 +31,11 @@ export const brand = {
     /** Rendered logo diameter in px on the 1080x1920 canvas. */
     size: 440,
     /**
-     * Pieces for the "handshake" reveal (made by scripts/prepare_logo_split.py):
-     * each half of the round badge carries one person; they slide in from the
-     * left and right and join hands in the centre.
+     * Vector trace of the logo (characters, hand, ring) used for the
+     * character-to-logo morph. Rebuild with scripts/trace_logo_geometry.py
+     * whenever the logo file changes.
      */
-    split: {
-      leftBase: 'brand/split/left-base.png',
-      rightBase: 'brand/split/right-base.png',
-      leftFigure: 'brand/split/left-figure.png',
-      rightFigure: 'brand/split/right-figure.png',
-    },
+    geometry: 'src/brand/logo-geometry.json',
   },
 
   colors: {
@@ -98,27 +93,31 @@ export const brand = {
    * all animation and SFX cues follow automatically.
    */
   timing: {
-    trailsStart: 0.1,
-    halvesEnter: 1.1, // logo halves start sliding in from the sides
-    convergeAt: 2.2, // light trails meet, logo halves join hands (impact)
-    logoSettle: 3.4,
-    logoMoveUp: 3.2, // logo glides up to make room for the name
-    nameStart: 4.0,
-    sweepStart: 5.1,
-    taglineStart: 6.0,
-    comingSoonStart: 6.55,
-    disclosureStart: 6.8,
+    charactersEnter: 1.0, // blue enters from the left, orange from the right
+    charactersStop: 3.25, // both stop at the centre
+    reachStart: 2.95, // the front arms start to reach out
+    handsMeet: 3.7, // handshake
+    shakeEnd: 4.2,
+    morphStart: 4.2, // characters transform into the logo pose
+    discStart: 4.35, // white background opens up behind the handshake
+    ringStart: 4.85, // blue border draws itself around them
+    morphEnd: 5.6,
+    logoLock: 5.65, // traced vector hands over to the original logo file
+    nameStart: 6.0,
+    taglineStart: 6.5,
+    comingSoonStart: 7.0,
+    disclosureStart: 7.2,
   },
 
   layout: {
-    /** Vertical centre of the logo when it is revealed (the road's vanishing point). */
-    vanishingY: 900,
-    /** Final logo centre Y after the move-up. */
-    logoFinalY: 660,
-    nameY: 1000,
-    taglineY: 1122,
-    comingSoonY: 1262,
-    disclosureY: 1352,
+    /** Road vanishing point (horizon) Y. */
+    vanishingY: 860,
+    /** Centre Y of the logo (and of the characters' meeting point). */
+    logoY: 700,
+    nameY: 1040,
+    taglineY: 1150,
+    comingSoonY: 1290,
+    disclosureY: 1370,
     /** Instagram / Reels safe area (px from each edge) used by the safe-zone overlay. */
     safe: { top: 250, bottom: 420, side: 60 },
   },

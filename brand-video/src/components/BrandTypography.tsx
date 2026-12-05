@@ -8,7 +8,7 @@ type Props = {
   text?: string;
   /** Frame the reveal starts. */
   start?: number;
-  /** Frame the light sweep starts. */
+  /** Frame an optional orange light sweep starts (omit for no sweep). */
   sweepStart?: number;
   y?: number;
   fontSize?: number;
@@ -16,13 +16,13 @@ type Props = {
 
 /**
  * Brand name reveal: letters rise in from a soft blur while the tracking
- * tightens from wide to final, then a single orange light sweep passes across.
- * A thin orange rule grows underneath.
+ * tightens from wide to final. A thin orange rule grows underneath.
+ * An optional orange light sweep can be enabled with `sweepStart`.
  */
 export const BrandTypography: React.FC<Props> = ({
   text = brand.name,
   start = cue.nameStart,
-  sweepStart = cue.sweepStart,
+  sweepStart,
   y = brand.layout.nameY,
   fontSize = 112,
 }) => {
@@ -31,11 +31,11 @@ export const BrandTypography: React.FC<Props> = ({
   const letters = text.split('');
 
   const spacing = interpolate(frame, [start, start + 38], [0.42, 0.035], {...clamp, easing: ease.out});
-  const sweep = interpolate(frame, [sweepStart, sweepStart + 26], [-60, 160], {
-    ...clamp,
-    easing: ease.inOut,
-  });
-  const sweepVisible = frame >= sweepStart && frame <= sweepStart + 27;
+  const sweep =
+    sweepStart === undefined
+      ? 0
+      : interpolate(frame, [sweepStart, sweepStart + 26], [-60, 160], {...clamp, easing: ease.inOut});
+  const sweepVisible = sweepStart !== undefined && frame >= sweepStart && frame <= sweepStart + 27;
   const rule = interpolate(frame, [start + 18, start + 44], [0, 1], {...clamp, easing: ease.out});
 
   const textStyle: React.CSSProperties = {
