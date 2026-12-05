@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState, Platform } from 'react-native';
 import type { AppNotification, DriverProfile, FoodPlace, Provider, Truck } from '../types';
 
 /** Everything the local server remembers about one driver on this phone. */
@@ -52,10 +53,35 @@ export async function getDb(): Promise<LocalDb> {
 /** Writes the database to the phone shortly after changes (batched). */
 export function saveDb() {
   if (!db) return;
+  installFlushHooks();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
+    saveTimer = null;
     AsyncStorage.setItem(KEY, JSON.stringify(db)).catch(() => {});
   }, 150);
+}
+
+/** Writes a pending batched save at once (QA BUG-1: a reload inside the 150 ms window lost the new account). */
+export function flushDb() {
+  if (!saveTimer || !db) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  AsyncStorage.setItem(KEY, JSON.stringify(db)).catch(() => {});
+}
+
+let hooksInstalled = false;
+/** Flushes when the page is hidden or unloaded (web) and when the app leaves the foreground (phone). */
+function installFlushHooks() {
+  if (hooksInstalled) return;
+  hooksInstalled = true;
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.addEventListener('pagehide', flushDb);
+    window.addEventListener('beforeunload', flushDb);
+  }
+  // Guarded: AppState is missing where react-native is stubbed (Node self-tests).
+  AppState?.addEventListener?.('change', (s) => {
+    if (s !== 'active') flushDb();
+  });
 }
 
 /** Remember places so their detail screen still works after a list was loaded (keeps the newest 300). */

@@ -4,7 +4,8 @@
  * (safe because the server de-duplicates by clientRequestId), and can be sent via SMS fallback.
  */
 import * as SMS from 'expo-sms';
-import { Alert } from 'react-native';
+// The app's Alert wrapper: translated, and shown in a browser too (react-native's Alert is silent on web).
+import { Alert } from '../components/T';
 import { api, type BreakdownInput, type TyreInput } from '../api/endpoints';
 import { ApiError } from '../api/client';
 import { SOS_SMS_NUMBER } from '../config/env';

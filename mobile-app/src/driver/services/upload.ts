@@ -1,7 +1,9 @@
 import { File } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { Alert, Platform } from 'react-native';
+import { Platform } from 'react-native';
+// The app's Alert wrapper: translated, and shown in a browser too (react-native's Alert is silent on web).
+import { Alert } from '../components/T';
 import { LOCAL_MODE } from '../local/config';
 
 export interface PickedImage {
@@ -56,14 +58,32 @@ export async function takePhoto(): Promise<PickedImage | null> {
   return r.canceled || !r.assets[0] ? null : toPicked(r.assets[0]);
 }
 
+/** True unless the picker reports a file type that is not an image (web pickers can return any file). */
+function isImage(a: ImagePicker.ImagePickerAsset): boolean {
+  if (a.mimeType) return a.mimeType.startsWith('image/');
+  return a.type == null || a.type === 'image';
+}
+
+const NOT_A_PHOTO = 'Only photos (JPG or PNG) can be added. Please choose a photo.';
+
 export async function pickFromGallery(multiple = false, limit = 5): Promise<PickedImage[]> {
-  const r = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ['images'],
-    quality: 0.8,
-    allowsMultipleSelection: multiple,
-    selectionLimit: multiple ? limit : 1,
-  });
-  return r.canceled ? [] : Promise.all(r.assets.map(toPicked));
+  let r: ImagePicker.ImagePickerResult;
+  try {
+    r = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+      allowsMultipleSelection: multiple,
+      selectionLimit: multiple ? limit : 1,
+    });
+  } catch {
+    Alert.alert('Could not add this file', NOT_A_PHOTO);
+    return [];
+  }
+  if (r.canceled) return [];
+  const images = r.assets.filter(isImage);
+  // Tell the driver instead of ignoring a non-image file silently.
+  if (images.length < r.assets.length) Alert.alert('File not added', NOT_A_PHOTO);
+  return Promise.all(images.map(toPicked));
 }
 
 /** Appends an image to FormData in the format each platform expects. */

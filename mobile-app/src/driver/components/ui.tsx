@@ -110,6 +110,8 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   return (
     <Pressable
       onPress={off ? undefined : onPress}
+      // `disabled` as well as accessibilityState: react-native-web only turns the prop into aria-disabled.
+      disabled={!!off}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!off, busy: !!loading }}
       style={({ pressed }) => [
@@ -136,8 +138,10 @@ export function SosButton({ title, onPress, loading, disabled }: { title: string
   return (
     <Pressable
       onPress={disabled || loading ? undefined : onPress}
+      disabled={!!(disabled || loading)}
       accessibilityRole="button"
       accessibilityLabel={title}
+      accessibilityState={{ disabled: !!(disabled || loading), busy: !!loading }}
       style={({ pressed }) => [styles.sos, (disabled || loading) && { opacity: 0.6 }, pressed && { transform: [{ scale: 0.98 }] }]}
     >
       {loading ? <ActivityIndicator color={colors.textInverse} /> : (

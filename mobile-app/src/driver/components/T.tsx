@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert as RNAlert, Text as RNText, type AlertButton, type AlertOptions, type TextProps } from 'react-native';
+import { Alert as RNAlert, Platform, Text as RNText, type AlertButton, type AlertOptions, type TextProps } from 'react-native';
 import { useLang } from '../i18n/LangContext';
 import { tx } from '../i18n/phrases';
 import type { Lang } from '../types';
@@ -23,14 +23,33 @@ export function setAlertLanguage(l: Lang) {
   alertLang = l;
 }
 
+/**
+ * Web fallback (QA BUG-2): react-native-web's Alert.alert does nothing, so messages and confirmations were silent
+ * in a browser. One button or none: window.alert, then that button's handler. Two or more: window.confirm;
+ * OK runs the last non-cancel button, Cancel runs the cancel button (or onDismiss when there is none).
+ */
+function webAlert(title: string, message: string | undefined, buttons: AlertButton[] | undefined, options: AlertOptions | undefined) {
+  const text = message ? `${title}\n\n${message}` : title;
+  const list = buttons ?? [];
+  if (list.length <= 1) {
+    window.alert(text);
+    list[0]?.onPress?.();
+    return;
+  }
+  const cancel = list.find((b) => b.style === 'cancel');
+  const primary = [...list].reverse().find((b) => b.style !== 'cancel');
+  if (window.confirm(text)) primary?.onPress?.();
+  else if (cancel?.onPress) cancel.onPress();
+  else options?.onDismiss?.();
+}
+
 /** Alert.alert with title, message and button labels translated. */
 export const Alert = {
   alert(title: string, message?: string, buttons?: AlertButton[], options?: AlertOptions) {
-    RNAlert.alert(
-      tx(alertLang, title),
-      message ? tx(alertLang, message) : message,
-      buttons?.map((b) => ({ ...b, text: b.text ? tx(alertLang, b.text) : b.text })),
-      options,
-    );
+    const tTitle = tx(alertLang, title);
+    const tMessage = message ? tx(alertLang, message) : message;
+    const tButtons = buttons?.map((b) => ({ ...b, text: b.text ? tx(alertLang, b.text) : b.text }));
+    if (Platform.OS === 'web' && typeof window !== 'undefined') webAlert(tTitle, tMessage, tButtons, options);
+    else RNAlert.alert(tTitle, tMessage, tButtons, options);
   },
 };

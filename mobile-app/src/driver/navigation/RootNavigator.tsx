@@ -1,5 +1,6 @@
 import React from 'react';
-import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
+import { View } from 'react-native';
+import { NavigationContainer, DefaultTheme, useIsFocused } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -64,11 +65,25 @@ const headerOptions = {
   headerBackTitle: 'Back',
 };
 
+/**
+ * Inactive tabs stay mounted; this hides them from screen readers so only the open tab is read
+ * (on the web they were still in the accessibility tree beneath the active tab).
+ */
+function TabSceneA11y({ children }: { children: React.ReactNode }) {
+  const focused = useIsFocused();
+  return (
+    <View style={{ flex: 1 }} aria-hidden={!focused} accessibilityElementsHidden={!focused} importantForAccessibility={focused ? 'auto' : 'no-hide-descendants'}>
+      {children}
+    </View>
+  );
+}
+
 function Tabs() {
   const { t, unread } = useApp();
   const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator
+      screenLayout={({ children }) => <TabSceneA11y>{children}</TabSceneA11y>}
       screenOptions={({ route }) => ({
         ...headerOptions,
         tabBarActiveTintColor: colors.primary,

@@ -51,6 +51,9 @@ export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [sending, setSending] = useState(false);
   const loaded = useRef(false);
+  // One confirmation and one send at a time: taps arriving while the dialog or the send is active are ignored (QA BUG-4).
+  const busy = useRef(false);
+  const release = () => { busy.current = false; };
   const set = <K extends keyof Draft>(k: K) => (v: Draft[K]) => setD((p) => ({ ...p, [k]: v }));
 
   const applyTruck = (tr: Truck | undefined, base: Draft): Draft => (tr ? {
@@ -85,6 +88,14 @@ export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
   }, [location, isOnline, d.tyreSize]);
 
   const send = async () => {
+    try {
+      await sendOnce();
+    } finally {
+      release();
+    }
+  };
+
+  const sendOnce = async () => {
     const e: Record<string, string | undefined> = {};
     if (d.tyreSize.trim().length < 3) e.tyreSize = 'Enter the tyre size (written on the tyre side)';
     if (d.needsFitting === null) e.fitting = 'Choose if you need fitting help';
@@ -132,11 +143,13 @@ export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
 
   /** Asks for confirmation before anything is submitted (missing details are reported by send()). */
   const submit = () => {
+    if (busy.current) return;
+    busy.current = true;
     if (d.tyreSize.trim().length < 3 || d.needsFitting === null || !location) return send();
     Alert.alert('Send tyre request?', `${d.tyreSize.trim()} · ${d.quantityRequired}\n${d.needsFitting ? 'With fitting help' : 'Tyre only'}`, [
-      { text: 'Cancel', style: 'cancel' },
+      { text: 'Cancel', style: 'cancel', onPress: release },
       { text: 'Send request', onPress: send },
-    ]);
+    ], { cancelable: true, onDismiss: release });
   };
 
   const renderFitOption = (value: boolean, label: string) => {

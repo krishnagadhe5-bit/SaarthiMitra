@@ -14,7 +14,8 @@ export function SafetyScreen() {
   const { fatigue, setFatigue, safetyZones, safetyAlerts, location } = useApp();
   const now = useNow();
   const since = fatigue.tripStartedAt ? new Date(fatigue.lastBreakAt || fatigue.tripStartedAt).getTime() : null;
-  const mins = since ? Math.floor((now - since) / 60000) : 0;
+  // The clock ticks once a minute, so right after Start it can be older than the start time: never show a negative time (QA BUG-7).
+  const mins = since ? Math.max(0, Math.floor((now - since) / 60000)) : 0;
 
   return (
     <Screen edges={['left', 'right', 'bottom']}>

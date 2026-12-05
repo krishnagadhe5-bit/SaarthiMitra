@@ -126,7 +126,7 @@ export function MyServicesScreen() {
 
   return (
     <Screen refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(tab); setRefreshing(false); }}>
-      <Pills options={tabs} value={tab} onChange={(v) => { setItems(null); setTab(v); }} />
+      <Pills options={tabs} value={tab} onChange={(v) => { if (v === tab) return; /* QA BUG-5: re-tapping the open tab left an endless spinner */ setItems(null); setTab(v); }} />
       {tab === 'history' ? (
         <View style={{ gap: 8, marginTop: spacing.sm }}>
           <Pills options={TYPES} value={typeF} onChange={setTypeF} />

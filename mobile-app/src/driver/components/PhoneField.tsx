@@ -62,6 +62,6 @@ const st = StyleSheet.create({
   flag: { fontSize: 22 },
   codeText: { fontSize: 17, fontWeight: '700', color: colors.text },
   divider: { width: 1, alignSelf: 'stretch', backgroundColor: colors.border, marginVertical: 10 },
-  input: { flex: 1, fontSize: 18, color: colors.text, paddingHorizontal: spacing.md, minHeight: 54, letterSpacing: 0.5 },
+  input: { flex: 1, minWidth: 0, fontSize: 18, color: colors.text, paddingHorizontal: spacing.md, minHeight: 54, letterSpacing: 0.5 },
   error: { color: colors.danger, fontSize: font.small, marginTop: 4 },
 });

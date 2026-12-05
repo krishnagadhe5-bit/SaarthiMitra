@@ -35,6 +35,9 @@ export function SosScreen({ navigation }: MainScreen<'Sos'>) {
   const [errors, setErrors] = useState<{ category?: string; location?: string }>({});
   const [sending, setSending] = useState(false);
   const loaded = useRef(false);
+  // One confirmation and one send at a time: taps arriving while the dialog or the send is active are ignored (QA BUG-4).
+  const busy = useRef(false);
+  const release = () => { busy.current = false; };
 
   // Restore an unfinished draft (e.g. app closed mid-way) and pre-fill a fresh GPS fix.
   useEffect(() => {
@@ -52,6 +55,14 @@ export function SosScreen({ navigation }: MainScreen<'Sos'>) {
   }, [draft]);
 
   const send = async () => {
+    try {
+      await sendOnce();
+    } finally {
+      release();
+    }
+  };
+
+  const sendOnce = async () => {
     const e: typeof errors = {};
     if (!draft.category) e.category = 'Choose what the problem is';
     if (!location) e.location = 'Location is needed to send help';
@@ -105,11 +116,13 @@ export function SosScreen({ navigation }: MainScreen<'Sos'>) {
 
   /** Asks for confirmation before anything is submitted (missing details are reported by send()). */
   const submit = () => {
+    if (busy.current) return;
+    busy.current = true;
     if (!draft.category || !location) return send();
     Alert.alert('Send SOS request?', `${labelOf(BREAKDOWN_CATEGORIES, draft.category)}\n${location.address || `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`}`, [
-      { text: 'Cancel', style: 'cancel' },
+      { text: 'Cancel', style: 'cancel', onPress: release },
       { text: 'Send SOS', style: 'destructive', onPress: send },
-    ]);
+    ], { cancelable: true, onDismiss: release });
   };
 
   return (

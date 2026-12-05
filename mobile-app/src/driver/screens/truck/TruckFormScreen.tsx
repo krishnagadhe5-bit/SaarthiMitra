@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { Alert, Text } from '../../components/T';
 import { colors, spacing } from '../../constants/theme';
@@ -21,6 +21,8 @@ export function TruckFormScreen({ route, navigation }: MainScreen<'TruckForm'>) 
   const [truck, setTruck] = useState<Truck | null>(null);
   const [loading, setLoading] = useState(!!id);
   const [saving, setSaving] = useState(false);
+  // Taps can arrive before `saving` re-renders; the ref ignores them at once (QA BUG-3: duplicate create requests).
+  const savingRef = useRef(false);
   const [uploading, setUploading] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [f, setF] = useState({
@@ -48,6 +50,7 @@ export function TruckFormScreen({ route, navigation }: MainScreen<'TruckForm'>) 
   }, [id, navigation]);
 
   const save = async () => {
+    if (savingRef.current) return;
     const e: Record<string, string | null> = {};
     if (!isValidRegNo(f.registrationNumber)) e.registrationNumber = 'Enter a valid registration number, e.g. MH12AB1234';
     if (f.tyreSize && f.tyreSize.trim().length < 3) e.tyreSize = 'Enter a valid tyre size';
@@ -73,6 +76,7 @@ export function TruckFormScreen({ route, navigation }: MainScreen<'TruckForm'>) 
         specifications: f.specifications.trim() || null, spareAvailable: f.spareAvailable,
       } : null,
     };
+    savingRef.current = true;
     setSaving(true);
     try {
       const saved = id ? await api.updateTruck(id, body) : await api.createTruck(body);
@@ -85,6 +89,7 @@ export function TruckFormScreen({ route, navigation }: MainScreen<'TruckForm'>) 
     } catch (err) {
       Alert.alert('Could not save truck', errorMessage(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
