@@ -2,7 +2,6 @@ import express from 'express';
 import { existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getDb } from './db/index.js';
 import { loadSession, csrfGuard, passwordChangeGate } from './lib/session.js';
 import { HttpError } from './lib/http.js';
 import authRoutes from './routes/auth.js';
@@ -27,7 +26,6 @@ import mobileRoutes from './routes/mobile/index.js';
 import dataRoutes from './routes/data.js';
 
 export function createApp() {
-  getDb(); // open + migrate on startup
   const app = express();
   app.disable('x-powered-by');
   if (process.env.SM_TRUST_PROXY) app.set('trust proxy', process.env.SM_TRUST_PROXY);

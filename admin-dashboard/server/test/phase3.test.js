@@ -18,15 +18,15 @@ test('settings: everyone reads, only settings.manage writes, values validated an
   assert.equal((await call('PUT', '/settings', { cookie: admin, body: { commission_percent: 80 } })).status, 400);
   assert.equal((await call('PUT', '/settings', { cookie: admin, body: { nope: 1 } })).status, 400);
   assert.equal((await call('PUT', '/settings', { cookie: admin, body: { sla_assign_minutes: 15, sla_arrival_minutes: 40 } })).status, 200);
-  assert.ok(getDb().prepare("SELECT 1 FROM audit_logs WHERE action = 'settings.update' AND entity_id = 'sla_assign_minutes'").get());
+  assert.ok(await getDb().prepare("SELECT 1 FROM audit_logs WHERE action = 'settings.update' AND entity_id = 'sla_assign_minutes'").get());
 });
 
 test('finance: payments need a commission rate, a completed request and no duplicate; refunds; RBAC', async () => {
   const fin = await login('finance_manager');
   const admin = await login('super_admin');
   const db = getDb();
-  const done = db.prepare("SELECT id FROM requests WHERE status = 'completed' ORDER BY id LIMIT 2").all();
-  const open = db.prepare("SELECT id FROM requests WHERE status = 'pending' LIMIT 1").get();
+  const done = await db.prepare("SELECT id FROM requests WHERE status = 'completed' ORDER BY id LIMIT 2").all();
+  const open = await db.prepare("SELECT id FROM requests WHERE status = 'pending' LIMIT 1").get();
   const pay = { requestId: done[0].id, amount: '850.50', method: 'upi', collectedBy: 'platform', reference: 'UTR123456', receivedAt: ago(30) };
 
   assert.equal((await call('POST', '/finance/transactions', { cookie: fin, body: pay })).status, 409, 'commission must be set first');
@@ -37,7 +37,7 @@ test('finance: payments need a commission rate, a completed request and no dupli
   assert.equal((await call('POST', '/finance/transactions', { cookie: fin, body: { ...pay, requestId: open.id } })).status, 409);
   const ok = await call('POST', '/finance/transactions', { cookie: fin, body: pay });
   assert.equal(ok.status, 201);
-  const t = db.prepare('SELECT * FROM transactions WHERE id = ?').get(ok.json.id);
+  const t = await db.prepare('SELECT * FROM transactions WHERE id = ?').get(ok.json.id);
   assert.equal(t.amount_paise, 85050);
   assert.equal(t.commission_paise, 10631, '12.5% of ₹850.50, rounded');
   assert.equal(t.is_demo, 1, 'payment on a demo request is demo');
@@ -61,7 +61,7 @@ test('finance: payments need a commission rate, a completed request and no dupli
 test('settlements: cannot pay out more than owed; balances move correctly; voiding restores', async () => {
   const fin = await login('finance_manager');
   const db = getDb();
-  const req = db.prepare(`SELECT r.id, r.mechanic_id FROM requests r WHERE r.status = 'completed'
+  const req = await db.prepare(`SELECT r.id, r.mechanic_id FROM requests r WHERE r.status = 'completed'
     AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.request_id = r.id) ORDER BY r.id DESC LIMIT 1`).get();
   await call('POST', '/finance/transactions', { cookie: fin, body: { requestId: req.id, amount: 2000, method: 'card', reference: 'AUTH77', collectedBy: 'platform', receivedAt: ago(10) } });
   const bal = (await call('GET', `/finance/balances/${req.mechanic_id}`, { cookie: fin })).json.balance;
@@ -107,7 +107,7 @@ test('knowledge base: live copy only changes on approval; safety-critical needs 
 
   // Readers without kb.edit only see live content; analysts have no KB access.
   assert.equal((await call('GET', '/kb', { cookie: await login('analyst') })).status, 403);
-  const drafts = getDb().prepare("SELECT id FROM kb_articles WHERE status = 'draft' AND published_version IS NULL").all();
+  const drafts = await getDb().prepare("SELECT id FROM kb_articles WHERE status = 'draft' AND published_version IS NULL").all();
   assert.ok(drafts.length);
   assert.equal((await call('POST', `/kb/${id}/archive`, { cookie: support, body: { note: 'Outdated' } })).status, 403);
   assert.equal((await call('POST', `/kb/${id}/archive`, { cookie: admin, body: { note: 'Superseded by new guide' } })).status, 200);
@@ -126,11 +126,11 @@ test('AI ingestion: API key auth, idempotent upsert, revocation; analytics witho
   const k = await call('POST', '/settings/integration-keys', { cookie: admin, body: { name: 'AI assistant (staging)', scope: 'ai.ingest' } });
   assert.equal(k.status, 201);
   assert.match(k.json.key, /^smk_[0-9a-f]{8}_/);
-  assert.ok(!getDb().prepare('SELECT 1 FROM integration_keys WHERE key_hash = ?').get(k.json.key), 'raw key is not stored');
+  assert.ok(!await getDb().prepare('SELECT 1 FROM integration_keys WHERE key_hash = ?').get(k.json.key), 'raw key is not stored');
   assert.equal((await post(k.json.key, { ...conv, outcome: 'maybe' })).status, 400);
   assert.equal((await post(k.json.key, conv)).status, 202);
   assert.equal((await post(k.json.key, { conversations: [{ ...conv, outcome: 'answered' }] })).status, 202);
-  const row = getDb().prepare("SELECT outcome, is_demo FROM ai_conversations WHERE id = 'live-conv-1'").get();
+  const row = await getDb().prepare("SELECT outcome, is_demo FROM ai_conversations WHERE id = 'live-conv-1'").get();
   assert.deepEqual({ ...row }, { outcome: 'answered', is_demo: 0 });
 
   const an = (await call('GET', '/ai/analytics', { cookie: await login('analyst') })).json;
@@ -150,7 +150,7 @@ test('reports: aggregates for analysts, row-level exports need permissions, expo
   assert.equal(o.totals.requests, 0);
   const full = (await call('GET', '/reports/overview', { cookie: analyst })).json;
   const since = new Date(Date.now() - 29 * 86400e3).toISOString().slice(0, 10);
-  const n = getDb().prepare('SELECT COUNT(*) AS n FROM requests WHERE created_at >= ?').get(`${since}T00:00:00.000Z`).n;
+  const n = (await getDb().prepare('SELECT COUNT(*) AS n FROM requests WHERE created_at >= ?').get(`${since}T00:00:00.000Z`)).n;
   assert.equal(full.totals.requests, n);
   assert.equal((await call('GET', '/reports/overview?from=2026-01-10&to=2026-01-01', { cookie: analyst })).status, 400);
   const perf = (await call('GET', '/reports/performance', { cookie: analyst })).json;
@@ -164,7 +164,7 @@ test('reports: aggregates for analysts, row-level exports need permissions, expo
   assert.match(res.headers.get('content-type'), /text\/csv/);
   const bytes = new Uint8Array(await res.arrayBuffer()); // .text() would strip the BOM while decoding
   assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 BOM for Excel');
-  assert.ok(getDb().prepare("SELECT 1 FROM audit_logs WHERE action = 'export.by_city'").get());
+  assert.ok(await getDb().prepare("SELECT 1 FROM audit_logs WHERE action = 'export.by_city'").get());
 });
 
 test('csv: formula-like cells are neutralised', () => {

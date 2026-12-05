@@ -18,7 +18,7 @@ test('tracking: permission, demo mode label, positions only for sharing mechanic
 
 test('request detail never exposes the registered base as a live position', async () => {
   const cookie = await login('super_admin');
-  const rows = getDb().prepare(`SELECT r.id, m.location_sharing FROM requests r JOIN mechanics m ON m.id = r.mechanic_id
+  const rows = await getDb().prepare(`SELECT r.id, m.location_sharing FROM requests r JOIN mechanics m ON m.id = r.mechanic_id
     WHERE r.status IN ('mechanic_assigned','on_the_way','arrived','in_progress')`).all();
   assert.ok(rows.length);
   for (const row of rows) {
@@ -31,17 +31,17 @@ test('request detail never exposes the registered base as a live position', asyn
 test('support tickets: create, validate, assign, resolve, reopen', async () => {
   const cookie = await login('support_executive');
   const db = getDb();
-  const r = db.prepare("SELECT id, user_id FROM requests WHERE status = 'completed' LIMIT 1").get();
-  const other = db.prepare('SELECT id FROM users WHERE id <> ? LIMIT 1').get(r.user_id);
+  const r = await db.prepare("SELECT id, user_id FROM requests WHERE status = 'completed' LIMIT 1").get();
+  const other = await db.prepare('SELECT id FROM users WHERE id <> ? LIMIT 1').get(r.user_id);
   const base = { type: 'complaint', category: 'service_delay', subject: 'Mechanic was very late', description: 'Customer waited 90 minutes on the highway.' };
   assert.equal((await call('POST', '/support/tickets', { cookie, body: { ...base, userId: other.id, requestId: r.id } })).status, 400, 'request must belong to customer');
   assert.equal((await call('POST', '/support/tickets', { cookie, body: { ...base, category: 'account', userId: r.user_id } })).status, 400, 'category must match type');
   const created = await call('POST', '/support/tickets', { cookie, body: { ...base, userId: r.user_id, requestId: r.id, priority: 'high' } });
   assert.equal(created.status, 201);
   const id = created.json.id;
-  assert.equal(db.prepare('SELECT is_demo FROM support_tickets WHERE id = ?').get(id).is_demo, 1, 'ticket about a demo customer is demo');
+  assert.equal((await db.prepare('SELECT is_demo FROM support_tickets WHERE id = ?').get(id)).is_demo, 1, 'ticket about a demo customer is demo');
 
-  const analystId = db.prepare("SELECT id FROM staff WHERE role = 'analyst'").get().id;
+  const analystId = (await db.prepare("SELECT id FROM staff WHERE role = 'analyst'").get()).id;
   assert.equal((await call('POST', `/support/tickets/${id}/assign`, { cookie, body: { staffId: analystId } })).status, 400);
   const me = (await call('GET', '/auth/me', { cookie })).json.staff.id;
   assert.equal((await call('POST', `/support/tickets/${id}/assign`, { cookie, body: { staffId: me } })).status, 200);
@@ -63,7 +63,7 @@ test('reviews: flag needs reason + permission; flagged reviews leave the average
   const db = getDb();
   const support = await login('support_executive');
   const mm = await login('mechanic_manager');
-  const rv = db.prepare('SELECT id, mechanic_id FROM reviews WHERE flagged = 0 AND rating = 1 LIMIT 1').get();
+  const rv = await db.prepare('SELECT id, mechanic_id FROM reviews WHERE flagged = 0 AND rating = 1 LIMIT 1').get();
   assert.equal((await call('POST', `/reviews/${rv.id}/flag`, { cookie: support, body: { flagged: true, reason: 'Abusive language' } })).status, 403);
   assert.equal((await call('POST', `/reviews/${rv.id}/flag`, { cookie: mm, body: { flagged: true } })).status, 400);
   const before = (await call('GET', `/mechanics/${rv.mechanic_id}`, { cookie: mm })).json.rating;
@@ -85,7 +85,7 @@ test('notifications: outbox only, emergency permission, audience validation', as
   assert.equal(sent.status, 201);
   assert.equal(sent.json.recipientCount, preview.total);
   assert.equal(sent.json.delivery, 'awaiting_provider');
-  const statuses = getDb().prepare('SELECT DISTINCT status FROM notification_recipients WHERE notification_id = ?').all(sent.json.id).map((s) => s.status);
+  const statuses = (await getDb().prepare('SELECT DISTINCT status FROM notification_recipients WHERE notification_id = ?').all(sent.json.id)).map((s) => s.status);
   assert.deepEqual(statuses, ['awaiting_provider'], 'nothing is marked delivered without a provider');
   assert.equal((await call('POST', '/notifications', { cookie: ops, body: { ...msg, kind: 'general', audience: { type: 'city_users', city: 'Nowhere' } } })).status, 400);
   assert.equal((await call('GET', '/notifications', { cookie: await login('analyst') })).status, 403);
@@ -119,6 +119,6 @@ test('staff: temp password forces change; self guards; disable ends sessions; ro
   assert.equal(reset.status, 200);
   assert.ok(reset.json.temporaryPassword);
   assert.equal((await call('GET', '/staff', { cookie: await login('operations_manager') })).status, 403);
-  const log = getDb().prepare("SELECT action FROM audit_logs WHERE entity_type = 'staff' AND entity_id = ? ORDER BY id").all(String(created.json.id)).map((a) => a.action);
+  const log = (await getDb().prepare("SELECT action FROM audit_logs WHERE entity_type = 'staff' AND entity_id = ? ORDER BY id").all(String(created.json.id))).map((a) => a.action);
   assert.deepEqual(log, ['staff.create', 'auth.password_change', 'staff.role', 'staff.disable', 'staff.reset_password']);
 });

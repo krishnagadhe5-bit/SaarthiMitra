@@ -2,7 +2,7 @@
 //   npm run create-admin -- --email you@company.com --name "Your Name" [--role super_admin]
 // Password: taken from the SM_ADMIN_PASSWORD environment variable, or generated and printed once.
 import { parseArgs } from 'node:util';
-import { getDb, nowIso } from '../src/db/index.js';
+import { initDb, nowIso } from '../src/db/index.js';
 import { hashPassword, generatePassword, passwordPolicyError } from '../src/lib/security.js';
 import { ROLES, isRole } from '../src/lib/rbac.js';
 
@@ -21,10 +21,11 @@ const password = provided || generatePassword();
 const policy = passwordPolicyError(password);
 if (policy) fail(policy);
 
-const db = getDb();
-if (db.prepare('SELECT 1 FROM staff WHERE email = ?').get(email)) fail(`A staff account for ${email} already exists.`);
-db.prepare(`INSERT INTO staff (email, name, role, password_hash, created_at, password_changed_at) VALUES (?,?,?,?,?,?)`)
+const db = await initDb();
+if (await db.prepare('SELECT 1 FROM staff WHERE email = ?').get(email)) fail(`A staff account for ${email} already exists.`);
+await db.prepare(`INSERT INTO staff (email, name, role, password_hash, created_at, password_changed_at) VALUES (?,?,?,?,?,?)`)
   .run(email, values.name.trim(), values.role, await hashPassword(password), nowIso(), nowIso());
 
 console.log(`Created ${ROLES[values.role].label} account: ${email}`);
 if (!provided) console.log(`Temporary password (shown once): ${password}`);
+await db.close();

@@ -29,17 +29,17 @@ const fill = (keys, rows, field = 'n') => {
   return keys.map((k) => map.get(k)?.[field] ?? 0);
 };
 
-router.get('/summary', (req, res) => {
+router.get('/summary', async (req, res) => {
   const db = getDb();
-  const users = db.prepare(`SELECT COUNT(*) AS total,
-      SUM(status = 'active' AND blocked = 0 AND last_active_at >= ?) AS active FROM users`).get(daysAgoIso(30));
-  const mech = db.prepare(`SELECT COUNT(*) AS total,
-      SUM(verification_status = 'verified') AS verified,
-      SUM(verification_status IN ('pending','under_review')) AS pending FROM mechanics`).get();
-  const reqs = db.prepare(`SELECT COUNT(*) AS total,
-      SUM(status IN ${ACTIVE_STATUSES}) AS active,
-      SUM(status = 'completed') AS completed,
-      SUM(status = 'cancelled') AS cancelled FROM requests`).get();
+  const users = await db.prepare(`SELECT COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE status = 'active' AND blocked = 0 AND last_active_at >= ?) AS active FROM users`).get(daysAgoIso(30));
+  const mech = await db.prepare(`SELECT COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE verification_status = 'verified') AS verified,
+      COUNT(*) FILTER (WHERE verification_status IN ('pending','under_review')) AS pending FROM mechanics`).get();
+  const reqs = await db.prepare(`SELECT COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES}) AS active,
+      COUNT(*) FILTER (WHERE status = 'completed') AS completed,
+      COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled FROM requests`).get();
   const n = (v) => v ?? 0;
 
   const out = {
@@ -52,14 +52,14 @@ router.get('/summary', (req, res) => {
   };
 
   if (has(req, 'requests.view')) {
-    out.recentRequests = db.prepare(`
+    out.recentRequests = await db.prepare(`
       SELECT r.id, r.status, r.priority, r.created_at, r.city, c.name AS category, u.name AS customer_name, m.name AS mechanic_name
       FROM requests r JOIN service_categories c ON c.id = r.category_id JOIN users u ON u.id = r.user_id
       LEFT JOIN mechanics m ON m.id = r.mechanic_id
       ORDER BY r.created_at DESC LIMIT 8`).all();
   }
   if (has(req, 'mechanics.view')) {
-    out.pendingApprovals = db.prepare(`
+    out.pendingApprovals = await db.prepare(`
       SELECT id, name, business_name, city, verification_status, applied_at FROM mechanics
       WHERE verification_status IN ('pending','under_review') ORDER BY applied_at ASC LIMIT 6`).all();
   }
@@ -80,21 +80,21 @@ router.get('/summary', (req, res) => {
                 FROM users`);
   }
   out.recentActivity = parts.length
-    ? db.prepare(`SELECT * FROM (${parts.join(' UNION ALL ')}) ORDER BY created_at DESC LIMIT 12`).all(...params)
+    ? await db.prepare(`SELECT * FROM (${parts.join(' UNION ALL ')}) ORDER BY created_at DESC LIMIT 12`).all(...params)
     : [];
 
   res.json(out);
 });
 
-router.get('/analytics', (_req, res) => {
+router.get('/analytics', async (_req, res) => {
   const db = getDb();
   const months = lastMonths(12);
   const days = lastDays(30);
   const sinceMonth = `${months[0]}-01`;
 
-  const newUsers = db.prepare(`SELECT substr(registered_at,1,7) AS k, COUNT(*) AS n FROM users
+  const newUsers = await db.prepare(`SELECT substr(registered_at,1,7) AS k, COUNT(*) AS n FROM users
     WHERE registered_at >= ? GROUP BY k`).all(sinceMonth);
-  const usersBefore = db.prepare('SELECT COUNT(*) AS n FROM users WHERE registered_at < ?').get(sinceMonth).n;
+  const usersBefore = (await db.prepare('SELECT COUNT(*) AS n FROM users WHERE registered_at < ?').get(sinceMonth)).n;
   let running = usersBefore;
   const userGrowth = months.map((m, i) => {
     const added = fill(months, newUsers)[i];
@@ -102,12 +102,12 @@ router.get('/analytics', (_req, res) => {
     return { month: m, newUsers: added, totalUsers: running };
   });
 
-  const daily = db.prepare(`SELECT substr(created_at,1,10) AS k, COUNT(*) AS n FROM requests
+  const daily = await db.prepare(`SELECT substr(created_at,1,10) AS k, COUNT(*) AS n FROM requests
     WHERE created_at >= ? GROUP BY k`).all(`${days[0]}T00:00:00.000Z`);
   const requestsDaily = days.map((d, i) => ({ date: d, requests: fill(days, daily)[i] }));
 
-  const outcomes = db.prepare(`SELECT substr(created_at,1,7) AS k,
-      SUM(status = 'completed') AS completed, SUM(status = 'cancelled') AS cancelled
+  const outcomes = await db.prepare(`SELECT substr(created_at,1,7) AS k,
+      COUNT(*) FILTER (WHERE status = 'completed') AS completed, COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled
     FROM requests WHERE created_at >= ? GROUP BY k`).all(sinceMonth);
   const outcomeMonths = months.slice(-6);
   const outcomesMonthly = outcomeMonths.map((m, i) => ({
@@ -116,11 +116,11 @@ router.get('/analytics', (_req, res) => {
     cancelled: fill(outcomeMonths, outcomes, 'cancelled')[i],
   }));
 
-  const mechRegs = db.prepare(`SELECT substr(applied_at,1,7) AS k, COUNT(*) AS n FROM mechanics
+  const mechRegs = await db.prepare(`SELECT substr(applied_at,1,7) AS k, COUNT(*) AS n FROM mechanics
     WHERE applied_at >= ? GROUP BY k`).all(sinceMonth);
   const mechanicRegistrations = months.map((m, i) => ({ month: m, registrations: fill(months, mechRegs)[i] }));
 
-  const categories = db.prepare(`SELECT c.id, c.name, COUNT(r.id) AS requests
+  const categories = await db.prepare(`SELECT c.id, c.name, COUNT(r.id) AS requests
     FROM service_categories c LEFT JOIN requests r ON r.category_id = c.id AND r.created_at >= ?
     GROUP BY c.id ORDER BY requests DESC, c.sort_order`).all(daysAgoIso(90));
 

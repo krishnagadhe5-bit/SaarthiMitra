@@ -1,12 +1,10 @@
 // Shared pieces of the mobile app API (/api/v1): phone numbers, one-time passwords,
 // app sessions, in-app notifications, stored photos and request numbering.
 import { randomInt } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { resolve, join } from 'node:path';
 import { getDb, nowIso } from '../db/index.js';
 import { HttpError } from './http.js';
 import { randomToken, sha256 } from './security.js';
-import { UPLOAD_DIR } from './constants.js';
+import { storage } from './storage.js';
 
 /** Error in the shape both apps read: { error: { message, code, details } }. */
 export class AppError extends HttpError {
@@ -37,15 +35,15 @@ const OTP_MAX_ATTEMPTS = 5;
 export const smsConnected = () => !!process.env.SM_SMS_PROVIDER;
 
 /** Creates (or replaces) the code for this phone. Returns the fields of the app's OtpResponse. */
-export function createOtp(actorType, phone, purpose, payload = null) {
+export async function createOtp(actorType, phone, purpose, payload = null) {
   const db = getDb();
-  const prev = db.prepare('SELECT sent_at, payload FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
+  const prev = await db.prepare('SELECT sent_at, payload FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
   if (prev && Date.now() - Date.parse(prev.sent_at) < OTP_RESEND_SECONDS * 1000 && payload === null) {
     throw new AppError(429, 'Please wait a few seconds before asking for a new code.', 'OTP_TOO_SOON');
   }
   const code = String(randomInt(0, 1000000)).padStart(6, '0');
   const now = Date.now();
-  db.prepare(`INSERT INTO app_otps (actor_type, phone, purpose, code_hash, payload, attempts, sent_at, expires_at, verified_at)
+  await db.prepare(`INSERT INTO app_otps (actor_type, phone, purpose, code_hash, payload, attempts, sent_at, expires_at, verified_at)
               VALUES (?,?,?,?,?,0,?,?,NULL)
               ON CONFLICT (actor_type, phone) DO UPDATE SET purpose = excluded.purpose, code_hash = excluded.code_hash,
                 payload = COALESCE(excluded.payload, app_otps.payload), attempts = 0, sent_at = excluded.sent_at,
@@ -59,26 +57,26 @@ export function createOtp(actorType, phone, purpose, payload = null) {
 }
 
 /** Checks the code. On success the row is marked verified and returned (with its parsed payload). */
-export function verifyOtp(actorType, phone, code) {
+export async function verifyOtp(actorType, phone, code) {
   const db = getDb();
-  const row = db.prepare('SELECT * FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
+  const row = await db.prepare('SELECT * FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
   if (!row || row.verified_at) throw new AppError(400, 'Please request a new OTP.', 'OTP_MISSING');
   if (Date.parse(row.expires_at) < Date.now()) throw new AppError(400, 'This OTP has expired. Request a new one.', 'OTP_EXPIRED');
   if (row.attempts >= OTP_MAX_ATTEMPTS) throw new AppError(429, 'Too many wrong attempts. Request a new OTP.', 'OTP_LOCKED');
   if (row.code_hash !== sha256(`${phone}:${String(code ?? '').trim()}`)) {
-    db.prepare('UPDATE app_otps SET attempts = attempts + 1 WHERE id = ?').run(row.id);
+    await db.prepare('UPDATE app_otps SET attempts = attempts + 1 WHERE id = ?').run(row.id);
     throw new AppError(400, 'That OTP is not correct.', 'OTP_INVALID', { attemptsLeft: OTP_MAX_ATTEMPTS - row.attempts - 1 });
   }
-  db.prepare('UPDATE app_otps SET verified_at = ? WHERE id = ?').run(nowIso(), row.id);
+  await db.prepare('UPDATE app_otps SET verified_at = ? WHERE id = ?').run(nowIso(), row.id);
   return { ...row, payload: row.payload ? JSON.parse(row.payload) : null };
 }
 
 /** True when this phone passed the OTP check in the last few minutes and has not used it yet. */
-export function consumeVerifiedOtp(actorType, phone) {
+export async function consumeVerifiedOtp(actorType, phone) {
   const db = getDb();
-  const row = db.prepare('SELECT id, verified_at FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
+  const row = await db.prepare('SELECT id, verified_at FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
   if (!row?.verified_at || Date.now() - Date.parse(row.verified_at) > 10 * 60000) return false;
-  db.prepare('DELETE FROM app_otps WHERE id = ?').run(row.id);
+  await db.prepare('DELETE FROM app_otps WHERE id = ?').run(row.id);
   return true;
 }
 
@@ -88,11 +86,11 @@ const ACCESS_HOURS = { driver: 12, mechanic: 7 * 24 };
 const REFRESH_DAYS = 30;
 const TOUCH_EVERY_MS = 60_000;
 
-export function issueSession(actorType, actorId) {
+export async function issueSession(actorType, actorId) {
   const accessToken = `sma_${randomToken()}`;
   const refreshToken = actorType === 'driver' ? `smr_${randomToken()}` : null;
   const now = Date.now();
-  getDb().prepare(`INSERT INTO app_sessions (actor_type, actor_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at)
+  await getDb().prepare(`INSERT INTO app_sessions (actor_type, actor_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at)
                    VALUES (?,?,?,?,?,?,?)`)
     .run(actorType, actorId, sha256(accessToken), new Date(now + ACCESS_HOURS[actorType] * 3600000).toISOString(),
       refreshToken ? sha256(refreshToken) : null, refreshToken ? new Date(now + REFRESH_DAYS * 86400000).toISOString() : null,
@@ -101,34 +99,34 @@ export function issueSession(actorType, actorId) {
 }
 
 /** Swaps a valid refresh token for a new pair (the old pair stops working). */
-export function rotateSession(refreshToken) {
+export async function rotateSession(refreshToken) {
   const db = getDb();
-  const s = typeof refreshToken === 'string' ? db.prepare('SELECT * FROM app_sessions WHERE refresh_hash = ?').get(sha256(refreshToken)) : null;
+  const s = typeof refreshToken === 'string' ? await db.prepare('SELECT * FROM app_sessions WHERE refresh_hash = ?').get(sha256(refreshToken)) : null;
   if (!s || Date.parse(s.refresh_expires_at) < Date.now()) throw new AppError(401, 'Your session has expired. Please log in again.', 'SESSION_EXPIRED');
-  db.prepare('DELETE FROM app_sessions WHERE id = ?').run(s.id);
+  await db.prepare('DELETE FROM app_sessions WHERE id = ?').run(s.id);
   return issueSession(s.actor_type, s.actor_id);
 }
 
 const bearer = (req) => /^Bearer\s+(sma_[A-Za-z0-9_-]{20,100})$/.exec(req.get('authorization') ?? '')?.[1];
 
-export function endSession(req) {
+export async function endSession(req) {
   const token = bearer(req);
-  if (token) getDb().prepare('DELETE FROM app_sessions WHERE access_hash = ?').run(sha256(token));
+  if (token) await getDb().prepare('DELETE FROM app_sessions WHERE access_hash = ?').run(sha256(token));
 }
 
 /** Middleware: requires a signed-in app user of this kind and sets req.actorId. */
 export function appAuth(actorType) {
-  return (req, _res, next) => {
+  return async (req, _res, next) => {
     const expired = new AppError(401, 'Your session has expired. Please log in again.', 'SESSION_EXPIRED');
     const token = bearer(req);
     if (!token) return next(expired);
     const db = getDb();
-    const s = db.prepare('SELECT * FROM app_sessions WHERE access_hash = ?').get(sha256(token));
+    const s = await db.prepare('SELECT * FROM app_sessions WHERE access_hash = ?').get(sha256(token));
     if (!s || s.actor_type !== actorType || Date.parse(s.access_expires_at) < Date.now()) return next(expired);
     if (!s.last_used_at || Date.now() - Date.parse(s.last_used_at) > TOUCH_EVERY_MS) {
       const now = nowIso();
-      db.prepare('UPDATE app_sessions SET last_used_at = ? WHERE id = ?').run(now, s.id);
-      if (actorType === 'driver') db.prepare('UPDATE users SET last_active_at = ? WHERE id = ?').run(now, s.actor_id);
+      await db.prepare('UPDATE app_sessions SET last_used_at = ? WHERE id = ?').run(now, s.id);
+      if (actorType === 'driver') await db.prepare('UPDATE users SET last_active_at = ? WHERE id = ?').run(now, s.actor_id);
     }
     req.actorId = s.actor_id;
     next();
@@ -137,15 +135,15 @@ export function appAuth(actorType) {
 
 /* ---------------- notifications ---------------- */
 
-export function notifyApp(db, actorType, actorId, kind, title, body, requestId = null) {
-  db.prepare(`INSERT INTO app_notifications (actor_type, actor_id, kind, title, body, request_id, created_at)
+export async function notifyApp(db, actorType, actorId, kind, title, body, requestId = null) {
+  await db.prepare(`INSERT INTO app_notifications (actor_type, actor_id, kind, title, body, request_id, created_at)
               VALUES (?,?,?,?,?,?,?)`).run(actorType, actorId, kind, title, body, requestId, nowIso());
 }
 
 /** Tells the mechanic app's user behind a `mechanics` row something (no-op for rows without an app account). */
-export function notifyMechanic(db, mechanicId, kind, body, requestId = null) {
-  const acc = db.prepare('SELECT id FROM mechanic_accounts WHERE mechanic_id = ?').get(mechanicId);
-  if (acc) notifyApp(db, 'mechanic', acc.id, kind, 'SaarthiMitra', body, requestId);
+export async function notifyMechanic(db, mechanicId, kind, body, requestId = null) {
+  const acc = await db.prepare('SELECT id FROM mechanic_accounts WHERE mechanic_id = ?').get(mechanicId);
+  if (acc) await notifyApp(db, 'mechanic', acc.id, kind, 'SaarthiMitra', body, requestId);
 }
 
 /* ---------------- stored images ---------------- */
@@ -168,12 +166,11 @@ export function sniffType(bytes, { allowPdf = false } = {}) {
   return null;
 }
 
-/** Writes bytes under uploads/<folder>/ with a random name; returns the path relative to UPLOAD_DIR. */
-export function storeFile(folder, bytes, ext) {
-  mkdirSync(resolve(UPLOAD_DIR, folder), { recursive: true });
-  const rel = join(folder, `${randomToken(16)}.${ext}`);
-  writeFileSync(resolve(UPLOAD_DIR, rel), bytes, { flag: 'wx' });
-  return rel;
+/** Stores bytes as <folder>/<random name>.<ext> and returns that path (what the database keeps). */
+export async function storeFile(folder, bytes, type) {
+  const path = `${folder}/${randomToken(16)}.${type.ext}`;
+  await storage.put(path, bytes, type.mime);
+  return path;
 }
 
 /** "data:image/jpeg;base64,..." -> { bytes, mime, ext }, or null when it is not an acceptable file. */
@@ -186,10 +183,10 @@ export function decodeDataUrl(dataUrl, opts) {
   return type ? { bytes, ...type } : null;
 }
 
-export function addRequestMedia(db, requestId, kind, bytes, type, description = null) {
+export async function addRequestMedia(db, requestId, kind, bytes, type, description = null) {
   const id = randomToken(24);
-  const filePath = storeFile(`requests/${requestId}`, bytes, type.ext);
-  db.prepare(`INSERT INTO request_media (id, request_id, kind, file_path, mime_type, description, created_at) VALUES (?,?,?,?,?,?,?)`)
+  const filePath = await storeFile(`requests/${requestId}`, bytes, type);
+  await db.prepare(`INSERT INTO request_media (id, request_id, kind, file_path, mime_type, description, created_at) VALUES (?,?,?,?,?,?,?)`)
     .run(id, requestId, kind, filePath, type.mime, description, nowIso());
   return id;
 }
@@ -198,13 +195,13 @@ export const mediaPath = (id) => `/api/v1/media/${id}`;
 
 /* ---------------- requests ---------------- */
 
-export function nextRequestId(db) {
-  const n = db.prepare("SELECT COALESCE(MAX(CAST(substr(id, 6) AS INTEGER)), 0) + 1 AS n FROM requests WHERE id LIKE 'SM-R-%'").get().n;
+export async function nextRequestId(db) {
+  const n = (await db.prepare("SELECT COALESCE(MAX(CAST(substr(id, 6) AS INTEGER)), 0) + 1 AS n FROM requests WHERE id LIKE 'SM-R-%'").get()).n;
   return `SM-R-${String(n).padStart(6, '0')}`;
 }
 
-export function addRequestEvent(db, requestId, status, note, actorType, actorId) {
-  db.prepare(`INSERT INTO request_events (request_id, status, note, actor_type, actor_id, created_at)
+export async function addRequestEvent(db, requestId, status, note, actorType, actorId) {
+  await db.prepare(`INSERT INTO request_events (request_id, status, note, actor_type, actor_id, created_at)
               VALUES (?,?,?,?,?,?)`).run(requestId, status, note, actorType, actorId, nowIso());
 }
 

@@ -16,9 +16,9 @@ export async function ensureAdminFromEnv() {
   if (policy) throw new Error(`SM_ADMIN_PASSWORD: ${policy}`);
 
   const db = getDb();
-  if (db.prepare('SELECT 1 FROM staff WHERE email = ?').get(email)) return;
+  if (await db.prepare('SELECT 1 FROM staff WHERE email = ?').get(email)) return;
   const now = nowIso();
-  db.prepare('INSERT INTO staff (email, name, role, password_hash, created_at, password_changed_at) VALUES (?,?,?,?,?,?)')
+  await db.prepare('INSERT INTO staff (email, name, role, password_hash, created_at, password_changed_at) VALUES (?,?,?,?,?,?)')
     .run(email, process.env.SM_ADMIN_NAME?.trim() || 'Administrator', 'super_admin', await hashPassword(password), now, now);
   console.log(`Created Super Admin account ${email} from SM_ADMIN_EMAIL.`);
 }

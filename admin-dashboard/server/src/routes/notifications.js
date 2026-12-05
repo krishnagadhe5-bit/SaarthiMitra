@@ -23,42 +23,42 @@ const AUDIENCES = {
   specific_users: 'Specific customers',
 };
 
-function resolveAudience(db, input) {
+async function resolveAudience(db, input) {
   const type = oneOf(input?.type, 'Audience', Object.keys(AUDIENCES), { required: true });
   const USERS = "SELECT id FROM users WHERE status = 'active' AND blocked = 0";
   const MECHS = "SELECT id FROM mechanics WHERE verification_status = 'verified'";
-  const ids = (sql, ...p) => db.prepare(sql).all(...p).map((r) => r.id);
+  const ids = async (sql, ...p) => (await db.prepare(sql).all(...p)).map((r) => r.id);
   let users = [], mechanics = [], label = AUDIENCES[type], filter = null;
 
-  if (type === 'all_users') users = ids(USERS);
-  if (type === 'all_mechanics') mechanics = ids(MECHS);
-  if (type === 'everyone') { users = ids(USERS); mechanics = ids(MECHS); }
-  if (type === 'online_mechanics') mechanics = ids(`${MECHS} AND availability = 'online'`);
-  if (type === 'users_active_requests') users = ids(`${USERS} AND id IN (SELECT user_id FROM requests WHERE status IN ${ACTIVE_STATUSES})`);
+  if (type === 'all_users') users = await ids(USERS);
+  if (type === 'all_mechanics') mechanics = await ids(MECHS);
+  if (type === 'everyone') { users = await ids(USERS); mechanics = await ids(MECHS); }
+  if (type === 'online_mechanics') mechanics = await ids(`${MECHS} AND availability = 'online'`);
+  if (type === 'users_active_requests') users = await ids(`${USERS} AND id IN (SELECT user_id FROM requests WHERE status IN ${ACTIVE_STATUSES})`);
   if (type === 'city_users' || type === 'city_mechanics') {
     const city = str(input.city, 'City', { required: true, max: 80 });
     filter = { city };
     label = `${type === 'city_users' ? 'Customers' : 'Verified mechanics'} in ${city}`;
-    if (type === 'city_users') users = ids(`${USERS} AND city = ?`, city);
-    else mechanics = ids(`${MECHS} AND city = ?`, city);
+    if (type === 'city_users') users = await ids(`${USERS} AND city = ?`, city);
+    else mechanics = await ids(`${MECHS} AND city = ?`, city);
   }
   if (type === 'specific_users') {
     if (!Array.isArray(input.userIds) || !input.userIds.length) throw badRequest('Choose at least one customer.');
     if (input.userIds.length > 500) throw badRequest('At most 500 customers per notification.');
     const wanted = [...new Set(input.userIds.map((v) => intParam(v, 'customer')))];
-    users = ids(`${USERS} AND id IN (${wanted.map(() => '?').join(',')})`, ...wanted);
+    users = await ids(`${USERS} AND id IN (${wanted.map(() => '?').join(',')})`, ...wanted);
     filter = { userIds: wanted, excluded: wanted.length - users.length };
     label = `${users.length} selected customer${users.length === 1 ? '' : 's'}`;
   }
   return { type, label, filter, users, mechanics };
 }
 
-router.post('/preview', (req, res) => {
-  const a = resolveAudience(getDb(), req.body?.audience);
+router.post('/preview', async (req, res) => {
+  const a = await resolveAudience(getDb(), req.body?.audience);
   res.json({ label: a.label, users: a.users.length, mechanics: a.mechanics.length, total: a.users.length + a.mechanics.length, excluded: a.filter?.excluded ?? 0 });
 });
 
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
   const kind = oneOf(req.body?.kind, 'Type', ['service', 'emergency', 'general'], { required: true });
   if (kind === 'emergency' && !req.staff.permissions.includes('notifications.emergency')) {
     throw new HttpError(403, 'Your role cannot send emergency announcements.', 'forbidden');
@@ -66,17 +66,17 @@ router.post('/', (req, res) => {
   const title = str(req.body?.title, 'Title', { required: true, min: 3, max: 80 });
   const body = str(req.body?.body, 'Message', { required: true, min: 10, max: 500 });
 
-  const out = tx((db) => {
-    const a = resolveAudience(db, req.body?.audience);
+  const out = await tx(async (db) => {
+    const a = await resolveAudience(db, req.body?.audience);
     const count = a.users.length + a.mechanics.length;
     if (!count) throw badRequest('This audience has no recipients.');
     const now = nowIso();
-    const id = Number(db.prepare(`INSERT INTO notifications (kind, title, body, audience_type, audience_label, audience_filter, recipient_count, created_by, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(kind, title, body, a.type, a.label, a.filter ? JSON.stringify(a.filter) : null, count, req.staff.id, now).lastInsertRowid);
+    const id = Number((await db.prepare(`INSERT INTO notifications (kind, title, body, audience_type, audience_label, audience_filter, recipient_count, created_by, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`).run(kind, title, body, a.type, a.label, a.filter ? JSON.stringify(a.filter) : null, count, req.staff.id, now)).lastInsertRowid);
     const ins = db.prepare('INSERT INTO notification_recipients (notification_id, recipient_type, recipient_id, status, updated_at) VALUES (?,?,?,?,?)');
-    a.users.forEach((u) => ins.run(id, 'user', u, 'awaiting_provider', now));
-    a.mechanics.forEach((m) => ins.run(id, 'mechanic', m, 'awaiting_provider', now));
-    audit(req, kind === 'emergency' ? 'notification.emergency' : 'notification.create', {
+    for (const u of a.users) await ins.run(id, 'user', u, 'awaiting_provider', now);
+    for (const m of a.mechanics) await ins.run(id, 'mechanic', m, 'awaiting_provider', now);
+    await audit(req, kind === 'emergency' ? 'notification.emergency' : 'notification.create', {
       entityType: 'notification', entityId: id, summary: `${kind === 'emergency' ? 'Emergency announcement' : 'Notification'} "${title}" to ${a.label} (${count})`,
     });
     return { id, recipientCount: count };
@@ -84,14 +84,14 @@ router.post('/', (req, res) => {
   res.status(201).json({ ok: true, ...out, delivery: providerConfigured() ? 'queued' : 'awaiting_provider' });
 });
 
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const db = getDb();
   const { page, pageSize, offset } = pageParams(req.query);
   const kind = oneOf(req.query.kind, 'Type', ['service', 'emergency', 'general']);
   const where = kind ? 'WHERE n.kind = ?' : '';
   const p = kind ? [kind] : [];
-  const total = db.prepare(`SELECT COUNT(*) AS n FROM notifications n ${where}`).get(...p).n;
-  const items = db.prepare(`SELECT n.id, n.kind, n.title, n.body, n.audience_label, n.recipient_count, n.created_at, s.name AS sender_name,
+  const total = (await db.prepare(`SELECT COUNT(*) AS n FROM notifications n ${where}`).get(...p)).n;
+  const items = await db.prepare(`SELECT n.id, n.kind, n.title, n.body, n.audience_label, n.recipient_count, n.created_at, s.name AS sender_name,
       (SELECT COUNT(*) FROM notification_recipients r WHERE r.notification_id = n.id AND r.status = 'awaiting_provider') AS awaiting,
       (SELECT COUNT(*) FROM notification_recipients r WHERE r.notification_id = n.id AND r.status IN ('sent','delivered')) AS delivered,
       (SELECT COUNT(*) FROM notification_recipients r WHERE r.notification_id = n.id AND r.status = 'failed') AS failed
@@ -100,13 +100,13 @@ router.get('/', (req, res) => {
   res.json({ items, total, page, pageSize, providerConfigured: providerConfigured() });
 });
 
-router.get('/:id', (req, res) => {
+router.get('/:id', async (req, res) => {
   const db = getDb();
   const id = intParam(req.params.id, 'notification id');
-  const n = db.prepare('SELECT n.*, s.name AS sender_name FROM notifications n LEFT JOIN staff s ON s.id = n.created_by WHERE n.id = ?').get(id);
+  const n = await db.prepare('SELECT n.*, s.name AS sender_name FROM notifications n LEFT JOIN staff s ON s.id = n.created_by WHERE n.id = ?').get(id);
   if (!n) throw notFound('Notification');
-  const statusCounts = db.prepare('SELECT status, COUNT(*) AS n FROM notification_recipients WHERE notification_id = ? GROUP BY status').all(id);
-  const recipients = db.prepare(`SELECT r.recipient_type, r.recipient_id, r.status, r.updated_at,
+  const statusCounts = await db.prepare('SELECT status, COUNT(*) AS n FROM notification_recipients WHERE notification_id = ? GROUP BY status').all(id);
+  const recipients = await db.prepare(`SELECT r.recipient_type, r.recipient_id, r.status, r.updated_at,
       CASE r.recipient_type WHEN 'user' THEN u.name ELSE m.name END AS name,
       CASE r.recipient_type WHEN 'user' THEN u.city ELSE m.city END AS city
     FROM notification_recipients r LEFT JOIN users u ON r.recipient_type = 'user' AND u.id = r.recipient_id

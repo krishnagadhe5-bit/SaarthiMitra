@@ -12,12 +12,13 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'sm-admin-test-'));
-  process.env.SM_DB_PATH = join(dir, 'test.db');
+  process.env.SM_DB_PATH = join(dir, 'pg');
   execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/seed-demo.js'], {
     cwd: root, env: { ...process.env, SM_DEMO_PASSWORD: PASSWORD }, stdio: 'ignore',
   });
   const { createApp } = await import('../src/app.js');
-  const { getDb } = await import('../src/db/index.js');
+  const { getDb, initDb } = await import('../src/db/index.js');
+  await initDb();
   const ctx = { getDb, base: '' };
   let server;
   before(async () => {
@@ -25,7 +26,7 @@ export async function setup() {
     await new Promise((r) => server.once('listening', r));
     ctx.base = `http://127.0.0.1:${server.address().port}/api`;
   });
-  after(() => { server.close(); getDb().close(); rmSync(dir, { recursive: true, force: true }); });
+  after(async () => { server.close(); await getDb().close(); rmSync(dir, { recursive: true, force: true }); });
 
   ctx.call = async (method, path, { body, form, cookie, token, csrf = true } = {}) => {
     const res = await fetch(ctx.base + path, {

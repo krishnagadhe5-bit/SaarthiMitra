@@ -49,23 +49,23 @@ function intIn(v, min, max, name) {
   return String(n);
 }
 
-export function getSetting(key) {
-  return getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
+export async function getSetting(key) {
+  return (await getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key))?.value ?? null;
 }
-export function getNumberSetting(key) {
-  const v = getSetting(key);
+export async function getNumberSetting(key) {
+  const v = await getSetting(key);
   return v == null ? null : Number(v);
 }
-export function allSettings() {
-  const rows = getDb().prepare('SELECT s.key, s.value, s.updated_at, st.name AS updated_by_name FROM settings s LEFT JOIN staff st ON st.id = s.updated_by').all();
+export async function allSettings() {
+  const rows = await getDb().prepare('SELECT s.key, s.value, s.updated_at, st.name AS updated_by_name FROM settings s LEFT JOIN staff st ON st.id = s.updated_by').all();
   const byKey = new Map(rows.map((r) => [r.key, r]));
   return Object.entries(SETTINGS).map(([key, d]) => ({
     key, label: d.label, unit: d.unit ?? null, group: d.group, help: d.help,
     value: byKey.get(key)?.value ?? null, updated_at: byKey.get(key)?.updated_at ?? null, updated_by_name: byKey.get(key)?.updated_by_name ?? null,
   }));
 }
-export function writeSetting(db, key, value, staffId) {
-  db.prepare(`INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?,?,?,?)
+export async function writeSetting(db, key, value, staffId) {
+  await db.prepare(`INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?,?,?,?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
     .run(key, value, staffId, nowIso());
 }

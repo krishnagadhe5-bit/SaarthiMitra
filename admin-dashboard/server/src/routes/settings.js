@@ -10,24 +10,24 @@ import { SETTINGS, allSettings, getSetting, writeSetting } from '../lib/settings
 const router = Router();
 
 // Any signed-in staff member can read settings (they're not secret); only settings.manage can change them.
-router.get('/', requireAuth, (_req, res) => res.json({ items: allSettings() }));
+router.get('/', requireAuth, async (_req, res) => res.json({ items: await allSettings() }));
 
-router.put('/', requirePermission('settings.manage'), (req, res) => {
+router.put('/', requirePermission('settings.manage'), async (req, res) => {
   const body = req.body ?? {};
   const keys = Object.keys(body);
   if (!keys.length) throw badRequest('Nothing to change.');
-  const changes = keys.map((k) => {
+  const changes = (await Promise.all(keys.map(async (k) => {
     if (!Object.hasOwn(SETTINGS, k)) throw badRequest(`Unknown setting "${k}".`);
     const raw = body[k];
     const value = raw === null || raw === '' ? null : SETTINGS[k].parse(raw);
-    return { key: k, from: getSetting(k), to: value };
-  }).filter((c) => c.from !== c.to);
+    return { key: k, from: await getSetting(k), to: value };
+  }))).filter((c) => c.from !== c.to);
   if (!changes.length) return res.json({ ok: true, changed: 0 });
-  tx((db) => {
+  await tx(async (db) => {
     for (const c of changes) {
-      if (c.to === null) db.prepare('DELETE FROM settings WHERE key = ?').run(c.key);
-      else writeSetting(db, c.key, c.to, req.staff.id);
-      audit(req, 'settings.update', {
+      if (c.to === null) await db.prepare('DELETE FROM settings WHERE key = ?').run(c.key);
+      else await writeSetting(db, c.key, c.to, req.staff.id);
+      await audit(req, 'settings.update', {
         entityType: 'setting', entityId: c.key,
         summary: `${SETTINGS[c.key].label}: ${c.from ?? 'not set'} → ${c.to ?? 'not set'}`, details: c,
       });
@@ -39,35 +39,35 @@ router.put('/', requirePermission('settings.manage'), (req, res) => {
 /* ---------------- Integration keys ---------------- */
 const SCOPES = { 'ai.ingest': 'Send AI assistant conversation summaries' };
 
-router.get('/integration-keys', requirePermission('settings.manage'), (_req, res) => {
-  const items = getDb().prepare(`SELECT k.id, k.name, k.scope, k.prefix, k.created_at, k.last_used_at, k.revoked_at, s.name AS created_by_name
+router.get('/integration-keys', requirePermission('settings.manage'), async (_req, res) => {
+  const items = await getDb().prepare(`SELECT k.id, k.name, k.scope, k.prefix, k.created_at, k.last_used_at, k.revoked_at, s.name AS created_by_name
     FROM integration_keys k LEFT JOIN staff s ON s.id = k.created_by ORDER BY k.revoked_at IS NOT NULL, k.created_at DESC`).all();
   res.json({ items, scopes: SCOPES });
 });
 
-router.post('/integration-keys', requirePermission('settings.manage'), (req, res) => {
+router.post('/integration-keys', requirePermission('settings.manage'), async (req, res) => {
   const name = str(req.body?.name, 'Name', { required: true, min: 3, max: 80 });
   const scope = oneOf(req.body?.scope, 'Scope', Object.keys(SCOPES), { required: true });
   const prefix = randomBytes(4).toString('hex');
   const key = `smk_${prefix}_${randomBytes(24).toString('base64url')}`;
-  const id = tx((db) => {
-    const newId = Number(db.prepare('INSERT INTO integration_keys (name, scope, prefix, key_hash, created_by, created_at) VALUES (?,?,?,?,?,?)')
-      .run(name, scope, prefix, sha256(key), req.staff.id, nowIso()).lastInsertRowid);
-    audit(req, 'integration_key.create', { entityType: 'integration_key', entityId: newId, summary: `Created ${scope} key "${name}" (smk_${prefix}…)` });
+  const id = await tx(async (db) => {
+    const newId = Number((await db.prepare('INSERT INTO integration_keys (name, scope, prefix, key_hash, created_by, created_at) VALUES (?,?,?,?,?,?) RETURNING id')
+      .run(name, scope, prefix, sha256(key), req.staff.id, nowIso())).lastInsertRowid);
+    await audit(req, 'integration_key.create', { entityType: 'integration_key', entityId: newId, summary: `Created ${scope} key "${name}" (smk_${prefix}…)` });
     return newId;
   });
   // Shown once. Only the hash is kept.
   res.status(201).json({ ok: true, id, key });
 });
 
-router.post('/integration-keys/:id/revoke', requirePermission('settings.manage'), (req, res) => {
+router.post('/integration-keys/:id/revoke', requirePermission('settings.manage'), async (req, res) => {
   const id = intParam(req.params.id, 'key id');
-  tx((db) => {
-    const k = db.prepare('SELECT id, name, revoked_at FROM integration_keys WHERE id = ?').get(id);
+  await tx(async (db) => {
+    const k = await db.prepare('SELECT id, name, revoked_at FROM integration_keys WHERE id = ?').get(id);
     if (!k) throw notFound('Integration key');
     if (k.revoked_at) throw conflict('This key is already revoked.');
-    db.prepare('UPDATE integration_keys SET revoked_at = ? WHERE id = ?').run(nowIso(), id);
-    audit(req, 'integration_key.revoke', { entityType: 'integration_key', entityId: id, summary: `Revoked integration key "${k.name}"` });
+    await db.prepare('UPDATE integration_keys SET revoked_at = ? WHERE id = ?').run(nowIso(), id);
+    await audit(req, 'integration_key.revoke', { entityType: 'integration_key', entityId: id, summary: `Revoked integration key "${k.name}"` });
   });
   res.json({ ok: true });
 });

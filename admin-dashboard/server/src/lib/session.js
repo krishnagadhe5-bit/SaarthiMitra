@@ -20,11 +20,11 @@ function parseCookies(header = '') {
   return out;
 }
 
-export function createSession(req, res, staffId, remember) {
+export async function createSession(req, res, staffId, remember) {
   const token = randomToken();
   const now = Date.now();
   const expires = new Date(now + (remember ? REMEMBER_DAYS * 86400000 : SESSION_HOURS * 3600000));
-  getDb()
+  await getDb()
     .prepare(`INSERT INTO sessions (id_hash, staff_id, remember, created_at, last_seen_at, expires_at, ip, user_agent)
               VALUES (?,?,?,?,?,?,?,?)`)
     .run(sha256(token), staffId, remember ? 1 : 0, nowIso(), nowIso(), expires.toISOString(),
@@ -39,19 +39,19 @@ export function createSession(req, res, staffId, remember) {
   });
 }
 
-export function destroySession(req, res) {
+export async function destroySession(req, res) {
   const token = parseCookies(req.headers.cookie)[COOKIE];
-  if (token) getDb().prepare('DELETE FROM sessions WHERE id_hash = ?').run(sha256(token));
+  if (token) await getDb().prepare('DELETE FROM sessions WHERE id_hash = ?').run(sha256(token));
   res.clearCookie(COOKIE, { path: '/api', httpOnly: true, sameSite: 'strict', secure: secureCookies() });
 }
 
 /** Attaches req.staff when a valid session cookie is present. Never rejects. */
-export function loadSession(req, _res, next) {
+export async function loadSession(req, _res, next) {
   const token = parseCookies(req.headers.cookie)[COOKIE];
   if (!token) return next();
   const db = getDb();
   const idHash = sha256(token);
-  const row = db.prepare(`
+  const row = await db.prepare(`
     SELECT s.id_hash, s.remember, s.last_seen_at, s.expires_at,
            st.id, st.email, st.name, st.role, st.status, st.must_change_password
     FROM sessions s JOIN staff st ON st.id = s.staff_id
@@ -63,11 +63,11 @@ export function loadSession(req, _res, next) {
     || (!row.remember && now - Date.parse(row.last_seen_at) > IDLE_MINUTES * 60000)
     || row.status !== 'active';
   if (expired) {
-    db.prepare('DELETE FROM sessions WHERE id_hash = ?').run(idHash);
+    await db.prepare('DELETE FROM sessions WHERE id_hash = ?').run(idHash);
     return next();
   }
   if (now - Date.parse(row.last_seen_at) > TOUCH_EVERY_MS) {
-    db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id_hash = ?').run(nowIso(), idHash);
+    await db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id_hash = ?').run(nowIso(), idHash);
   }
   req.sessionId = idHash;
   req.staff = {

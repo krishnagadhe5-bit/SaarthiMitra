@@ -56,7 +56,7 @@ async function submitAndApprove(mech) {
   const sub = await app('POST', '/mechanic/submit', { token: mech.token });
   assert.equal(sub.status, 200);
   assert.equal(sub.json.status, 'verification_pending');
-  const row = getDb().prepare('SELECT mechanic_id FROM mechanic_accounts WHERE id = ?').get(Number(mech.accountId));
+  const row = await getDb().prepare('SELECT mechanic_id FROM mechanic_accounts WHERE id = ?').get(Number(mech.accountId));
   const ok = await call('POST', `/mechanics/${row.mechanic_id}/verification`, { cookie: await login('mechanic_manager'), body: { action: 'approve' } });
   assert.equal(ok.status, 200);
   assert.equal((await app('POST', '/mechanic/availability', { token: mech.token, body: { available: true } })).status, 200);
@@ -73,14 +73,14 @@ test('driver: register with OTP, profile, tokens, trucks and private uploads', a
   const reg = await app('POST', '/auth/register', { body: { fullName: 'Ramesh Pawar', phone: '9811100001', address: '12 Market Road', state: 'Maharashtra', city: 'Pune', preferredLanguage: 'hi' } });
   const wrong = await app('POST', '/auth/verify-otp', { body: { phone: '9811100001', otp: reg.json.devOtp === '000000' ? '111111' : '000000', purpose: 'REGISTER' } });
   assert.equal(wrong.status, 400);
-  assert.equal(getDb().prepare("SELECT attempts FROM app_otps WHERE phone = '9811100001'").get().attempts, 1, 'wrong attempts are counted');
+  assert.equal((await getDb().prepare("SELECT attempts FROM app_otps WHERE phone = '9811100001'").get()).attempts, 1, 'wrong attempts are counted');
   const v = await app('POST', '/auth/verify-otp', { body: { phone: '9811100001', otp: reg.json.devOtp, purpose: 'REGISTER' } });
   assert.equal(v.json.isNewUser, true);
   const token = v.json.accessToken;
 
   const me = (await app('GET', '/drivers/me', { token })).json;
   assert.deepEqual([me.fullName, me.phone, me.city, me.preferredLanguage, me.kyc.status], ['Ramesh Pawar', '9811100001', 'Pune', 'hi', 'NOT_SUBMITTED']);
-  const row = getDb().prepare('SELECT name, phone, is_demo FROM users WHERE id = ?').get(Number(me.id));
+  const row = await getDb().prepare('SELECT name, phone, is_demo FROM users WHERE id = ?').get(Number(me.id));
   assert.deepEqual({ ...row }, { name: 'Ramesh Pawar', phone: '+91 98111 00001', is_demo: 0 }, 'the driver is a real customer in the console');
   assert.equal((await app('GET', '/drivers/me')).status, 401);
   assert.equal((await call('GET', '/users', { csrf: false, token })).status, 401, 'app tokens never open staff routes');
@@ -94,7 +94,7 @@ test('driver: register with OTP, profile, tokens, trucks and private uploads', a
   assert.equal(truck.json.registrationNumber, 'MH12AB1234');
   assert.equal(truck.json.isPrimary, true);
   assert.equal((await app('POST', '/trucks', { token: t2, body: { registrationNumber: 'MH12AB1234' } })).status, 409);
-  assert.equal(getDb().prepare('SELECT vehicle_number FROM users WHERE id = ?').get(Number(me.id)).vehicle_number, 'MH12AB1234');
+  assert.equal((await getDb().prepare('SELECT vehicle_number FROM users WHERE id = ?').get(Number(me.id))).vehicle_number, 'MH12AB1234');
 
   const doc = await app('POST', '/drivers/documents', { token: t2, form: photoForm({ docType: 'LICENCE_FRONT' }) });
   assert.equal(doc.status, 200);
@@ -114,14 +114,14 @@ test('mechanic: OTP, onboarding, staff verification, availability', async () => 
   assert.equal((await app('GET', '/mechanic/me', { token: mech.token })).json.status, 'profile_incomplete');
   assert.equal((await app('POST', '/mechanic/submit', { token: mech.token })).status, 400, 'incomplete registrations cannot be submitted');
   assert.deepEqual((await app('GET', '/mechanic/requests', { token: mech.token })).json, { state: 'blocked', reason: 'not_approved', requests: [] });
-  assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM mechanics WHERE phone = '+91 98222 00001'").get().n, 0, 'staff see a mechanic only after submission');
+  assert.equal((await getDb().prepare("SELECT COUNT(*) AS n FROM mechanics WHERE phone = '+91 98222 00001'").get()).n, 0, 'staff see a mechanic only after submission');
 
   await app('PATCH', '/mechanic/me', { token: mech.token, body: { patch: mech.patch, completedStep: 5 } });
   const sub = await app('POST', '/mechanic/submit', { token: mech.token });
   assert.equal(sub.json.status, 'verification_pending');
   assert.equal((await app('POST', '/mechanic/availability', { token: mech.token, body: { available: true } })).status, 403);
 
-  const m = getDb().prepare("SELECT * FROM mechanics WHERE phone = '+91 98222 00001'").get();
+  const m = await getDb().prepare("SELECT * FROM mechanics WHERE phone = '+91 98222 00001'").get();
   assert.deepEqual([m.name, m.business_name, m.city, m.verification_status, m.service_radius_km, m.is_demo], ['Suresh Jadhav', 'Suresh Jadhav Garage', 'Pune', 'pending', 30, 0]);
   const cookie = await login('mechanic_manager');
   const detail = (await call('GET', `/mechanics/${m.id}`, { cookie })).json;
@@ -139,7 +139,7 @@ test('mechanic: OTP, onboarding, staff verification, availability', async () => 
 
   const on = await app('POST', '/mechanic/availability', { token: mech.token, body: { available: true, lat: 18.46, lng: 73.85 } });
   assert.equal(on.json.availability.available, true);
-  assert.equal(getDb().prepare('SELECT availability FROM mechanics WHERE id = ?').get(m.id).availability, 'online');
+  assert.equal((await getDb().prepare('SELECT availability FROM mechanics WHERE id = ?').get(m.id)).availability, 'online');
 
   // Logging in again needs a fresh OTP.
   assert.equal((await app('POST', '/mechanic/login', { body: { mobile: '9822200001' } })).status, 400);
@@ -180,7 +180,7 @@ test('SOS: raised once, offered in range without contact details, accepted by on
   assert.equal((await call('GET', `/requests/${id}/photos/${staffView.photos[0].id}`, { cookie: ops })).status, 200, 'staff can open the photo');
   assert.equal((await call('GET', `/requests/${id}/photos/${staffView.photos[0].id}`, { csrf: false })).status, 401, 'not without a staff session');
   assert.ok(!(await app('GET', '/mechanic/requests', { token: far.token })).json.requests.some((r) => r.id === id), 'not offered outside the service radius');
-  assert.ok(feed.requests.every((r) => getDb().prepare('SELECT is_demo FROM requests WHERE id = ?').get(r.id).is_demo === 0), 'demo requests are never offered');
+  for (const r of feed.requests) assert.equal((await getDb().prepare('SELECT is_demo FROM requests WHERE id = ?').get(r.id)).is_demo, 0, 'demo requests are never offered');
 
   const accepted = await app('POST', `/mechanic/requests/${id}/accept`, { token: a.token });
   assert.equal(accepted.status, 200);
@@ -236,7 +236,7 @@ test('completion, confirmation, rating and what the console records', async () =
   assert.deepEqual(detail.events.map((e) => [e.status, e.actor_type]),
     [['pending', 'customer'], ['mechanic_assigned', 'mechanic'], ['on_the_way', 'mechanic'], ['arrived', 'mechanic'], ['completed', 'mechanic']]);
   assert.equal(detail.review.rating, 4);
-  const ticket = getDb().prepare("SELECT type, channel, category, mechanic_id, is_demo FROM support_tickets WHERE request_id = ?").get(id);
+  const ticket = await getDb().prepare("SELECT type, channel, category, mechanic_id, is_demo FROM support_tickets WHERE request_id = ?").get(id);
   assert.deepEqual({ ...ticket }, { type: 'complaint', channel: 'app', category: 'service_quality', mechanic_id: mechanicId, is_demo: 0 });
 });
 
@@ -248,7 +248,7 @@ test('requests to places outside the platform are refused; staff can assign and 
   const mech = await newMechanic('9855500002', 'Assigned Mechanic');
   const mechanicId = await submitAndApprove(mech);
   const id = (await sos(token, 'client-ref-2002', { category: 'ACCIDENT' })).json.id;
-  assert.equal(getDb().prepare('SELECT priority FROM requests WHERE id = ?').get(id).priority, 'emergency');
+  assert.equal((await getDb().prepare('SELECT priority FROM requests WHERE id = ?').get(id)).priority, 'emergency');
   const ops = await login('operations_manager');
   assert.equal((await call('POST', `/requests/${id}/assign`, { cookie: ops, body: { mechanicId } })).status, 200);
   const job = (await app('GET', '/mechanic/jobs?kind=active', { token: mech.token })).json[0];
@@ -341,7 +341,7 @@ test('data export and deletion: Excel by day with driver/mechanic filters; perma
     [id, 'Export Driver', '9877700001', 'Export Mechanic', 'Completed', 900, 1]);
   assert.equal(wb.getWorksheet('Day by day').rowCount, 31, 'a header and one row per day');
   assert.equal(wb.getWorksheet('Truck drivers').getRow(2).getCell(3).value, 'Export Driver');
-  assert.ok(getDb().prepare("SELECT 1 FROM audit_logs WHERE action = 'data.export'").get(), 'downloads are audited');
+  assert.ok(await getDb().prepare("SELECT 1 FROM audit_logs WHERE action = 'data.export'").get(), 'downloads are audited');
 
   // Deletion
   const del = (body) => call('POST', '/data/delete', { cookie: admin, body });
@@ -349,26 +349,26 @@ test('data export and deletion: Excel by day with driver/mechanic filters; perma
   assert.equal((await del({ what: 'driver', confirm: 'DELETE' })).status, 400, 'a driver must be chosen');
   assert.equal((await call('POST', '/data/delete', { cookie: await login('operations_manager'), body: { what: 'requests', confirm: 'DELETE' } })).status, 403);
 
-  const media = getDb().prepare('SELECT file_path FROM request_media WHERE request_id = ?').get(id);
+  const media = await getDb().prepare('SELECT file_path FROM request_media WHERE request_id = ?').get(id);
   const { existsSync } = await import('node:fs');
   assert.ok(existsSync(join(uploads, media.file_path)));
   const gone = await del({ what: 'requests', userId, confirm: 'DELETE' });
   assert.deepEqual([gone.status, gone.json.deleted, gone.json.skipped], [200, 1, 0]);
-  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM requests WHERE id = ?').get(id).n, 0);
-  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM request_events WHERE request_id = ?').get(id).n, 0);
+  assert.equal((await getDb().prepare('SELECT COUNT(*) AS n FROM requests WHERE id = ?').get(id)).n, 0);
+  assert.equal((await getDb().prepare('SELECT COUNT(*) AS n FROM request_events WHERE request_id = ?').get(id)).n, 0);
   assert.ok(!existsSync(join(uploads, media.file_path)), 'the photo file is removed too');
-  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM requests WHERE id = ?').get(otherId).n, 1, 'requests of other drivers are untouched');
+  assert.equal((await getDb().prepare('SELECT COUNT(*) AS n FROM requests WHERE id = ?').get(otherId)).n, 1, 'requests of other drivers are untouched');
 
   const driverGone = await del({ what: 'driver', userId, confirm: 'DELETE' });
   assert.equal(driverGone.status, 200);
-  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM users WHERE id = ?').get(userId).n, 0);
+  assert.equal((await getDb().prepare('SELECT COUNT(*) AS n FROM users WHERE id = ?').get(userId)).n, 0);
   assert.equal((await app('GET', '/drivers/me', { token: driver.accessToken })).status, 401, 'the deleted driver is signed out');
   assert.equal((await newDriver('9877700001', 'Export Driver Again')).isNewUser, true, 'the number can register again');
 
   const mechGone = await del({ what: 'mechanic', mechanicId, confirm: 'DELETE' });
   assert.equal(mechGone.status, 200);
-  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM mechanics WHERE id = ?').get(mechanicId).n, 0);
+  assert.equal((await getDb().prepare('SELECT COUNT(*) AS n FROM mechanics WHERE id = ?').get(mechanicId)).n, 0);
   assert.equal((await app('GET', '/mechanic/me', { token: mech.token })).status, 401);
-  assert.deepEqual(getDb().prepare("SELECT action FROM audit_logs WHERE action LIKE 'data.delete%' ORDER BY id").all().map((a) => a.action),
+  assert.deepEqual((await getDb().prepare("SELECT action FROM audit_logs WHERE action LIKE 'data.delete%' ORDER BY id").all()).map((a) => a.action),
     ['data.delete_requests', 'data.delete_driver', 'data.delete_mechanic']);
 });

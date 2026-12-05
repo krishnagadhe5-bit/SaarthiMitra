@@ -6,19 +6,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'sm-admin-bootstrap-'));
-process.env.SM_DB_PATH = join(dir, 'test.db');
-const { getDb } = await import('../src/db/index.js');
+process.env.SM_DB_PATH = join(dir, 'pg');
+const { getDb, initDb } = await import('../src/db/index.js');
+await initDb();
 const { ensureAdminFromEnv } = await import('../src/lib/bootstrapAdmin.js');
 const { verifyPassword } = await import('../src/lib/security.js');
-after(() => { getDb().close(); rmSync(dir, { recursive: true, force: true }); });
+after(async () => { await getDb().close(); rmSync(dir, { recursive: true, force: true }); });
 
-const staff = () => getDb().prepare('SELECT email, role, password_hash, is_demo FROM staff').all();
+const staff = async () => await getDb().prepare('SELECT email, role, password_hash, is_demo FROM staff').all();
 
 test('creates the account once, validates the settings, and never overwrites an existing account', async () => {
   delete process.env.SM_ADMIN_EMAIL;
   delete process.env.SM_ADMIN_PASSWORD;
   await ensureAdminFromEnv();
-  assert.equal(staff().length, 0, 'nothing happens when the variables are not set');
+  assert.equal((await staff()).length, 0, 'nothing happens when the variables are not set');
 
   process.env.SM_ADMIN_EMAIL = 'Owner@Example.com';
   process.env.SM_ADMIN_PASSWORD = 'short1';
@@ -28,12 +29,12 @@ test('creates the account once, validates the settings, and never overwrites an 
 
   process.env.SM_ADMIN_PASSWORD = 'FirstPassword1';
   await ensureAdminFromEnv();
-  const [row] = staff();
+  const [row] = await staff();
   assert.deepEqual([row.email, row.role, row.is_demo], ['owner@example.com', 'super_admin', 0]);
   assert.ok(await verifyPassword('FirstPassword1', row.password_hash));
 
   process.env.SM_ADMIN_PASSWORD = 'AnotherPassword2';
   await ensureAdminFromEnv();
-  assert.equal(staff().length, 1);
-  assert.ok(await verifyPassword('FirstPassword1', staff()[0].password_hash), 'an existing account keeps its password');
+  assert.equal((await staff()).length, 1);
+  assert.ok(await verifyPassword('FirstPassword1', (await staff())[0].password_hash), 'an existing account keeps its password');
 });

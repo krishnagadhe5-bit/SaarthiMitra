@@ -3,13 +3,12 @@
 // Days are India days (IST), because that is how the team reads "day by day".
 import { Router } from 'express';
 import ExcelJS from 'exceljs';
-import { rmSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
 import { getDb, tx, nowIso } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import { badRequest, conflict, notFound, oneOf } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
-import { ACTIVE_STATUSES, UPLOAD_DIR } from '../lib/constants.js';
+import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { removeStoredFiles } from '../lib/storage.js';
 import { phoneDigits } from '../lib/mobile.js';
 
 const router = Router();
@@ -30,7 +29,7 @@ const STATUS = {
 };
 
 /** Filters from the query or body: India-day range (default last 30 days), optional driver and mechanic. */
-function filtersOf(src, db) {
+async function filtersOf(src, db) {
   const today = istDay(nowIso());
   const to = src.to || today;
   if (!isDate(to)) throw badRequest('"to" must be a date (YYYY-MM-DD).');
@@ -42,28 +41,28 @@ function filtersOf(src, db) {
   const days = Math.round((end - start) / DAY);
   if (days > MAX_DAYS) throw badRequest(`Choose a range of at most ${MAX_DAYS} days.`);
 
-  const idOf = (v, name, table) => {
+  const idOf = async (v, name, table) => {
     if (v === undefined || v === null || v === '') return null;
     const n = Number(v);
     if (!Number.isInteger(n) || n <= 0) throw badRequest(`Invalid ${name}.`);
-    const row = db.prepare(`SELECT id, name FROM ${table} WHERE id = ?`).get(n);
+    const row = await db.prepare(`SELECT id, name FROM ${table} WHERE id = ?`).get(n);
     if (!row) throw notFound(name === 'driver' ? 'Truck driver' : 'Mechanic');
     return row;
   };
   return {
     from, to, days, startIso: new Date(start).toISOString(), endIso: new Date(end).toISOString(),
-    driver: idOf(src.userId, 'driver', 'users'), mechanic: idOf(src.mechanicId, 'mechanic', 'mechanics'),
+    driver: await idOf(src.userId, 'driver', 'users'), mechanic: await idOf(src.mechanicId, 'mechanic', 'mechanics'),
   };
 }
 
 const inRange = (f) => [f.startIso, f.endIso];
 
-function requestRows(db, f) {
+async function requestRows(db, f) {
   const where = ['r.created_at >= ? AND r.created_at < ?'];
   const params = inRange(f);
   if (f.driver) { where.push('r.user_id = ?'); params.push(f.driver.id); }
   if (f.mechanic) { where.push('r.mechanic_id = ?'); params.push(f.mechanic.id); }
-  return db.prepare(`
+  return (await db.prepare(`
     SELECT r.*, u.name AS driver_name, u.phone AS driver_phone, m.name AS mechanic_name, m.business_name AS mechanic_garage, m.phone AS mechanic_phone,
       c.name AS category, a.type AS app_type, a.completion, a.invoice_number, a.driver_confirmed_at,
       rv.rating, rv.comment AS review_comment,
@@ -72,27 +71,27 @@ function requestRows(db, f) {
     FROM requests r JOIN users u ON u.id = r.user_id JOIN service_categories c ON c.id = r.category_id
     LEFT JOIN mechanics m ON m.id = r.mechanic_id LEFT JOIN request_app a ON a.request_id = r.id
     LEFT JOIN reviews rv ON rv.request_id = r.id
-    WHERE ${where.join(' AND ')} ORDER BY r.created_at`).all(...params)
+    WHERE ${where.join(' AND ')} ORDER BY r.created_at`).all(...params))
     .map((r) => ({ ...r, amount: r.completion ? JSON.parse(r.completion).amount ?? null : null }));
 }
 
 /** Drivers: the selected one, or everyone who registered in the range. */
-function driverRows(db, f) {
+async function driverRows(db, f) {
   const [where, params] = f.driver ? ['u.id = ?', [f.driver.id]] : ['u.registered_at >= ? AND u.registered_at < ?', inRange(f)];
-  return db.prepare(`SELECT u.*,
+  return await db.prepare(`SELECT u.*,
       (SELECT COUNT(*) FROM requests r WHERE r.user_id = u.id) AS requests,
       (SELECT COUNT(*) FROM requests r WHERE r.user_id = u.id AND r.status = 'completed') AS completed
     FROM users u WHERE ${where} ORDER BY u.registered_at`).all(...params);
 }
 
 /** Mechanics: the selected one, or everyone who applied in the range. */
-function mechanicRows(db, f) {
+async function mechanicRows(db, f) {
   const [where, params] = f.mechanic ? ['m.id = ?', [f.mechanic.id]] : ['m.applied_at >= ? AND m.applied_at < ?', inRange(f)];
-  return db.prepare(`SELECT m.*,
+  return await db.prepare(`SELECT m.*,
       (SELECT COUNT(*) FROM requests r WHERE r.mechanic_id = m.id) AS jobs,
       (SELECT COUNT(*) FROM requests r WHERE r.mechanic_id = m.id AND r.status = 'completed') AS completed,
       (SELECT ROUND(AVG(rating), 1) FROM reviews rv WHERE rv.mechanic_id = m.id AND rv.flagged = 0) AS rating,
-      (SELECT group_concat(c.name, ', ') FROM mechanic_categories mc JOIN service_categories c ON c.id = mc.category_id WHERE mc.mechanic_id = m.id) AS skills
+      (SELECT string_agg(c.name, ', ') FROM mechanic_categories mc JOIN service_categories c ON c.id = mc.category_id WHERE mc.mechanic_id = m.id) AS skills
     FROM mechanics m WHERE ${where} ORDER BY m.applied_at`).all(...params);
 }
 
@@ -117,27 +116,27 @@ function dailyRows(f, requests, drivers, mechanics) {
   return [...byDay.values()].reverse();
 }
 
-function collect(db, f) {
-  const requests = requestRows(db, f);
-  const drivers = driverRows(db, f);
-  const mechanics = mechanicRows(db, f);
+async function collect(db, f) {
+  const requests = await requestRows(db, f);
+  const drivers = await driverRows(db, f);
+  const mechanics = await mechanicRows(db, f);
   return { requests, drivers, mechanics, daily: dailyRows(f, requests, drivers, mechanics) };
 }
 
 const describe = (f) => `${f.from} to ${f.to}${f.driver ? `, driver ${f.driver.name}` : ''}${f.mechanic ? `, mechanic ${f.mechanic.name}` : ''}`;
 
-router.get('/options', (_req, res) => {
+router.get('/options', async (_req, res) => {
   const db = getDb();
   res.json({
-    drivers: db.prepare('SELECT id, name, phone FROM users ORDER BY name COLLATE NOCASE').all(),
-    mechanics: db.prepare('SELECT id, name, business_name, phone FROM mechanics ORDER BY name COLLATE NOCASE').all(),
+    drivers: await db.prepare('SELECT id, name, phone FROM users ORDER BY lower(name)').all(),
+    mechanics: await db.prepare('SELECT id, name, business_name, phone FROM mechanics ORDER BY lower(name)').all(),
   });
 });
 
-router.get('/summary', (req, res) => {
+router.get('/summary', async (req, res) => {
   const db = getDb();
-  const f = filtersOf(req.query, db);
-  const d = collect(db, f);
+  const f = await filtersOf(req.query, db);
+  const d = await collect(db, f);
   res.json({
     range: { from: f.from, to: f.to },
     totals: {
@@ -164,8 +163,8 @@ function addSheet(wb, name, columns, rows) {
 
 router.get('/export.xlsx', async (req, res) => {
   const db = getDb();
-  const f = filtersOf(req.query, db);
-  const d = collect(db, f);
+  const f = await filtersOf(req.query, db);
+  const d = await collect(db, f);
   const wb = new ExcelJS.Workbook();
   wb.creator = 'SaarthiMitra Admin Console';
   wb.created = new Date();
@@ -230,7 +229,7 @@ router.get('/export.xlsx', async (req, res) => {
     { header: 'Jobs (all time)', key: 'jobs' }, { header: 'Completed (all time)', key: 'completed', width: 20 }, { header: 'Average rating', key: 'rating' },
   ], d.mechanics);
 
-  tx(() => audit(req, 'data.export', {
+  await tx(async () => await audit(req, 'data.export', {
     summary: `Downloaded the Excel data export (${describe(f)}): ${d.requests.length} requests, ${d.drivers.length} drivers, ${d.mechanics.length} mechanics`,
     details: { from: f.from, to: f.to, driverId: f.driver?.id ?? null, mechanicId: f.mechanic?.id ?? null },
   }));
@@ -247,96 +246,89 @@ router.get('/export.xlsx', async (req, res) => {
 // Permanent. Finance records are never deleted from here: anything that has a recorded payment
 // or settlement is kept, and the response says how much was skipped.
 
-const filesOf = (db, sql, ...params) => db.prepare(sql).all(...params).map((r) => r.file_path).filter(Boolean);
+const filesOf = async (db, sql, ...params) => (await db.prepare(sql).all(...params)).map((r) => r.file_path).filter(Boolean);
 
 /** Deletes requests (timeline, photos, ratings and app notifications go with them). Returns stored files to remove. */
-function deleteRequests(db, ids) {
+async function deleteRequests(db, ids) {
   const files = [];
   for (const id of ids) {
-    files.push(...filesOf(db, 'SELECT file_path FROM request_media WHERE request_id = ?', id));
-    db.prepare('DELETE FROM reviews WHERE request_id = ?').run(id);
-    db.prepare('DELETE FROM app_notifications WHERE request_id = ?').run(id);
-    db.prepare('DELETE FROM requests WHERE id = ?').run(id); // events, app details and photo rows cascade; tickets keep their text
+    files.push(...await filesOf(db, 'SELECT file_path FROM request_media WHERE request_id = ?', id));
+    await db.prepare('DELETE FROM reviews WHERE request_id = ?').run(id);
+    await db.prepare('DELETE FROM app_notifications WHERE request_id = ?').run(id);
+    await db.prepare('DELETE FROM requests WHERE id = ?').run(id); // events, app details and photo rows cascade; tickets keep their text
   }
   return files;
 }
 
-function deleteDriver(db, userId) {
-  if (db.prepare('SELECT 1 FROM transactions WHERE user_id = ?').get(userId)) {
+async function deleteDriver(db, userId) {
+  if (await db.prepare('SELECT 1 FROM transactions WHERE user_id = ?').get(userId)) {
     throw conflict('This truck driver has recorded payments, so the account cannot be deleted. Finance records are kept.');
   }
-  const u = db.prepare('SELECT id, name, phone FROM users WHERE id = ?').get(userId);
-  const requestIds = db.prepare('SELECT id FROM requests WHERE user_id = ?').all(userId).map((r) => r.id);
-  const files = deleteRequests(db, requestIds);
-  files.push(...filesOf(db, "SELECT file_path FROM app_files WHERE actor_type = 'driver' AND actor_id = ?", userId));
-  db.prepare('DELETE FROM support_tickets WHERE user_id = ?').run(userId);
-  db.prepare('DELETE FROM reviews WHERE user_id = ?').run(userId);
-  db.prepare("DELETE FROM notification_recipients WHERE recipient_type = 'user' AND recipient_id = ?").run(userId);
-  for (const t of ['app_notifications', 'app_sessions', 'app_files']) db.prepare(`DELETE FROM ${t} WHERE actor_type = 'driver' AND actor_id = ?`).run(userId);
-  db.prepare("DELETE FROM app_otps WHERE actor_type = 'driver' AND phone = ?").run(phoneDigits(u.phone));
-  db.prepare('DELETE FROM users WHERE id = ?').run(userId); // profile and trucks cascade
+  const u = await db.prepare('SELECT id, name, phone FROM users WHERE id = ?').get(userId);
+  const requestIds = (await db.prepare('SELECT id FROM requests WHERE user_id = ?').all(userId)).map((r) => r.id);
+  const files = await deleteRequests(db, requestIds);
+  files.push(...await filesOf(db, "SELECT file_path FROM app_files WHERE actor_type = 'driver' AND actor_id = ?", userId));
+  await db.prepare('DELETE FROM support_tickets WHERE user_id = ?').run(userId);
+  await db.prepare('DELETE FROM reviews WHERE user_id = ?').run(userId);
+  await db.prepare("DELETE FROM notification_recipients WHERE recipient_type = 'user' AND recipient_id = ?").run(userId);
+  for (const t of ['app_notifications', 'app_sessions', 'app_files']) await db.prepare(`DELETE FROM ${t} WHERE actor_type = 'driver' AND actor_id = ?`).run(userId);
+  await db.prepare("DELETE FROM app_otps WHERE actor_type = 'driver' AND phone = ?").run(phoneDigits(u.phone));
+  await db.prepare('DELETE FROM users WHERE id = ?').run(userId); // profile and trucks cascade
   return { name: u.name, requests: requestIds.length, files };
 }
 
-function deleteMechanic(db, mechanicId) {
-  const m = db.prepare('SELECT id, name, phone FROM mechanics WHERE id = ?').get(mechanicId);
-  const active = db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE mechanic_id = ? AND status IN ${ACTIVE_STATUSES}`).get(mechanicId).n;
+async function deleteMechanic(db, mechanicId) {
+  const m = await db.prepare('SELECT id, name, phone FROM mechanics WHERE id = ?').get(mechanicId);
+  const active = (await db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE mechanic_id = ? AND status IN ${ACTIVE_STATUSES}`).get(mechanicId)).n;
   if (active) throw conflict(`${m.name} has ${active} active request${active > 1 ? 's' : ''}. Reassign or cancel ${active > 1 ? 'them' : 'it'} first.`);
-  if (db.prepare('SELECT 1 FROM transactions WHERE mechanic_id = ?').get(mechanicId) || db.prepare('SELECT 1 FROM payouts WHERE mechanic_id = ?').get(mechanicId)) {
+  if (await db.prepare('SELECT 1 FROM transactions WHERE mechanic_id = ?').get(mechanicId) || await db.prepare('SELECT 1 FROM payouts WHERE mechanic_id = ?').get(mechanicId)) {
     throw conflict('This mechanic has recorded payments or settlements, so the account cannot be deleted. Finance records are kept.');
   }
-  const files = filesOf(db, 'SELECT file_path FROM mechanic_documents WHERE mechanic_id = ?', mechanicId);
-  const jobs = db.prepare('SELECT COUNT(*) AS n FROM requests WHERE mechanic_id = ?').get(mechanicId).n;
+  const files = await filesOf(db, 'SELECT file_path FROM mechanic_documents WHERE mechanic_id = ?', mechanicId);
+  const jobs = (await db.prepare('SELECT COUNT(*) AS n FROM requests WHERE mechanic_id = ?').get(mechanicId)).n;
   // Past requests stay in the history without a mechanic; their timeline still names who did the work.
-  db.prepare('UPDATE requests SET mechanic_id = NULL WHERE mechanic_id = ?').run(mechanicId);
-  db.prepare('DELETE FROM reviews WHERE mechanic_id = ?').run(mechanicId);
-  db.prepare("DELETE FROM notification_recipients WHERE recipient_type = 'mechanic' AND recipient_id = ?").run(mechanicId);
-  const acc = db.prepare('SELECT id FROM mechanic_accounts WHERE mechanic_id = ?').get(mechanicId);
+  await db.prepare('UPDATE requests SET mechanic_id = NULL WHERE mechanic_id = ?').run(mechanicId);
+  await db.prepare('DELETE FROM reviews WHERE mechanic_id = ?').run(mechanicId);
+  await db.prepare("DELETE FROM notification_recipients WHERE recipient_type = 'mechanic' AND recipient_id = ?").run(mechanicId);
+  const acc = await db.prepare('SELECT id FROM mechanic_accounts WHERE mechanic_id = ?').get(mechanicId);
   if (acc) {
-    for (const t of ['app_notifications', 'app_sessions']) db.prepare(`DELETE FROM ${t} WHERE actor_type = 'mechanic' AND actor_id = ?`).run(acc.id);
-    db.prepare('DELETE FROM mechanic_accounts WHERE id = ?').run(acc.id);
+    for (const t of ['app_notifications', 'app_sessions']) await db.prepare(`DELETE FROM ${t} WHERE actor_type = 'mechanic' AND actor_id = ?`).run(acc.id);
+    await db.prepare('DELETE FROM mechanic_accounts WHERE id = ?').run(acc.id);
   }
-  db.prepare("DELETE FROM app_otps WHERE actor_type = 'mechanic' AND phone = ?").run(phoneDigits(m.phone));
-  db.prepare('DELETE FROM mechanics WHERE id = ?').run(mechanicId); // documents, categories and status history cascade
+  await db.prepare("DELETE FROM app_otps WHERE actor_type = 'mechanic' AND phone = ?").run(phoneDigits(m.phone));
+  await db.prepare('DELETE FROM mechanics WHERE id = ?').run(mechanicId); // documents, categories and status history cascade
   return { name: m.name, jobs, files };
 }
 
-function removeFiles(files) {
-  for (const f of files) {
-    const full = resolve(UPLOAD_DIR, f);
-    if (full.startsWith(UPLOAD_DIR + sep)) rmSync(full, { force: true });
-  }
-}
-
 // Body: { what: 'requests' | 'driver' | 'mechanic', from, to, userId, mechanicId, confirm: 'DELETE' }
-router.post('/delete', (req, res) => {
+router.post('/delete', async (req, res) => {
   const b = req.body ?? {};
   const what = oneOf(b.what, 'What to delete', ['requests', 'driver', 'mechanic'], { required: true });
   if (b.confirm !== 'DELETE') throw badRequest('Type DELETE to confirm.');
 
-  const out = tx((db) => {
-    const f = filtersOf(b, db);
+  const out = await tx(async (db) => {
+    const f = await filtersOf(b, db);
     if (what === 'driver') {
       if (!f.driver) throw badRequest('Choose the truck driver to delete.');
-      const r = deleteDriver(db, f.driver.id);
-      audit(req, 'data.delete_driver', {
+      const r = await deleteDriver(db, f.driver.id);
+      await audit(req, 'data.delete_driver', {
         entityType: 'user', entityId: f.driver.id, summary: `Permanently deleted truck driver ${r.name} and ${r.requests} request${r.requests === 1 ? '' : 's'}`,
       });
       return { files: r.files, message: `Deleted ${r.name} and ${r.requests} request${r.requests === 1 ? '' : 's'}.` };
     }
     if (what === 'mechanic') {
       if (!f.mechanic) throw badRequest('Choose the mechanic to delete.');
-      const r = deleteMechanic(db, f.mechanic.id);
-      audit(req, 'data.delete_mechanic', {
+      const r = await deleteMechanic(db, f.mechanic.id);
+      await audit(req, 'data.delete_mechanic', {
         entityType: 'mechanic', entityId: f.mechanic.id, summary: `Permanently deleted mechanic ${r.name} (${r.jobs} past request${r.jobs === 1 ? '' : 's'} kept without a mechanic)`,
       });
       return { files: r.files, message: `Deleted ${r.name}. ${r.jobs} past request${r.jobs === 1 ? ' was' : 's were'} kept without a mechanic.` };
     }
-    const rows = requestRows(db, f);
+    const rows = await requestRows(db, f);
     const deletable = rows.filter((r) => r.payments === 0);
     const skipped = rows.length - deletable.length;
-    const files = deleteRequests(db, deletable.map((r) => r.id));
-    audit(req, 'data.delete_requests', {
+    const files = await deleteRequests(db, deletable.map((r) => r.id));
+    await audit(req, 'data.delete_requests', {
       summary: `Permanently deleted ${deletable.length} request${deletable.length === 1 ? '' : 's'} (${describe(f)})${skipped ? `; kept ${skipped} with recorded payments` : ''}`,
       details: { from: f.from, to: f.to, driverId: f.driver?.id ?? null, mechanicId: f.mechanic?.id ?? null, ids: deletable.map((r) => r.id).slice(0, 500), skipped },
     });
@@ -345,7 +337,7 @@ router.post('/delete', (req, res) => {
       message: `Deleted ${deletable.length} request${deletable.length === 1 ? '' : 's'}.${skipped ? ` Kept ${skipped} that ${skipped === 1 ? 'has' : 'have'} recorded payments.` : ''}`,
     };
   });
-  removeFiles(out.files); // only after the database change is committed
+  await removeStoredFiles(out.files); // only after the database change is committed
   res.json({ ok: true, message: out.message, deleted: out.deleted, skipped: out.skipped });
 });
 

@@ -86,9 +86,9 @@ If the car still won't start, raise a Battery Problems request.`,
   },
 ];
 
-export function seedPhase3(db, { rand, pick, int, weighted, NOW, DAY, MIN, iso, staffIds }) {
+export async function seedPhase3(db, { rand, pick, int, weighted, NOW, DAY, MIN, iso, staffIds }) {
   /* AI conversations: 90 days, more on weekends and in the evening. */
-  const userIds = db.prepare('SELECT id FROM users WHERE is_demo = 1').all().map((u) => u.id);
+  const userIds = (await db.prepare('SELECT id FROM users WHERE is_demo = 1').all()).map((u) => u.id);
   const ins = db.prepare(`INSERT INTO ai_conversations (id, user_id, language, channel, topic, first_question, message_count, outcome, started_at, ended_at, received_at, is_demo)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,1)`);
   let n = 0;
@@ -104,7 +104,7 @@ export function seedPhase3(db, { rand, pick, int, weighted, NOW, DAY, MIN, iso, 
       const msgs = outcome === 'failed' ? int(1, 3) : outcome === 'escalated' ? int(3, 9) : int(2, 12);
       const lang = weighted([['en', 50], ['hi', 30], ['mr', 18], ['other', 2]]);
       n++;
-      ins.run(`demo-ai-${String(n).padStart(6, '0')}`, rand() < 0.85 ? pick(userIds) : null, lang, weighted([['app', 85], ['web', 15]]),
+      await ins.run(`demo-ai-${String(n).padStart(6, '0')}`, rand() < 0.85 ? pick(userIds) : null, lang, weighted([['app', 85], ['web', 15]]),
         t.topic, pick(t.q), msgs, outcome, iso(started), iso(started + msgs * int(20, 70) * 1000), iso(started + 2 * MIN));
     }
   }
@@ -113,19 +113,19 @@ export function seedPhase3(db, { rand, pick, int, weighted, NOW, DAY, MIN, iso, 
   const author = staffIds.support_executive, mm = staffIds.mechanic_manager, approver = staffIds.operations_manager;
   const insA = db.prepare(`INSERT INTO kb_articles (category, language, safety_critical, title, body, status, version, last_edited_by, submitted_by, submitted_at,
     published_title, published_body, published_version, published_at, published_by, created_by, created_at, updated_at, is_demo)
-    VALUES (?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,1)`);
+    VALUES (?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,1) RETURNING id`);
   const insR = db.prepare('INSERT INTO kb_revisions (article_id, version, title, body, event, note, staff_id, created_at) VALUES (?,?,?,?,?,?,?,?)');
-  KB.forEach((a, i) => {
+  for (const [i, a] of KB.entries()) {
     const by = a.category === 'troubleshooting' ? mm : author;
     const created = NOW - (40 - i * 6) * DAY;
     const submitted = a.status === 'draft' ? null : created + 2 * DAY;
     const published = a.status === 'published' ? created + 3 * DAY : null;
-    const id = Number(insA.run(a.category, a.language, a.safety, a.title, a.body, a.status, by, submitted ? by : null, submitted ? iso(submitted) : null,
+    const id = Number((await insA.run(a.category, a.language, a.safety, a.title, a.body, a.status, by, submitted ? by : null, submitted ? iso(submitted) : null,
       published ? a.title : null, published ? a.body : null, published ? 1 : null, published ? iso(published) : null, published ? approver : null,
-      by, iso(created), iso(published ?? submitted ?? created)).lastInsertRowid);
-    insR.run(id, 1, a.title, a.body, 'created', null, by, iso(created));
-    if (submitted) insR.run(id, 1, a.title, a.body, 'submitted', null, by, iso(submitted));
-    if (published) insR.run(id, 1, a.title, a.body, 'approved', 'Checked against current service categories.', approver, iso(published));
-  });
+      by, iso(created), iso(published ?? submitted ?? created))).lastInsertRowid);
+    await insR.run(id, 1, a.title, a.body, 'created', null, by, iso(created));
+    if (submitted) await insR.run(id, 1, a.title, a.body, 'submitted', null, by, iso(submitted));
+    if (published) await insR.run(id, 1, a.title, a.body, 'approved', 'Checked against current service categories.', approver, iso(published));
+  }
   return { conversations: n, articles: KB.length };
 }

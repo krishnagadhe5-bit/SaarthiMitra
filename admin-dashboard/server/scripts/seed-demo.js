@@ -11,23 +11,23 @@
 // reserved example.com domain) and do not belong to real individuals.
 
 import { parseArgs } from 'node:util';
-import { getDb, tx } from '../src/db/index.js';
+import { initDb, tx } from '../src/db/index.js';
 import { hashPassword, generatePassword } from '../src/lib/security.js';
 import { ROLES } from '../src/lib/rbac.js';
 import { seedPhase3 } from './seed-phase3.js';
 import { deleteDemoRows } from './demo-rows.js';
 
 const { values } = parseArgs({ options: { reset: { type: 'boolean', default: false } } });
-const db = getDb();
+const db = await initDb();
 
-const real = db.prepare(`SELECT
+const real = (await db.prepare(`SELECT
   (SELECT COUNT(*) FROM users WHERE is_demo = 0) + (SELECT COUNT(*) FROM mechanics WHERE is_demo = 0)
-  + (SELECT COUNT(*) FROM requests WHERE is_demo = 0) AS n`).get().n;
+  + (SELECT COUNT(*) FROM requests WHERE is_demo = 0) AS n`).get()).n;
 if (real > 0) {
   console.error('Refusing to seed: this database already contains real (non-demo) records.');
   process.exit(1);
 }
-const existingDemo = db.prepare('SELECT COUNT(*) AS n FROM users WHERE is_demo = 1').get().n;
+const existingDemo = (await db.prepare('SELECT COUNT(*) AS n FROM users WHERE is_demo = 1').get()).n;
 if (existingDemo && !values.reset) {
   console.error('Demo data already exists. Re-run with --reset to replace it.');
   process.exit(1);
@@ -132,7 +132,7 @@ const RESOLUTIONS = ['Apologised to the customer and recorded the complaint on t
   'Raised with the finance team for review and informed the customer.', 'Explained the service policy; customer satisfied with the response.',
   'Mechanic warned; customer informed of the outcome.'];
 
-function seedPhase2(staffIds, mechanics, activeAssign) {
+async function seedPhase2(staffIds, mechanics, activeAssign) {
   // Live positions — what the mechanic app would report, only for mechanics who share location.
   const upd = db.prepare('UPDATE mechanics SET live_lat = ?, live_lng = ?, location_updated_at = ? WHERE id = ?');
   const assigned = new Map(activeAssign.map((a) => [a.mech.id, a]));
@@ -150,22 +150,22 @@ function seedPhase2(staffIds, mechanics, activeAssign) {
     } else {
       lat = jitter(m.baseLat, 0.01); lng = jitter(m.baseLng, 0.01); at = NOW - int(2, 30) * HOUR;
     }
-    upd.run(lat, lng, iso(at), m.id);
+    await upd.run(lat, lng, iso(at), m.id);
   }
 
   // A few reviews flagged by the mechanic manager.
   const flagReasons = ['Review posted for the wrong request, confirmed with the customer.', 'Contains a personal phone number.',
     'Duplicate of an earlier review for the same job.'];
-  const toFlag = db.prepare("SELECT id, created_at FROM reviews WHERE is_demo = 1 AND rating <= 2 ORDER BY id DESC LIMIT 30").all()
+  const toFlag = (await db.prepare("SELECT id, created_at FROM reviews WHERE is_demo = 1 AND rating <= 2 ORDER BY id DESC LIMIT 30").all())
     .filter(() => rand() < 0.2).slice(0, 5);
   const flag = db.prepare('UPDATE reviews SET flagged = 1, flag_reason = ?, flagged_by = ?, flagged_at = ? WHERE id = ?');
-  toFlag.forEach((r) => flag.run(pick(flagReasons), staffIds.mechanic_manager, iso(Math.min(Date.parse(r.created_at) + int(1, 48) * HOUR, NOW - MIN)), r.id));
+  for (const r of toFlag) await flag.run(pick(flagReasons), staffIds.mechanic_manager, iso(Math.min(Date.parse(r.created_at) + int(1, 48) * HOUR, NOW - MIN)), r.id);
 
   // Support tickets, linked to real (demo) customers and their requests.
-  const reqs = db.prepare(`SELECT r.id, r.user_id, r.mechanic_id, r.status, r.created_at, rv.rating
+  const reqs = await db.prepare(`SELECT r.id, r.user_id, r.mechanic_id, r.status, r.created_at, rv.rating
     FROM requests r LEFT JOIN reviews rv ON rv.request_id = r.id
     WHERE r.is_demo = 1 AND r.status IN ('completed','cancelled') AND r.created_at >= ?`).all(iso(NOW - 120 * DAY));
-  const userIds = db.prepare('SELECT id, registered_at FROM users WHERE is_demo = 1').all();
+  const userIds = await db.prepare('SELECT id, registered_at FROM users WHERE is_demo = 1').all();
   const insT = db.prepare(`INSERT INTO support_tickets (id, type, category, subject, description, user_id, request_id, mechanic_id, status,
     priority, channel, assigned_to, resolution, created_at, updated_at, resolved_at, is_demo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`);
   const insA = db.prepare('INSERT INTO ticket_activity (ticket_id, kind, body, staff_id, created_at) VALUES (?,?,?,?,?)');
@@ -175,7 +175,7 @@ function seedPhase2(staffIds, mechanics, activeAssign) {
   const specs = [];
   for (let i = 0; i < 118; i++) specs.push(NOW - Math.pow(rand(), 1.6) * 120 * DAY);
   specs.sort((a, b) => a - b);
-  specs.forEach((createdAt, i) => {
+  for (const [i, createdAt] of specs.entries()) {
     const id = `SM-T-${String(i + 1).padStart(6, '0')}`;
     const type = rand() < 0.65 ? 'complaint' : 'support';
     let category, request = null, userId;
@@ -216,11 +216,11 @@ function seedPhase2(staffIds, mechanics, activeAssign) {
       act(id, 'status', `In Progress → Resolved: ${resolution}`, assignee, resolvedAt);
       if (status === 'closed') act(id, 'status', 'Resolved → Closed', assignee, step());
     }
-    insT.run(id, type, category, subject, `${subject}. ${pick(TICKET_DETAIL)}`, userId, request?.id ?? null, request?.mechanic_id ?? null,
+    await insT.run(id, type, category, subject, `${subject}. ${pick(TICKET_DETAIL)}`, userId, request?.id ?? null, request?.mechanic_id ?? null,
       status, priority, type === 'complaint' && request ? 'app' : pick(['app', 'phone']), assignee, resolution,
       iso(createdAt), iso(cursor), resolvedAt);
-    for (const a of acts) insA.run(...a);
-  });
+    for (const a of acts) await insA.run(...a);
+  }
   return specs.length;
 }
 
@@ -228,25 +228,25 @@ function seedPhase2(staffIds, mechanics, activeAssign) {
 const password = process.env.SM_DEMO_PASSWORD || generatePassword();
 const passwordHash = await hashPassword(password);
 
-const result = tx(() => {
-  if (values.reset) deleteDemoRows(db);
+const result = await tx(async () => {
+  if (values.reset) await deleteDemoRows(db);
 
   // Staff: one demo account per role.
   const staffIds = {};
   const insStaff = db.prepare(`INSERT INTO staff (email, name, role, password_hash, created_at, password_changed_at, is_demo)
-    VALUES (?,?,?,?,?,?,1)`);
+    VALUES (?,?,?,?,?,?,1) RETURNING id`);
   const staffNames = {
     super_admin: 'Demo Super Admin', operations_manager: 'Demo Operations Manager', mechanic_manager: 'Demo Mechanic Manager',
     support_executive: 'Demo Support Executive', finance_manager: 'Demo Finance Manager', analyst: 'Demo Analyst',
   };
   for (const role of Object.keys(ROLES)) {
     const email = `${role.replace('_', '.')}@saarthimitra.demo`;
-    staffIds[role] = Number(insStaff.run(email, staffNames[role], role, passwordHash, iso(NOW - 400 * DAY), iso(NOW)).lastInsertRowid);
+    staffIds[role] = Number((await insStaff.run(email, staffNames[role], role, passwordHash, iso(NOW - 400 * DAY), iso(NOW))).lastInsertRowid);
   }
 
   // Users — registration density rises toward the present (growth curve).
   const insUser = db.prepare(`INSERT INTO users (name, email, phone, city, vehicle_type, vehicle_number, vehicle_model,
-    status, blocked, block_reason, registered_at, last_active_at, is_demo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)`);
+    status, blocked, block_reason, registered_at, last_active_at, is_demo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1) RETURNING id`);
   const users = [];
   for (let i = 0; i < 320; i++) {
     const c = pickCity();
@@ -257,9 +257,9 @@ const result = tx(() => {
     const blocked = rand() < 0.02;
     const status = rand() < 0.06 ? 'inactive' : 'active';
     const vnum = plate(c), model = pick(models);
-    const id = Number(insUser.run(`${first} ${last}`, `${first}.${last}${int(1, 99)}@example.com`.toLowerCase(), phone(), c.name,
+    const id = Number((await insUser.run(`${first} ${last}`, `${first}.${last}${int(1, 99)}@example.com`.toLowerCase(), phone(), c.name,
       vtype, vnum, model, status, blocked ? 1 : 0,
-      blocked ? 'Repeated fake emergency requests.' : null, iso(reg), iso(Math.max(reg, lastActive))).lastInsertRowid);
+      blocked ? 'Repeated fake emergency requests.' : null, iso(reg), iso(Math.max(reg, lastActive)))).lastInsertRowid);
     users.push({ id, city: c, reg, vtype, vnum, model });
   }
   users.sort((a, b) => a.reg - b.reg);
@@ -267,7 +267,7 @@ const result = tx(() => {
   // Mechanics
   const insMech = db.prepare(`INSERT INTO mechanics (name, email, phone, business_name, city, area, service_radius_km, lat, lng,
     experience_years, verification_status, status_reason, availability, location_sharing, location_updated_at, applied_at, verified_at, is_demo)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`);
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1) RETURNING id`);
   const insMC = db.prepare('INSERT INTO mechanic_categories (mechanic_id, category_id) VALUES (?,?)');
   const insDoc = db.prepare(`INSERT INTO mechanic_documents (mechanic_id, doc_type, file_name, file_path, mime_type, uploaded_at)
     VALUES (?,?,?,NULL,?,?)`);
@@ -292,29 +292,29 @@ const result = tx(() => {
     const baseLat = jitter(c.lat, 0.07), baseLng = jitter(c.lng, 0.07);
     const reason = status === 'rejected' ? pick(['Driving licence image unreadable; applicant asked to re-apply.', 'Identity document name does not match application.'])
       : status === 'suspended' ? pick(['Multiple customer complaints about overcharging under investigation.', 'Repeated no-shows after accepting requests.']) : null;
-    const id = Number(insMech.run(`${first} ${last}`, `${first}.${last}.mech${int(1, 99)}@example.com`.toLowerCase(), phone(),
+    const id = Number((await insMech.run(`${first} ${last}`, `${first}.${last}.mech${int(1, 99)}@example.com`.toLowerCase(), phone(),
       rand() < 0.6 ? `${last} ${pick(['Auto Works', 'Motors', 'Garage', 'Tyre Point', 'Auto Care'])}` : null,
       c.name, area, pick([5, 10, 15, 20]), baseLat, baseLng, int(1, 22), status, reason,
       online ? 'online' : 'offline', sharing ? 1 : 0, null,
-      iso(applied), verifiedAt ? iso(verifiedAt) : null).lastInsertRowid);
+      iso(applied), verifiedAt ? iso(verifiedAt) : null)).lastInsertRowid);
 
     const cats = new Set(['general_roadside']);
     while (cats.size < int(2, 4)) cats.add(weighted(CATEGORY_W));
     if (rand() < 0.35) cats.add('flat_tyre');
-    cats.forEach((cat) => insMC.run(id, cat));
+    for (const cat of cats) await insMC.run(id, cat);
 
     const docAt = iso(applied + 10 * MIN);
-    insDoc.run(id, 'id_proof', 'aadhaar-card.pdf', 'application/pdf', docAt);
-    if (!(status === 'pending' && rand() < 0.35)) insDoc.run(id, 'driving_license', 'driving-licence.jpg', 'image/jpeg', docAt);
-    insDoc.run(id, 'workshop_photo', 'workshop-front.jpg', 'image/jpeg', docAt);
-    if (rand() < 0.5) insDoc.run(id, 'certification', 'iti-certificate.pdf', 'application/pdf', docAt);
+    await insDoc.run(id, 'id_proof', 'aadhaar-card.pdf', 'application/pdf', docAt);
+    if (!(status === 'pending' && rand() < 0.35)) await insDoc.run(id, 'driving_license', 'driving-licence.jpg', 'image/jpeg', docAt);
+    await insDoc.run(id, 'workshop_photo', 'workshop-front.jpg', 'image/jpeg', docAt);
+    if (rand() < 0.5) await insDoc.run(id, 'certification', 'iti-certificate.pdf', 'application/pdf', docAt);
 
-    insHist.run(id, null, 'pending', 'Application submitted', null, iso(applied));
+    await insHist.run(id, null, 'pending', 'Application submitted', null, iso(applied));
     const reviewAt = Math.min(applied + 12 * HOUR, applied + (NOW - applied) / 3);
-    if (status !== 'pending') insHist.run(id, 'pending', 'under_review', null, reviewer, iso(reviewAt));
-    if (status === 'rejected') insHist.run(id, 'under_review', 'rejected', reason, reviewer, iso(reviewAt + rand() * Math.min(3 * DAY, NOW - reviewAt - MIN)));
-    if (status === 'verified' || status === 'suspended') insHist.run(id, 'under_review', 'verified', null, reviewer, iso(verifiedAt));
-    if (status === 'suspended') insHist.run(id, 'verified', 'suspended', reason, reviewer, iso(verifiedAt + rand() * (NOW - verifiedAt)));
+    if (status !== 'pending') await insHist.run(id, 'pending', 'under_review', null, reviewer, iso(reviewAt));
+    if (status === 'rejected') await insHist.run(id, 'under_review', 'rejected', reason, reviewer, iso(reviewAt + rand() * Math.min(3 * DAY, NOW - reviewAt - MIN)));
+    if (status === 'verified' || status === 'suspended') await insHist.run(id, 'under_review', 'verified', null, reviewer, iso(verifiedAt));
+    if (status === 'suspended') await insHist.run(id, 'verified', 'suspended', reason, reviewer, iso(verifiedAt + rand() * (NOW - verifiedAt)));
 
     mechanics.push({ id, city: c, status, online, sharing, baseLat, baseLng, applied, verifiedAt, cats, quality: 0.6 + rand() * 0.4 });
   }
@@ -389,32 +389,32 @@ const result = tx(() => {
       cursor += int(3, 25) * MIN;
     }
     const updated = status === 'cancelled' ? cursor : t[status];
-    insReq.run(id, u.id, cat, u.vtype, u.vnum, u.model, pick(DESCRIPTIONS[cat]), address, u.city.name, lat, lng,
+    await insReq.run(id, u.id, cat, u.vtype, u.vnum, u.model, pick(DESCRIPTIONS[cat]), address, u.city.name, lat, lng,
       mech?.id ?? null, status, priority, iso(s.at), iso(updated),
       status === 'completed' ? iso(t.completed) : null,
       status === 'cancelled' ? iso(cursor) : null, cancel?.[1] ?? null, cancel?.[0] ?? null);
 
     if (s.active && mech) activeAssign.push({ mech, status, lat, lng });
-    insEv.run(id, 'pending', 'Request raised from customer app', 'customer', u.id, iso(t.pending));
+    await insEv.run(id, 'pending', 'Request raised from customer app', 'customer', u.id, iso(t.pending));
     for (let k = 1; k <= lastIdx; k++) {
       const st = FLOW[k];
       const actor = ['on_the_way', 'arrived', 'in_progress', 'completed'].includes(st) ? ['mechanic', mech.id] : ['system', null];
       const note = st === 'mechanic_assigned' ? `Auto-assigned to ${mech ? 'nearest available mechanic' : 'mechanic'}` : null;
-      insEv.run(id, st, note, actor[0], actor[1], iso(t[st]));
+      await insEv.run(id, st, note, actor[0], actor[1], iso(t[st]));
     }
     if (status === 'cancelled') {
       const actor = cancel[0] === 'customer' ? ['customer', u.id] : cancel[0] === 'mechanic' ? ['mechanic', mech.id] : ['system', null];
-      insEv.run(id, 'cancelled', cancel[1], actor[0], actor[1], iso(cursor));
+      await insEv.run(id, 'cancelled', cancel[1], actor[0], actor[1], iso(cursor));
     }
 
     if (status === 'completed' && rand() < 0.68) {
       const r = rand() < mech.quality ? weighted([[5, 60], [4, 32], [3, 8]]) : weighted([[3, 30], [2, 35], [1, 35]]);
-      insRev.run(id, u.id, mech.id, r, pick(REVIEW_TEXT[r]) || null, 0, iso(Math.min(t.completed + int(10, 600) * MIN, NOW - MIN)));
+      await insRev.run(id, u.id, mech.id, r, pick(REVIEW_TEXT[r]) || null, 0, iso(Math.min(t.completed + int(10, 600) * MIN, NOW - MIN)));
       reviews++;
     }
   }
-  const tickets = seedPhase2(staffIds, mechanics, activeAssign);
-  const p3 = seedPhase3(db, { rand, pick, int, weighted, NOW, DAY, MIN, iso, staffIds });
+  const tickets = await seedPhase2(staffIds, mechanics, activeAssign);
+  const p3 = await seedPhase3(db, { rand, pick, int, weighted, NOW, DAY, MIN, iso, staffIds });
   return { users: users.length, mechanics: mechanics.length, requests: seq, reviews, tickets, ...p3 };
 });
 
@@ -424,3 +424,4 @@ console.log('\nDemo staff accounts (one per role):');
 for (const role of Object.keys(ROLES)) console.log(`  ${ROLES[role].label.padEnd(28)} ${role.replace('_', '.')}@saarthimitra.demo`);
 if (process.env.SM_DEMO_PASSWORD) console.log('\nPassword: the value of SM_DEMO_PASSWORD');
 else console.log(`\nShared demo password (shown once): ${password}`);
+await db.close();

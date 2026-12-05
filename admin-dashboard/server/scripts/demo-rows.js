@@ -1,6 +1,6 @@
 // Removal of seeded demonstration rows, shared by seed-demo (--reset) and clear-demo.
-export function deleteDemoRows(db, { staff = true } = {}) {
-  db.exec(`
+export async function deleteDemoRows(db, { staff = true } = {}) {
+  await db.exec(`
     DELETE FROM transactions WHERE is_demo = 1;
     DELETE FROM payouts WHERE is_demo = 1;
     DELETE FROM ai_conversations WHERE is_demo = 1;
@@ -14,5 +14,5 @@ export function deleteDemoRows(db, { staff = true } = {}) {
     DELETE FROM requests WHERE is_demo = 1;
     DELETE FROM mechanics WHERE is_demo = 1;
     DELETE FROM users WHERE is_demo = 1;`);
-  if (staff) db.exec('DELETE FROM staff WHERE is_demo = 1;');
+  if (staff) await db.exec('DELETE FROM staff WHERE is_demo = 1;');
 }

@@ -8,27 +8,27 @@ const router = Router();
 router.use(requirePermission('reviews.view'));
 
 // Flagged reviews are excluded from every average and count used for quality.
-router.get('/summary', (_req, res) => {
+router.get('/summary', async (_req, res) => {
   const db = getDb();
-  const overall = db.prepare(`SELECT ROUND(AVG(rating),2) AS avg, COUNT(*) AS count,
-      SUM(rating=5) r5, SUM(rating=4) r4, SUM(rating=3) r3, SUM(rating=2) r2, SUM(rating=1) r1
+  const overall = await db.prepare(`SELECT ROUND(AVG(rating),2) AS avg, COUNT(*) AS count,
+      COUNT(*) FILTER (WHERE rating=5) r5, COUNT(*) FILTER (WHERE rating=4) r4, COUNT(*) FILTER (WHERE rating=3) r3, COUNT(*) FILTER (WHERE rating=2) r2, COUNT(*) FILTER (WHERE rating=1) r1
     FROM reviews WHERE flagged = 0`).get();
   const since30 = daysAgoIso(30);
-  const recent = db.prepare(`SELECT ROUND(AVG(rating),2) AS avg, COUNT(*) AS count, SUM(rating <= 2) AS low
+  const recent = await db.prepare(`SELECT ROUND(AVG(rating),2) AS avg, COUNT(*) AS count, COUNT(*) FILTER (WHERE rating <= 2) AS low
     FROM reviews WHERE flagged = 0 AND created_at >= ?`).get(since30);
-  const prev = db.prepare(`SELECT ROUND(AVG(rating),2) AS avg FROM reviews WHERE flagged = 0 AND created_at >= ? AND created_at < ?`)
+  const prev = await db.prepare(`SELECT ROUND(AVG(rating),2) AS avg FROM reviews WHERE flagged = 0 AND created_at >= ? AND created_at < ?`)
     .get(daysAgoIso(60), since30);
-  const flagged = db.prepare('SELECT COUNT(*) AS n FROM reviews WHERE flagged = 1').get().n;
+  const flagged = (await db.prepare('SELECT COUNT(*) AS n FROM reviews WHERE flagged = 1').get()).n;
 
   const months = [];
   const d = new Date();
   for (let i = 11; i >= 0; i--) months.push(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
-  const trendRows = db.prepare(`SELECT substr(created_at,1,7) AS k, ROUND(AVG(rating),2) AS avg, COUNT(*) AS n
+  const trendRows = await db.prepare(`SELECT substr(created_at,1,7) AS k, ROUND(AVG(rating),2) AS avg, COUNT(*) AS n
     FROM reviews WHERE flagged = 0 AND created_at >= ? GROUP BY k`).all(`${months[0]}-01`);
   const tm = new Map(trendRows.map((r) => [r.k, r]));
   const trend = months.map((m) => ({ month: m, avg: tm.get(m)?.avg ?? null, reviews: tm.get(m)?.n ?? 0 }));
 
-  const byCategory = db.prepare(`SELECT c.name, ROUND(AVG(rv.rating),2) AS avg, COUNT(*) AS count
+  const byCategory = await db.prepare(`SELECT c.name, ROUND(AVG(rv.rating),2) AS avg, COUNT(*) AS count
     FROM reviews rv JOIN requests r ON r.id = rv.request_id JOIN service_categories c ON c.id = r.category_id
     WHERE rv.flagged = 0 GROUP BY c.id ORDER BY avg ASC`).all();
 
@@ -42,21 +42,21 @@ router.get('/summary', (_req, res) => {
   });
 });
 
-router.get('/mechanics', (req, res) => {
+router.get('/mechanics', async (req, res) => {
   const db = getDb();
   const { page, pageSize, offset } = pageParams(req.query);
   const minReviews = Math.min(50, Math.max(1, Number(req.query.minReviews) || 3));
   const sort = oneOf(req.query.sort, 'Sort', ['lowest', 'highest', 'most_low']) ?? 'lowest';
   const order = { lowest: 'avg ASC, count DESC', highest: 'avg DESC, count DESC', most_low: 'low DESC, avg ASC' }[sort];
   const base = `FROM reviews rv JOIN mechanics m ON m.id = rv.mechanic_id WHERE rv.flagged = 0 GROUP BY m.id HAVING COUNT(*) >= ?`;
-  const total = db.prepare(`SELECT COUNT(*) AS n FROM (SELECT m.id ${base})`).get(minReviews).n;
-  const items = db.prepare(`SELECT m.id, m.name, m.city, m.verification_status, ROUND(AVG(rv.rating),2) AS avg, COUNT(*) AS count,
-      SUM(rv.rating <= 2) AS low, MAX(rv.created_at) AS last_review_at ${base} ORDER BY ${order} LIMIT ? OFFSET ?`)
+  const total = (await db.prepare(`SELECT COUNT(*) AS n FROM (SELECT m.id ${base})`).get(minReviews)).n;
+  const items = await db.prepare(`SELECT m.id, m.name, m.city, m.verification_status, ROUND(AVG(rv.rating),2) AS avg, COUNT(*) AS count,
+      COUNT(*) FILTER (WHERE rv.rating <= 2) AS low, MAX(rv.created_at) AS last_review_at ${base} ORDER BY ${order} LIMIT ? OFFSET ?`)
     .all(minReviews, pageSize, offset);
   res.json({ items, total, page, pageSize, minReviews });
 });
 
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const db = getDb();
   const { page, pageSize, offset } = pageParams(req.query);
   const where = [];
@@ -64,7 +64,7 @@ router.get('/', (req, res) => {
   const q = str(req.query.q, 'Search', { max: 100 });
   if (q) {
     const l = likeTerm(q);
-    where.push(`(rv.comment LIKE ? ESCAPE '\\' OR u.name LIKE ? ESCAPE '\\' OR m.name LIKE ? ESCAPE '\\' OR rv.request_id LIKE ? ESCAPE '\\')`);
+    where.push(`(rv.comment ILIKE ? ESCAPE '\\' OR u.name ILIKE ? ESCAPE '\\' OR m.name ILIKE ? ESCAPE '\\' OR rv.request_id ILIKE ? ESCAPE '\\')`);
     params.push(l, l, l, l);
   }
   const rating = oneOf(req.query.rating, 'Rating', ['1', '2', '3', '4', '5', 'low']);
@@ -81,27 +81,27 @@ router.get('/', (req, res) => {
     LEFT JOIN requests r ON r.id = rv.request_id LEFT JOIN service_categories c ON c.id = r.category_id
     LEFT JOIN staff s ON s.id = rv.flagged_by`;
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const total = db.prepare(`SELECT COUNT(*) AS n ${from} ${whereSql}`).get(...params).n;
-  const items = db.prepare(`SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.flagged, rv.flag_reason, rv.flagged_at,
+  const total = (await db.prepare(`SELECT COUNT(*) AS n ${from} ${whereSql}`).get(...params)).n;
+  const items = (await db.prepare(`SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.flagged, rv.flag_reason, rv.flagged_at,
       rv.request_id, rv.is_demo, u.id AS user_id, u.name AS customer_name, m.id AS mechanic_id, m.name AS mechanic_name,
       c.name AS category, s.name AS flagged_by_name
-    ${from} ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, pageSize, offset)
+    ${from} ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, pageSize, offset))
     .map((r) => ({ ...r, flagged: !!r.flagged }));
   res.json({ items, total, page, pageSize });
 });
 
-router.post('/:id/flag', requirePermission('reviews.moderate'), (req, res) => {
+router.post('/:id/flag', requirePermission('reviews.moderate'), async (req, res) => {
   const id = intParam(req.params.id, 'review id');
   if (typeof req.body?.flagged !== 'boolean') throw badRequest('Specify flagged: true or false.');
   const flagged = req.body.flagged;
   const reason = str(req.body?.reason, 'Reason', { required: true, min: 5, max: 500 });
-  tx((db) => {
-    const r = db.prepare('SELECT id, flagged, mechanic_id FROM reviews WHERE id = ?').get(id);
+  await tx(async (db) => {
+    const r = await db.prepare('SELECT id, flagged, mechanic_id FROM reviews WHERE id = ?').get(id);
     if (!r) throw notFound('Review');
     if (!!r.flagged === flagged) throw conflict(`Review is already ${flagged ? 'flagged' : 'unflagged'}.`);
-    db.prepare('UPDATE reviews SET flagged = ?, flag_reason = ?, flagged_by = ?, flagged_at = ? WHERE id = ?')
+    await db.prepare('UPDATE reviews SET flagged = ?, flag_reason = ?, flagged_by = ?, flagged_at = ? WHERE id = ?')
       .run(flagged ? 1 : 0, flagged ? reason : null, flagged ? req.staff.id : null, flagged ? nowIso() : null, id);
-    audit(req, flagged ? 'review.flag' : 'review.unflag', {
+    await audit(req, flagged ? 'review.flag' : 'review.unflag', {
       entityType: 'review', entityId: id, summary: `${flagged ? 'Flagged' : 'Unflagged'} review #${id}`, details: { reason },
     });
   });

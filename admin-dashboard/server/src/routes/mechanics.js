@@ -1,13 +1,12 @@
 import { Router } from 'express';
-import { existsSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
 import { getDb, tx, nowIso } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import {
   str, oneOf, intParam, pageParams, likeTerm, maskPhone, maskEmail, notFound, conflict, badRequest, HttpError,
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
-import { ACTIVE_STATUSES, UPLOAD_DIR } from '../lib/constants.js';
+import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { storage, sendStoredFile } from '../lib/storage.js';
 import { notifyMechanic } from '../lib/mobile.js';
 
 const router = Router();
@@ -25,9 +24,9 @@ const TRANSITIONS = {
   reactivate: { from: ['suspended'], to: 'verified', perm: 'mechanics.manage', reason: true, verb: 'Reactivated' },
 };
 
-function categoriesByMechanic(db, ids) {
+async function categoriesByMechanic(db, ids) {
   if (!ids.length) return new Map();
-  const rows = db.prepare(`
+  const rows = await db.prepare(`
     SELECT mc.mechanic_id, c.id, c.name FROM mechanic_categories mc
     JOIN service_categories c ON c.id = mc.category_id
     WHERE mc.mechanic_id IN (${ids.map(() => '?').join(',')}) ORDER BY c.sort_order`).all(...ids);
@@ -39,7 +38,7 @@ function categoriesByMechanic(db, ids) {
   return map;
 }
 
-router.get('/', requirePermission('mechanics.view'), (req, res) => {
+router.get('/', requirePermission('mechanics.view'), async (req, res) => {
   const db = getDb();
   const { page, pageSize, offset } = pageParams(req.query);
   const where = [];
@@ -48,7 +47,7 @@ router.get('/', requirePermission('mechanics.view'), (req, res) => {
   const q = str(req.query.q, 'Search', { max: 100 });
   if (q) {
     const t = likeTerm(q);
-    where.push(`(m.name LIKE ? ESCAPE '\\' OR m.business_name LIKE ? ESCAPE '\\' OR m.phone LIKE ? ESCAPE '\\' OR m.area LIKE ? ESCAPE '\\' OR CAST(m.id AS TEXT) = ?)`);
+    where.push(`(m.name ILIKE ? ESCAPE '\\' OR m.business_name ILIKE ? ESCAPE '\\' OR m.phone ILIKE ? ESCAPE '\\' OR m.area ILIKE ? ESCAPE '\\' OR CAST(m.id AS TEXT) = ?)`);
     params.push(t, t, t, t, q);
   }
   const statusList = typeof req.query.verification === 'string'
@@ -72,14 +71,14 @@ router.get('/', requirePermission('mechanics.view'), (req, res) => {
   const order = {
     newest: 'm.applied_at DESC',
     oldest: 'm.applied_at ASC',
-    name: 'm.name COLLATE NOCASE ASC',
+    name: 'lower(m.name) ASC',
     rating: 'rating_avg DESC NULLS LAST, rating_count DESC',
     jobs: 'completed_jobs DESC',
   }[sort];
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const total = db.prepare(`SELECT COUNT(*) AS n FROM mechanics m ${whereSql}`).get(...params).n;
-  const rows = db.prepare(`
+  const total = (await db.prepare(`SELECT COUNT(*) AS n FROM mechanics m ${whereSql}`).get(...params)).n;
+  const rows = await db.prepare(`
     SELECT m.id, m.name, m.business_name, m.phone, m.email, m.city, m.area, m.verification_status,
            m.availability, m.applied_at, m.verified_at, m.experience_years, m.is_demo,
            (SELECT ROUND(AVG(rating), 2) FROM reviews rv WHERE rv.mechanic_id = m.id AND rv.flagged = 0) AS rating_avg,
@@ -91,8 +90,8 @@ router.get('/', requirePermission('mechanics.view'), (req, res) => {
     ORDER BY ${order}
     LIMIT ? OFFSET ?`).all(...params, pageSize, offset);
 
-  const cats = categoriesByMechanic(db, rows.map((r) => r.id));
-  const cities = db.prepare('SELECT DISTINCT city FROM mechanics ORDER BY city').all().map((r) => r.city);
+  const cats = await categoriesByMechanic(db, rows.map((r) => r.id));
+  const cities = (await db.prepare('SELECT DISTINCT city FROM mechanics ORDER BY city').all()).map((r) => r.city);
   res.json({
     items: rows.map((m) => ({
       ...m, phone: maskPhone(m.phone), email: maskEmail(m.email), categories: cats.get(m.id) ?? [],
@@ -102,40 +101,40 @@ router.get('/', requirePermission('mechanics.view'), (req, res) => {
   });
 });
 
-router.get('/verification-summary', requirePermission('mechanics.view'), (_req, res) => {
-  const rows = getDb().prepare('SELECT verification_status AS s, COUNT(*) AS n FROM mechanics GROUP BY verification_status').all();
+router.get('/verification-summary', requirePermission('mechanics.view'), async (_req, res) => {
+  const rows = await getDb().prepare('SELECT verification_status AS s, COUNT(*) AS n FROM mechanics GROUP BY verification_status').all();
   const counts = Object.fromEntries(VERIFICATION.map((s) => [s, 0]));
   rows.forEach((r) => { counts[r.s] = r.n; });
   res.json({ counts });
 });
 
-router.get('/:id', requirePermission('mechanics.view'), (req, res) => {
+router.get('/:id', requirePermission('mechanics.view'), async (req, res) => {
   const db = getDb();
   const id = intParam(req.params.id, 'mechanic id');
-  const mech = db.prepare('SELECT * FROM mechanics WHERE id = ?').get(id);
+  const mech = await db.prepare('SELECT * FROM mechanics WHERE id = ?').get(id);
   if (!mech) throw notFound('Mechanic');
 
-  const categories = categoriesByMechanic(db, [id]).get(id) ?? [];
-  const documents = db.prepare(`SELECT id, doc_type, file_name, mime_type, uploaded_at, file_path IS NOT NULL AS has_file
-    FROM mechanic_documents WHERE mechanic_id = ? ORDER BY uploaded_at`).all(id)
+  const categories = (await categoriesByMechanic(db, [id])).get(id) ?? [];
+  const documents = (await db.prepare(`SELECT id, doc_type, file_name, mime_type, uploaded_at, file_path IS NOT NULL AS has_file
+    FROM mechanic_documents WHERE mechanic_id = ? ORDER BY uploaded_at`).all(id))
     .map((d) => ({ ...d, has_file: !!d.has_file }));
-  const history = db.prepare(`
+  const history = await db.prepare(`
     SELECT h.id, h.from_status, h.to_status, h.reason, h.created_at, s.name AS staff_name
     FROM mechanic_status_history h LEFT JOIN staff s ON s.id = h.staff_id
     WHERE h.mechanic_id = ? ORDER BY h.created_at DESC, h.id DESC`).all(id);
-  const rating = db.prepare(`
+  const rating = await db.prepare(`
     SELECT ROUND(AVG(rating), 2) AS avg, COUNT(*) AS count,
-           SUM(rating = 5) AS r5, SUM(rating = 4) AS r4, SUM(rating = 3) AS r3, SUM(rating = 2) AS r2, SUM(rating = 1) AS r1
+           COUNT(*) FILTER (WHERE rating = 5) AS r5, COUNT(*) FILTER (WHERE rating = 4) AS r4, COUNT(*) FILTER (WHERE rating = 3) AS r3, COUNT(*) FILTER (WHERE rating = 2) AS r2, COUNT(*) FILTER (WHERE rating = 1) AS r1
     FROM reviews WHERE mechanic_id = ? AND flagged = 0`).get(id);
-  const reviews = db.prepare(`
+  const reviews = await db.prepare(`
     SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.request_id, rv.flagged, u.name AS customer_name
     FROM reviews rv LEFT JOIN users u ON u.id = rv.user_id
     WHERE rv.mechanic_id = ? ORDER BY rv.created_at DESC LIMIT 20`).all(id);
-  const stats = db.prepare(`
-    SELECT COUNT(*) AS total, SUM(status = 'completed') AS completed, SUM(status = 'cancelled') AS cancelled,
-           SUM(status IN ${ACTIVE_STATUSES}) AS active
+  const stats = await db.prepare(`
+    SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'completed') AS completed, COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled,
+           COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES}) AS active
     FROM requests WHERE mechanic_id = ?`).get(id);
-  const requests = db.prepare(`
+  const requests = await db.prepare(`
     SELECT r.id, r.status, r.created_at, r.completed_at, r.city, c.name AS category
     FROM requests r JOIN service_categories c ON c.id = r.category_id
     WHERE r.mechanic_id = ? ORDER BY r.created_at DESC LIMIT 50`).all(id);
@@ -159,36 +158,36 @@ router.post('/:id/verification', (req, res, next) => {
   const t = TRANSITIONS[req.body?.action];
   if (!t) return next(badRequest(`Action must be one of: ${Object.keys(TRANSITIONS).join(', ')}.`));
   requirePermission(t.perm)(req, res, next);
-}, (req, res) => {
+}, async (req, res) => {
   const id = intParam(req.params.id, 'mechanic id');
   const action = req.body.action;
   const t = TRANSITIONS[action];
   const reason = str(req.body?.reason, 'Reason', { required: t.reason, min: t.reason ? 10 : 0, max: 1000 });
 
-  const out = tx((db) => {
-    const mech = db.prepare('SELECT id, name, verification_status FROM mechanics WHERE id = ?').get(id);
+  const out = await tx(async (db) => {
+    const mech = await db.prepare('SELECT id, name, verification_status FROM mechanics WHERE id = ?').get(id);
     if (!mech) throw notFound('Mechanic');
     if (!t.from.includes(mech.verification_status)) {
       throw conflict(`Cannot ${action.replace('_', ' ')} a mechanic whose status is "${mech.verification_status.replace('_', ' ')}".`);
     }
     if (action === 'approve') {
-      const have = new Set(db.prepare('SELECT doc_type FROM mechanic_documents WHERE mechanic_id = ?').all(id).map((d) => d.doc_type));
+      const have = new Set((await db.prepare('SELECT doc_type FROM mechanic_documents WHERE mechanic_id = ?').all(id)).map((d) => d.doc_type));
       const missing = REQUIRED_DOCS.filter((d) => !have.has(d));
       if (missing.length) {
         throw conflict(`Cannot approve: required documents missing (${missing.map((m) => m.replace('_', ' ')).join(', ')}).`);
       }
     }
     if (action === 'suspend') {
-      const active = db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE mechanic_id = ? AND status IN ${ACTIVE_STATUSES}`).get(id).n;
+      const active = (await db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE mechanic_id = ? AND status IN ${ACTIVE_STATUSES}`).get(id)).n;
       if (active) throw conflict(`This mechanic has ${active} active request${active > 1 ? 's' : ''}. Reassign ${active > 1 ? 'them' : 'it'} before suspending.`);
     }
 
     const now = nowIso();
-    db.prepare(`UPDATE mechanics SET verification_status = ?, status_reason = ?,
+    await db.prepare(`UPDATE mechanics SET verification_status = ?, status_reason = ?,
                 verified_at = CASE WHEN ? = 'verified' AND verified_at IS NULL THEN ? ELSE verified_at END,
                 availability = CASE WHEN ? = 'suspended' THEN 'offline' ELSE availability END
                 WHERE id = ?`).run(t.to, reason ?? null, t.to, now, t.to, id);
-    db.prepare(`INSERT INTO mechanic_status_history (mechanic_id, from_status, to_status, reason, staff_id, created_at)
+    await db.prepare(`INSERT INTO mechanic_status_history (mechanic_id, from_status, to_status, reason, staff_id, created_at)
                 VALUES (?,?,?,?,?,?)`).run(id, mech.verification_status, t.to, reason ?? null, req.staff.id, now);
     const appNotice = {
       approve: 'Congratulations! Your profile is approved. You can now receive requests.',
@@ -196,8 +195,8 @@ router.post('/:id/verification', (req, res, next) => {
       suspend: 'Your account was suspended. See the note for the reason.',
       reactivate: 'Your account is active again. You can receive requests.',
     }[action];
-    if (appNotice) notifyMechanic(db, id, 'account', appNotice);
-    audit(req, `mechanic.${action}`, {
+    if (appNotice) await notifyMechanic(db, id, 'account', appNotice);
+    await audit(req, `mechanic.${action}`, {
       entityType: 'mechanic', entityId: id,
       summary: `${t.verb} mechanic ${mech.name}`,
       details: { from: mech.verification_status, to: t.to, reason },
@@ -209,20 +208,19 @@ router.post('/:id/verification', (req, res, next) => {
 
 // Serve a submitted document. Only rows with a stored file can be opened;
 // metadata-only rows (such as demo data) return a clear 404.
-router.get('/:id/documents/:docId/file', requirePermission('mechanics.verify'), (req, res) => {
+router.get('/:id/documents/:docId/file', requirePermission('mechanics.verify'), async (req, res) => {
   const id = intParam(req.params.id, 'mechanic id');
   const docId = intParam(req.params.docId, 'document id');
-  const doc = getDb().prepare('SELECT * FROM mechanic_documents WHERE id = ? AND mechanic_id = ?').get(docId, id);
+  const doc = await getDb().prepare('SELECT * FROM mechanic_documents WHERE id = ? AND mechanic_id = ?').get(docId, id);
   if (!doc) throw notFound('Document');
   if (!doc.file_path) throw new HttpError(404, 'No file is stored for this document (metadata only).', 'no_file');
-  const full = resolve(UPLOAD_DIR, doc.file_path);
-  if (!full.startsWith(UPLOAD_DIR + sep) || !existsSync(full)) throw new HttpError(404, 'Document file is missing from storage.', 'no_file');
-  audit(req, 'mechanic.document_view', {
+  const bytes = await storage.get(doc.file_path);
+  if (!bytes) throw new HttpError(404, 'Document file is missing from storage.', 'no_file');
+  await audit(req, 'mechanic.document_view', {
     entityType: 'mechanic', entityId: id, summary: `Viewed document "${doc.file_name}"`, details: { docId },
   });
-  res.set('Content-Disposition', 'inline');
-  res.set('Cache-Control', 'private, no-store');
-  res.sendFile(full);
+  res.set({ 'Content-Type': doc.mime_type || 'application/octet-stream', 'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.send(bytes);
 });
 
 export default router;

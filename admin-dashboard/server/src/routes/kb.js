@@ -18,13 +18,13 @@ export const KB_LANGUAGES = { en: 'English', hi: 'Hindi', mr: 'Marathi' };
 const canEdit = (req) => req.staff.permissions.includes('kb.edit');
 const canApprove = (req) => req.staff.permissions.includes('kb.approve');
 
-function load(db, id) {
-  const a = db.prepare('SELECT * FROM kb_articles WHERE id = ?').get(id);
+async function load(db, id) {
+  const a = await db.prepare('SELECT * FROM kb_articles WHERE id = ?').get(id);
   if (!a) throw notFound('Article');
   return a;
 }
-function revision(db, a, event, staffId, note) {
-  db.prepare('INSERT INTO kb_revisions (article_id, version, title, body, event, note, staff_id, created_at) VALUES (?,?,?,?,?,?,?,?)')
+async function revision(db, a, event, staffId, note) {
+  await db.prepare('INSERT INTO kb_revisions (article_id, version, title, body, event, note, staff_id, created_at) VALUES (?,?,?,?,?,?,?,?)')
     .run(a.id, a.version, a.title, a.body, event, note ?? null, staffId, nowIso());
 }
 function allowedActions(req, a) {
@@ -44,7 +44,7 @@ function allowedActions(req, a) {
 
 router.get('/meta', (_req, res) => res.json({ categories: KB_CATEGORIES, languages: KB_LANGUAGES }));
 
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const db = getDb();
   const { page, pageSize, offset } = pageParams(req.query);
   const editor = canEdit(req) || canApprove(req);
@@ -55,7 +55,7 @@ router.get('/', (req, res) => {
   const q = str(req.query.q, 'Search', { max: 100 });
   if (q) {
     const l = likeTerm(q);
-    if (editor) { where.push(`(a.title LIKE ? ESCAPE '\\' OR a.body LIKE ? ESCAPE '\\')`); params.push(l, l); } else { where.push(`(a.published_title LIKE ? ESCAPE '\\' OR a.published_body LIKE ? ESCAPE '\\')`); params.push(l, l); }
+    if (editor) { where.push(`(a.title ILIKE ? ESCAPE '\\' OR a.body ILIKE ? ESCAPE '\\')`); params.push(l, l); } else { where.push(`(a.published_title ILIKE ? ESCAPE '\\' OR a.published_body ILIKE ? ESCAPE '\\')`); params.push(l, l); }
   }
   const category = oneOf(req.query.category, 'Category', Object.keys(KB_CATEGORIES));
   if (category) { where.push('a.category = ?'); params.push(category); }
@@ -66,27 +66,27 @@ router.get('/', (req, res) => {
   else if (status) { where.push('a.status = ?'); params.push(status); }
   if (req.query.safety === '1') where.push('a.safety_critical = 1');
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const total = db.prepare(`SELECT COUNT(*) AS n FROM kb_articles a ${whereSql}`).get(...params).n;
-  const items = db.prepare(`SELECT a.id, a.category, a.language, a.safety_critical, a.status, a.version, a.published_version, a.published_at, a.updated_at, a.is_demo,
+  const total = (await db.prepare(`SELECT COUNT(*) AS n FROM kb_articles a ${whereSql}`).get(...params)).n;
+  const items = (await db.prepare(`SELECT a.id, a.category, a.language, a.safety_critical, a.status, a.version, a.published_version, a.published_at, a.updated_at, a.is_demo,
       ${editor ? 'a.title' : 'a.published_title AS title'}, substr(${editor ? 'a.body' : 'a.published_body'}, 1, 180) AS excerpt, e.name AS last_edited_by_name
     FROM kb_articles a LEFT JOIN staff e ON e.id = a.last_edited_by ${whereSql}
     ORDER BY CASE a.status WHEN 'in_review' THEN 0 WHEN 'draft' THEN 1 WHEN 'published' THEN 2 ELSE 3 END, a.updated_at DESC LIMIT ? OFFSET ?`)
-    .all(...params, pageSize, offset).map((a) => ({ ...a, safety_critical: !!a.safety_critical }));
-  const counts = editor ? Object.fromEntries(db.prepare('SELECT status, COUNT(*) AS n FROM kb_articles GROUP BY status').all().map((r) => [r.status, r.n])) : null;
+    .all(...params, pageSize, offset)).map((a) => ({ ...a, safety_critical: !!a.safety_critical }));
+  const counts = editor ? Object.fromEntries((await db.prepare('SELECT status, COUNT(*) AS n FROM kb_articles GROUP BY status').all()).map((r) => [r.status, r.n])) : null;
   res.json({ items, total, page, pageSize, editor, counts });
 });
 
-router.get('/:id', (req, res) => {
+router.get('/:id', async (req, res) => {
   const db = getDb();
-  const a = load(db, intParam(req.params.id, 'article id'));
+  const a = await load(db, intParam(req.params.id, 'article id'));
   const editor = canEdit(req) || canApprove(req);
   if (!editor && (a.published_version == null || a.status === 'archived')) throw notFound('Article');
-  const names = db.prepare('SELECT id, name FROM staff WHERE id IN (?,?,?,?)').all(a.last_edited_by, a.submitted_by, a.published_by, a.created_by);
+  const names = await db.prepare('SELECT id, name FROM staff WHERE id IN (?,?,?,?)').all(a.last_edited_by, a.submitted_by, a.published_by, a.created_by);
   const name = (id) => names.find((n) => n.id === id)?.name ?? null;
   const live = a.published_version == null ? null
     : { title: a.published_title, body: a.published_body, version: a.published_version, published_at: a.published_at, published_by_name: name(a.published_by) };
   if (!editor) return res.json({ article: { id: a.id, category: a.category, language: a.language, safety_critical: !!a.safety_critical, is_demo: a.is_demo }, live, editor: false });
-  const revisions = db.prepare(`SELECT r.id, r.version, r.event, r.note, r.created_at, r.title, s.name AS staff_name
+  const revisions = await db.prepare(`SELECT r.id, r.version, r.event, r.note, r.created_at, r.title, s.name AS staff_name
     FROM kb_revisions r LEFT JOIN staff s ON s.id = r.staff_id WHERE r.article_id = ? ORDER BY r.id DESC LIMIT 50`).all(a.id);
   res.json({
     article: { ...a, safety_critical: !!a.safety_critical, last_edited_by_name: name(a.last_edited_by), submitted_by_name: name(a.submitted_by), created_by_name: name(a.created_by) },
@@ -109,26 +109,26 @@ function fields(b, partial) {
   return out;
 }
 
-router.post('/', requirePermission('kb.edit'), (req, res) => {
+router.post('/', requirePermission('kb.edit'), async (req, res) => {
   const f = fields(req.body ?? {}, false);
   if (f.category === 'safety') f.safety_critical = 1; // safety guidance is always safety-critical
-  const id = tx((db) => {
+  const id = await tx(async (db) => {
     const now = nowIso();
-    const newId = Number(db.prepare(`INSERT INTO kb_articles (category, language, safety_critical, title, body, status, version, last_edited_by, created_by, created_at, updated_at)
-      VALUES (?,?,?,?,?,'draft',1,?,?,?,?)`).run(f.category, f.language, f.safety_critical, f.title, f.body, req.staff.id, req.staff.id, now, now).lastInsertRowid);
-    revision(db, load(db, newId), 'created', req.staff.id);
-    audit(req, 'kb.create', { entityType: 'kb_article', entityId: newId, summary: `Created draft "${f.title}"` });
+    const newId = Number((await db.prepare(`INSERT INTO kb_articles (category, language, safety_critical, title, body, status, version, last_edited_by, created_by, created_at, updated_at)
+      VALUES (?,?,?,?,?,'draft',1,?,?,?,?) RETURNING id`).run(f.category, f.language, f.safety_critical, f.title, f.body, req.staff.id, req.staff.id, now, now)).lastInsertRowid);
+    await revision(db, await load(db, newId), 'created', req.staff.id);
+    await audit(req, 'kb.create', { entityType: 'kb_article', entityId: newId, summary: `Created draft "${f.title}"` });
     return newId;
   });
   res.status(201).json({ ok: true, id });
 });
 
-router.patch('/:id', requirePermission('kb.edit'), (req, res) => {
+router.patch('/:id', requirePermission('kb.edit'), async (req, res) => {
   const id = intParam(req.params.id, 'article id');
   const f = fields(req.body ?? {}, true);
   if (!Object.keys(f).length) throw badRequest('Nothing to change.');
-  tx((db) => {
-    const a = load(db, id);
+  await tx(async (db) => {
+    const a = await load(db, id);
     if (a.status === 'archived') throw conflict('Restore the article before editing it.');
     const next = { ...a, ...f };
     if (next.category === 'safety') next.safety_critical = 1;
@@ -136,67 +136,67 @@ router.patch('/:id', requirePermission('kb.edit'), (req, res) => {
     if (!changed) return;
     if (a.safety_critical && !next.safety_critical && !canApprove(req)) throw conflict('Only a reviewer can remove the safety-critical marking.');
     // Any edit returns the working copy to draft. The published copy stays live until the next approval.
-    db.prepare(`UPDATE kb_articles SET title = ?, body = ?, category = ?, language = ?, safety_critical = ?, status = 'draft',
+    await db.prepare(`UPDATE kb_articles SET title = ?, body = ?, category = ?, language = ?, safety_critical = ?, status = 'draft',
       version = version + 1, last_edited_by = ?, submitted_by = NULL, submitted_at = NULL, updated_at = ? WHERE id = ?`)
       .run(next.title, next.body, next.category, next.language, next.safety_critical, req.staff.id, nowIso(), id);
-    revision(db, load(db, id), 'edited', req.staff.id);
-    audit(req, 'kb.edit', { entityType: 'kb_article', entityId: id, summary: `Edited "${next.title}" (v${a.version + 1})${a.status === 'in_review' ? ', withdrawn from review' : ''}` });
+    await revision(db, await load(db, id), 'edited', req.staff.id);
+    await audit(req, 'kb.edit', { entityType: 'kb_article', entityId: id, summary: `Edited "${next.title}" (v${a.version + 1})${a.status === 'in_review' ? ', withdrawn from review' : ''}` });
   });
   res.json({ ok: true });
 });
 
 function transition(path, perm, handler) {
-  router.post(`/:id/${path}`, requirePermission(perm), (req, res) => {
+  router.post(`/:id/${path}`, requirePermission(perm), async (req, res) => {
     const id = intParam(req.params.id, 'article id');
     const note = str(req.body?.note, 'Note', { max: 1000 });
-    tx((db) => handler(req, db, load(db, id), note));
+    await tx(async (db) => handler(req, db, await load(db, id), note));
     res.json({ ok: true });
   });
 }
 
-transition('submit', 'kb.edit', (req, db, a, note) => {
+transition('submit', 'kb.edit', async (req, db, a, note) => {
   if (a.status !== 'draft') throw conflict('Only drafts can be submitted for review.');
-  db.prepare("UPDATE kb_articles SET status = 'in_review', submitted_by = ?, submitted_at = ?, review_note = NULL, updated_at = ? WHERE id = ?")
+  await db.prepare("UPDATE kb_articles SET status = 'in_review', submitted_by = ?, submitted_at = ?, review_note = NULL, updated_at = ? WHERE id = ?")
     .run(req.staff.id, nowIso(), nowIso(), a.id);
-  revision(db, a, 'submitted', req.staff.id, note);
-  audit(req, 'kb.submit', { entityType: 'kb_article', entityId: a.id, summary: `Submitted "${a.title}" v${a.version} for review` });
+  await revision(db, a, 'submitted', req.staff.id, note);
+  await audit(req, 'kb.submit', { entityType: 'kb_article', entityId: a.id, summary: `Submitted "${a.title}" v${a.version} for review` });
 });
 
-transition('approve', 'kb.approve', (req, db, a, note) => {
+transition('approve', 'kb.approve', async (req, db, a, note) => {
   if (a.status !== 'in_review') throw conflict('Only articles in review can be approved.');
   if (a.safety_critical && (a.last_edited_by === req.staff.id || a.submitted_by === req.staff.id)) {
     throw conflict('Safety-critical articles must be approved by someone other than the editor or submitter.');
   }
   const now = nowIso();
-  db.prepare(`UPDATE kb_articles SET status = 'published', published_title = title, published_body = body, published_version = version,
+  await db.prepare(`UPDATE kb_articles SET status = 'published', published_title = title, published_body = body, published_version = version,
     published_at = ?, published_by = ?, review_note = ?, updated_at = ? WHERE id = ?`).run(now, req.staff.id, note ?? null, now, a.id);
-  revision(db, a, 'approved', req.staff.id, note);
-  audit(req, 'kb.approve', { entityType: 'kb_article', entityId: a.id, summary: `Approved and published "${a.title}" v${a.version}${a.safety_critical ? ' (safety-critical)' : ''}` });
+  await revision(db, a, 'approved', req.staff.id, note);
+  await audit(req, 'kb.approve', { entityType: 'kb_article', entityId: a.id, summary: `Approved and published "${a.title}" v${a.version}${a.safety_critical ? ' (safety-critical)' : ''}` });
 });
 
-transition('reject', 'kb.approve', (req, db, a, note) => {
+transition('reject', 'kb.approve', async (req, db, a, note) => {
   if (a.status !== 'in_review') throw conflict('Only articles in review can be sent back.');
   if (!note || note.length < 5) throw badRequest('Explain what needs to change (at least 5 characters).');
-  db.prepare("UPDATE kb_articles SET status = 'draft', review_note = ?, submitted_by = NULL, submitted_at = NULL, updated_at = ? WHERE id = ?").run(note, nowIso(), a.id);
-  revision(db, a, 'rejected', req.staff.id, note);
-  audit(req, 'kb.reject', { entityType: 'kb_article', entityId: a.id, summary: `Sent "${a.title}" back for changes` });
+  await db.prepare("UPDATE kb_articles SET status = 'draft', review_note = ?, submitted_by = NULL, submitted_at = NULL, updated_at = ? WHERE id = ?").run(note, nowIso(), a.id);
+  await revision(db, a, 'rejected', req.staff.id, note);
+  await audit(req, 'kb.reject', { entityType: 'kb_article', entityId: a.id, summary: `Sent "${a.title}" back for changes` });
 });
 
-transition('archive', 'kb.approve', (req, db, a, note) => {
+transition('archive', 'kb.approve', async (req, db, a, note) => {
   if (a.status === 'archived') throw conflict('Already archived.');
   if (!note || note.length < 5) throw badRequest('Give a reason for archiving (at least 5 characters).');
-  db.prepare("UPDATE kb_articles SET status = 'archived', updated_at = ? WHERE id = ?").run(nowIso(), a.id);
-  revision(db, a, 'archived', req.staff.id, note);
-  audit(req, 'kb.archive', { entityType: 'kb_article', entityId: a.id, summary: `Archived "${a.title}"`, details: { reason: note } });
+  await db.prepare("UPDATE kb_articles SET status = 'archived', updated_at = ? WHERE id = ?").run(nowIso(), a.id);
+  await revision(db, a, 'archived', req.staff.id, note);
+  await audit(req, 'kb.archive', { entityType: 'kb_article', entityId: a.id, summary: `Archived "${a.title}"`, details: { reason: note } });
 });
 
-transition('restore', 'kb.approve', (req, db, a, note) => {
+transition('restore', 'kb.approve', async (req, db, a, note) => {
   if (a.status !== 'archived') throw conflict('Only archived articles can be restored.');
   // Restored articles come back as drafts and must be reviewed again before going live.
-  db.prepare(`UPDATE kb_articles SET status = 'draft', published_title = NULL, published_body = NULL, published_version = NULL,
+  await db.prepare(`UPDATE kb_articles SET status = 'draft', published_title = NULL, published_body = NULL, published_version = NULL,
     published_at = NULL, published_by = NULL, updated_at = ? WHERE id = ?`).run(nowIso(), a.id);
-  revision(db, a, 'restored', req.staff.id, note);
-  audit(req, 'kb.restore', { entityType: 'kb_article', entityId: a.id, summary: `Restored "${a.title}" as a draft` });
+  await revision(db, a, 'restored', req.staff.id, note);
+  await audit(req, 'kb.restore', { entityType: 'kb_article', entityId: a.id, summary: `Restored "${a.title}" as a draft` });
 });
 
 export default router;

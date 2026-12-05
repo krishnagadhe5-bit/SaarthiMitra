@@ -26,16 +26,16 @@ function scope(req) {
   return { range, city, category, where: where.join(' AND '), params };
 }
 
-function loadRequests(db, s) {
-  return db.prepare(`SELECT r.id, r.status, r.priority, r.created_at, r.completed_at, r.cancelled_at, r.city, r.category_id, c.name AS category,
+async function loadRequests(db, s) {
+  return await db.prepare(`SELECT r.id, r.status, r.priority, r.created_at, r.completed_at, r.cancelled_at, r.city, r.category_id, c.name AS category,
       r.mechanic_id, rv.rating, rv.flagged
     FROM requests r JOIN service_categories c ON c.id = r.category_id LEFT JOIN reviews rv ON rv.request_id = r.id
     WHERE ${s.where}`).all(...s.params);
 }
 
 /* ---------------- Overview ---------------- */
-function buildOverview(db, s) {
-  const rows = loadRequests(db, s);
+async function buildOverview(db, s) {
+  const rows = await loadRequests(db, s);
   const done = rows.filter((r) => r.status === 'completed').length;
   const cancelled = rows.filter((r) => r.status === 'cancelled').length;
   const rated = rows.filter((r) => r.rating != null && !r.flagged);
@@ -63,10 +63,10 @@ function buildOverview(db, s) {
     const local = new Date(Date.parse(r.created_at) + IST_OFFSET_MIN * MIN);
     hours[local.getUTCHours()].requests++;
   }
-  const newUsers = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE registered_at >= ? AND registered_at < ? ${s.city ? 'AND city = ?' : ''}`)
-    .get(s.range.startIso, s.range.endIso, ...(s.city ? [s.city] : [])).n;
-  const newMechanics = db.prepare(`SELECT COUNT(*) AS n FROM mechanics WHERE verified_at >= ? AND verified_at < ? AND verification_status = 'verified' ${s.city ? 'AND city = ?' : ''}`)
-    .get(s.range.startIso, s.range.endIso, ...(s.city ? [s.city] : [])).n;
+  const newUsers = (await db.prepare(`SELECT COUNT(*) AS n FROM users WHERE registered_at >= ? AND registered_at < ? ${s.city ? 'AND city = ?' : ''}`)
+    .get(s.range.startIso, s.range.endIso, ...(s.city ? [s.city] : []))).n;
+  const newMechanics = (await db.prepare(`SELECT COUNT(*) AS n FROM mechanics WHERE verified_at >= ? AND verified_at < ? AND verification_status = 'verified' ${s.city ? 'AND city = ?' : ''}`)
+    .get(s.range.startIso, s.range.endIso, ...(s.city ? [s.city] : []))).n;
   return {
     totals: {
       requests: rows.length, completed: done, cancelled, open: rows.length - done - cancelled,
@@ -80,21 +80,21 @@ function buildOverview(db, s) {
   };
 }
 
-router.get('/overview', (req, res) => {
+router.get('/overview', async (req, res) => {
   const db = getDb();
   const s = scope(req);
-  const cities = db.prepare('SELECT DISTINCT city FROM requests WHERE city IS NOT NULL ORDER BY city').all().map((r) => r.city);
-  const demo = db.prepare(`SELECT COUNT(*) AS n FROM requests r WHERE ${s.where} AND r.is_demo = 1`).get(...s.params).n;
-  res.json({ range: { from: s.range.from, to: s.range.to }, filters: { cities }, demoRows: demo, ...buildOverview(db, s) });
+  const cities = (await db.prepare('SELECT DISTINCT city FROM requests WHERE city IS NOT NULL ORDER BY city').all()).map((r) => r.city);
+  const demo = (await db.prepare(`SELECT COUNT(*) AS n FROM requests r WHERE ${s.where} AND r.is_demo = 1`).get(...s.params)).n;
+  res.json({ range: { from: s.range.from, to: s.range.to }, filters: { cities }, demoRows: demo, ...await buildOverview(db, s) });
 });
 
 /* ---------------- Performance ---------------- */
-function buildPerformance(db, s, showNames) {
-  const rows = loadRequests(db, s);
+async function buildPerformance(db, s, showNames) {
+  const rows = await loadRequests(db, s);
   const ids = rows.map((r) => r.id);
   const firstAt = new Map(); // request id -> { status: first time }
   if (ids.length) {
-    const ev = db.prepare(`SELECT e.request_id, e.status, MIN(e.created_at) AS at FROM request_events e JOIN requests r ON r.id = e.request_id
+    const ev = await db.prepare(`SELECT e.request_id, e.status, MIN(e.created_at) AS at FROM request_events e JOIN requests r ON r.id = e.request_id
       WHERE ${s.where} GROUP BY e.request_id, e.status`).all(...s.params);
     for (const e of ev) { const m = firstAt.get(e.request_id) ?? {}; m[e.status] = e.at; firstAt.set(e.request_id, m); }
   }
@@ -116,7 +116,7 @@ function buildPerformance(db, s, showNames) {
       within_target: target ? pct(xs.filter((x) => x <= target).length, xs.length) : null,
     };
   };
-  const targets = { assign: getNumberSetting('sla_assign_minutes'), arrival: getNumberSetting('sla_arrival_minutes') };
+  const targets = { assign: await getNumberSetting('sla_assign_minutes'), arrival: await getNumberSetting('sla_arrival_minutes') };
   const breakdown = (key) => {
     const m = new Map();
     for (const r of timed) { const k = r[key] ?? 'Unknown'; (m.get(k) ?? m.set(k, []).get(k)).push(r); }
@@ -140,7 +140,7 @@ function buildPerformance(db, s, showNames) {
     byMech.set(r.mechanic_id, g);
   }
   const names = showNames && byMech.size
-    ? new Map(db.prepare(`SELECT id, name, city FROM mechanics WHERE id IN (${[...byMech.keys()].map(() => '?').join(',')})`).all(...byMech.keys()).map((m) => [m.id, m]))
+    ? new Map((await db.prepare(`SELECT id, name, city FROM mechanics WHERE id IN (${[...byMech.keys()].map(() => '?').join(',')})`).all(...byMech.keys())).map((m) => [m.id, m]))
     : new Map();
   const mechanics = [...byMech.values()].map((g) => ({
     id: g.id, name: showNames ? names.get(g.id)?.name ?? `#${g.id}` : `Mechanic #${g.id}`, city: names.get(g.id)?.city ?? null,
@@ -161,11 +161,11 @@ function buildPerformance(db, s, showNames) {
   };
 }
 
-router.get('/performance', (req, res) => {
+router.get('/performance', async (req, res) => {
   const db = getDb();
   const s = scope(req);
   const showNames = req.staff.permissions.includes('mechanics.view');
-  res.json({ range: { from: s.range.from, to: s.range.to }, ...buildPerformance(db, s, showNames) });
+  res.json({ range: { from: s.range.from, to: s.range.to }, ...await buildPerformance(db, s, showNames) });
 });
 
 /* ---------------- CSV export ---------------- */
@@ -181,7 +181,7 @@ router.get('/exports', (req, res) => {
   res.json({ items: Object.entries(EXPORTS).map(([id, e]) => ({ id, label: e.label, allowed: !e.needs || req.staff.permissions.includes(e.needs) })) });
 });
 
-router.get('/export', (req, res) => {
+router.get('/export', async (req, res) => {
   const db = getDb();
   const type = oneOf(req.query.type, 'Report', Object.keys(EXPORTS), { required: true });
   const need = EXPORTS[type].needs;
@@ -190,7 +190,7 @@ router.get('/export', (req, res) => {
   const suffix = `${s.range.from}_${s.range.to}`;
   let csv, rowsCount;
   if (type === 'daily' || type === 'by_city' || type === 'by_category') {
-    const o = buildOverview(db, s);
+    const o = await buildOverview(db, s);
     if (type === 'daily') {
       rowsCount = o.daily.length;
       csv = toCsv([{ label: 'Date', key: 'day' }, { label: 'Requests', key: 'requests' }, { label: 'Completed', key: 'completed' }, { label: 'Cancelled', key: 'cancelled' }], o.daily);
@@ -202,7 +202,7 @@ router.get('/export', (req, res) => {
     }
   } else if (type === 'requests') {
     const withNames = req.staff.permissions.includes('users.view');
-    const rows = db.prepare(`SELECT r.id, r.created_at, r.status, r.priority, c.name AS category, r.city, r.completed_at, r.cancelled_at, r.cancel_reason,
+    const rows = await db.prepare(`SELECT r.id, r.created_at, r.status, r.priority, c.name AS category, r.city, r.completed_at, r.cancelled_at, r.cancel_reason,
         m.name AS mechanic_name, u.id AS user_id, u.name AS customer_name, rv.rating, r.is_demo
       FROM requests r JOIN service_categories c ON c.id = r.category_id JOIN users u ON u.id = r.user_id
       LEFT JOIN mechanics m ON m.id = r.mechanic_id LEFT JOIN reviews rv ON rv.request_id = r.id
@@ -217,13 +217,13 @@ router.get('/export', (req, res) => {
       { label: 'Rating', key: 'rating' }, { label: 'Demo data', value: (r) => (r.is_demo ? 'yes' : 'no') },
     ], rows);
   } else {
-    const p = buildPerformance(db, s, true);
+    const p = await buildPerformance(db, s, true);
     rowsCount = p.mechanics.length;
     csv = toCsv([{ label: 'Mechanic', key: 'name' }, { label: 'City', key: 'city' }, { label: 'Jobs', key: 'jobs' }, { label: 'Completed', key: 'completed' },
       { label: 'Completion rate %', key: 'completion_rate' }, { label: 'Median arrival (min)', key: 'median_arrival' }, { label: 'Average rating', key: 'avg_rating' },
       { label: 'Ratings', key: 'ratings' }], p.mechanics);
   }
-  tx(() => audit(req, `export.${type}`, { summary: `Exported "${EXPORTS[type].label}" (${rowsCount} rows, ${s.range.from} to ${s.range.to}${s.city ? `, ${s.city}` : ''})` }));
+  await tx(async () => await audit(req, `export.${type}`, { summary: `Exported "${EXPORTS[type].label}" (${rowsCount} rows, ${s.range.from} to ${s.range.to}${s.city ? `, ${s.city}` : ''})` }));
   sendCsv(res, `${type}_${suffix}.csv`, csv);
 });
 

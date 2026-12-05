@@ -1,13 +1,12 @@
 import { Router } from 'express';
-import { existsSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
 import { getDb, tx, nowIso } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import {
   str, oneOf, pageParams, likeTerm, maskPhone, maskEmail, notFound, conflict, badRequest, intParam,
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
-import { ACTIVE_STATUSES, UPLOAD_DIR } from '../lib/constants.js';
+import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { sendStoredFile } from '../lib/storage.js';
 import { distanceKm, livePosition, bestDistance } from '../lib/location.js';
 import { notifyApp, notifyMechanic } from '../lib/mobile.js';
 
@@ -43,7 +42,7 @@ function isoDate(v, name) {
   return v;
 }
 
-router.get('/', requirePermission('requests.view'), (req, res) => {
+router.get('/', requirePermission('requests.view'), async (req, res) => {
   const db = getDb();
   const { page, pageSize, offset } = pageParams(req.query);
   const where = [];
@@ -52,7 +51,7 @@ router.get('/', requirePermission('requests.view'), (req, res) => {
   const q = str(req.query.q, 'Search', { max: 100 });
   if (q) {
     const t = likeTerm(q);
-    where.push(`(r.id LIKE ? ESCAPE '\\' OR u.name LIKE ? ESCAPE '\\' OR r.vehicle_number LIKE ? ESCAPE '\\' OR m.name LIKE ? ESCAPE '\\' OR r.address LIKE ? ESCAPE '\\')`);
+    where.push(`(r.id ILIKE ? ESCAPE '\\' OR u.name ILIKE ? ESCAPE '\\' OR r.vehicle_number ILIKE ? ESCAPE '\\' OR m.name ILIKE ? ESCAPE '\\' OR r.address ILIKE ? ESCAPE '\\')`);
     params.push(t, t, t, t, t);
   }
   const group = oneOf(req.query.group, 'Group', ['all', 'active', 'completed', 'cancelled']) ?? 'all';
@@ -82,8 +81,8 @@ router.get('/', requirePermission('requests.view'), (req, res) => {
     JOIN service_categories c ON c.id = r.category_id
     LEFT JOIN mechanics m ON m.id = r.mechanic_id`;
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const total = db.prepare(`SELECT COUNT(*) AS n ${from_} ${whereSql}`).get(...params).n;
-  const items = db.prepare(`
+  const total = (await db.prepare(`SELECT COUNT(*) AS n ${from_} ${whereSql}`).get(...params)).n;
+  const items = await db.prepare(`
     SELECT r.id, r.status, r.priority, r.created_at, r.updated_at, r.completed_at, r.cancelled_at,
            r.city, r.address, r.vehicle_type, r.vehicle_number, r.vehicle_model, r.is_demo,
            c.id AS category_id, c.name AS category,
@@ -91,10 +90,10 @@ router.get('/', requirePermission('requests.view'), (req, res) => {
            m.id AS mechanic_id, m.name AS mechanic_name
     ${from_} ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, pageSize, offset);
 
-  const counts = db.prepare(`SELECT
-      COUNT(*) AS all_, SUM(status IN ${ACTIVE_STATUSES}) AS active,
-      SUM(status = 'completed') AS completed, SUM(status = 'cancelled') AS cancelled FROM requests`).get();
-  const cities = db.prepare('SELECT DISTINCT city FROM requests WHERE city IS NOT NULL ORDER BY city').all().map((r) => r.city);
+  const counts = await db.prepare(`SELECT
+      COUNT(*) AS all_, COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES}) AS active,
+      COUNT(*) FILTER (WHERE status = 'completed') AS completed, COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled FROM requests`).get();
+  const cities = (await db.prepare('SELECT DISTINCT city FROM requests WHERE city IS NOT NULL ORDER BY city').all()).map((r) => r.city);
 
   res.json({
     items, total, page, pageSize,
@@ -103,18 +102,18 @@ router.get('/', requirePermission('requests.view'), (req, res) => {
   });
 });
 
-function loadRequest(db, id) {
-  const r = db.prepare('SELECT * FROM requests WHERE id = ?').get(id);
+async function loadRequest(db, id) {
+  const r = await db.prepare('SELECT * FROM requests WHERE id = ?').get(id);
   if (!r) throw notFound('Request');
   return r;
 }
 
-router.get('/:id', requirePermission('requests.view'), (req, res) => {
+router.get('/:id', requirePermission('requests.view'), async (req, res) => {
   const db = getDb();
   const id = str(req.params.id, 'Request id', { required: true, max: 40 });
-  const r = loadRequest(db, id);
-  const category = db.prepare('SELECT id, name, is_emergency FROM service_categories WHERE id = ?').get(r.category_id);
-  const u = db.prepare('SELECT id, name, phone, email, city, status, blocked FROM users WHERE id = ?').get(r.user_id);
+  const r = await loadRequest(db, id);
+  const category = await db.prepare('SELECT id, name, is_emergency FROM service_categories WHERE id = ?').get(r.category_id);
+  const u = await db.prepare('SELECT id, name, phone, email, city, status, blocked FROM users WHERE id = ?').get(r.user_id);
   // Staff without customer access see masked contact details.
   const canSeeContact = req.staff.permissions.includes('users.view');
   const customer = {
@@ -124,7 +123,7 @@ router.get('/:id', requirePermission('requests.view'), (req, res) => {
     contact_masked: !canSeeContact,
   };
   const mechanic = r.mechanic_id
-    ? db.prepare('SELECT id, name, phone, business_name, city, area, lat, lng, live_lat, live_lng, availability, verification_status, location_sharing, location_updated_at FROM mechanics WHERE id = ?').get(r.mechanic_id)
+    ? await db.prepare('SELECT id, name, phone, business_name, city, area, lat, lng, live_lat, live_lng, availability, verification_status, location_sharing, location_updated_at FROM mechanics WHERE id = ?').get(r.mechanic_id)
     : null;
   if (mechanic) {
     const live = livePosition(mechanic);
@@ -133,7 +132,7 @@ router.get('/:id', requirePermission('requests.view'), (req, res) => {
     mechanic.live = live ? { fresh: live.fresh, updated_at: live.updatedAt, distance_km: distanceKm(r.lat, r.lng, live.lat, live.lng) } : null;
     delete mechanic.lat; delete mechanic.lng; delete mechanic.live_lat; delete mechanic.live_lng;
   }
-  const events = db.prepare(`
+  const events = await db.prepare(`
     SELECT e.id, e.status, e.note, e.actor_type, e.created_at,
       CASE e.actor_type WHEN 'staff' THEN s.name WHEN 'mechanic' THEN m.name WHEN 'customer' THEN u.name ELSE 'System' END AS actor_name
     FROM request_events e
@@ -141,9 +140,9 @@ router.get('/:id', requirePermission('requests.view'), (req, res) => {
     LEFT JOIN mechanics m ON e.actor_type = 'mechanic' AND m.id = e.actor_id
     LEFT JOIN users u ON e.actor_type = 'customer' AND u.id = e.actor_id
     WHERE e.request_id = ? ORDER BY e.created_at ASC, e.id ASC`).all(id);
-  const review = db.prepare('SELECT id, rating, comment, created_at, flagged FROM reviews WHERE request_id = ?').get(id) ?? null;
+  const review = await db.prepare('SELECT id, rating, comment, created_at, flagged FROM reviews WHERE request_id = ?').get(id) ?? null;
   // Photos sent from the apps: the driver's photos of the problem and the mechanic's photos of the finished work.
-  const photos = db.prepare('SELECT id, kind, description, created_at FROM request_media WHERE request_id = ? ORDER BY created_at, rowid').all(id);
+  const photos = await db.prepare('SELECT id, kind, description, created_at FROM request_media WHERE request_id = ? ORDER BY created_at, id').all(id);
 
   res.json({
     request: r, category, customer, mechanic, events, review, photos,
@@ -157,10 +156,10 @@ router.get('/:id', requirePermission('requests.view'), (req, res) => {
 });
 
 // Mechanics who could take this request, with eligibility reasons and distance.
-router.get('/:id/candidates', requirePermission('requests.manage'), (req, res) => {
+router.get('/:id/candidates', requirePermission('requests.manage'), async (req, res) => {
   const db = getDb();
-  const r = loadRequest(db, str(req.params.id, 'Request id', { required: true, max: 40 }));
-  const rows = db.prepare(`
+  const r = await loadRequest(db, str(req.params.id, 'Request id', { required: true, max: 40 }));
+  const rows = await db.prepare(`
     SELECT m.id, m.name, m.business_name, m.city, m.area, m.availability, m.lat, m.lng, m.service_radius_km,
       m.location_sharing, m.live_lat, m.live_lng, m.location_updated_at,
       EXISTS (SELECT 1 FROM mechanic_categories mc WHERE mc.mechanic_id = m.id AND mc.category_id = ?) AS has_category,
@@ -191,28 +190,25 @@ router.get('/:id/candidates', requirePermission('requests.manage'), (req, res) =
 });
 
 // One photo of a request, for staff who may view the request.
-router.get('/:id/photos/:photoId', requirePermission('requests.view'), (req, res) => {
+router.get('/:id/photos/:photoId', requirePermission('requests.view'), async (req, res) => {
   const id = str(req.params.id, 'Request id', { required: true, max: 40 });
   const photoId = str(req.params.photoId, 'Photo id', { required: true, max: 80 });
-  const photo = getDb().prepare('SELECT file_path, mime_type FROM request_media WHERE id = ? AND request_id = ?').get(photoId, id);
-  const full = photo ? resolve(UPLOAD_DIR, photo.file_path) : null;
-  if (!full || !full.startsWith(UPLOAD_DIR + sep) || !existsSync(full)) throw notFound('Photo');
-  res.set({ 'Content-Type': photo.mime_type, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=3600' });
-  res.sendFile(full);
+  const photo = await getDb().prepare('SELECT file_path, mime_type FROM request_media WHERE id = ? AND request_id = ?').get(photoId, id);
+  if (!photo || !(await sendStoredFile(res, photo.file_path, photo.mime_type))) throw notFound('Photo');
 });
 
-function addEvent(db, requestId, status, note, staffId) {
-  db.prepare(`INSERT INTO request_events (request_id, status, note, actor_type, actor_id, created_at)
+async function addEvent(db, requestId, status, note, staffId) {
+  await db.prepare(`INSERT INTO request_events (request_id, status, note, actor_type, actor_id, created_at)
               VALUES (?,?,?,?,?,?)`).run(requestId, status, note ?? null, 'staff', staffId, nowIso());
 }
 
-router.post('/:id/assign', requirePermission('requests.manage'), (req, res) => {
+router.post('/:id/assign', requirePermission('requests.manage'), async (req, res) => {
   const id = str(req.params.id, 'Request id', { required: true, max: 40 });
   const mechanicId = intParam(req.body?.mechanicId, 'mechanic');
   const note = str(req.body?.note, 'Note', { max: 500 });
 
-  const out = tx((db) => {
-    const r = loadRequest(db, id);
+  const out = await tx(async (db) => {
+    const r = await loadRequest(db, id);
     const isReassign = REASSIGNABLE.includes(r.status);
     if (!isReassign && !ASSIGNABLE.includes(r.status)) {
       throw conflict(`A request that is "${LABEL[r.status]}" cannot be assigned.`);
@@ -220,26 +216,26 @@ router.post('/:id/assign', requirePermission('requests.manage'), (req, res) => {
     if (isReassign && (!note || note.length < 5)) throw badRequest('A reason (at least 5 characters) is required to reassign.');
     if (r.mechanic_id === mechanicId) throw conflict('This mechanic is already assigned to the request.');
 
-    const m = db.prepare('SELECT id, name, verification_status, availability FROM mechanics WHERE id = ?').get(mechanicId);
+    const m = await db.prepare('SELECT id, name, verification_status, availability FROM mechanics WHERE id = ?').get(mechanicId);
     if (!m) throw notFound('Mechanic');
     if (m.verification_status !== 'verified') throw conflict(`${m.name} is not a verified mechanic.`);
     if (m.availability !== 'online') throw conflict(`${m.name} is offline and cannot be assigned.`);
-    const busy = db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE mechanic_id = ? AND status IN ${ACTIVE_STATUSES}`).get(mechanicId).n;
+    const busy = (await db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE mechanic_id = ? AND status IN ${ACTIVE_STATUSES}`).get(mechanicId)).n;
     if (busy) throw conflict(`${m.name} is already handling another active request.`);
 
-    const prev = r.mechanic_id ? db.prepare('SELECT name FROM mechanics WHERE id = ?').get(r.mechanic_id) : null;
-    db.prepare("UPDATE requests SET mechanic_id = ?, status = 'mechanic_assigned', updated_at = ? WHERE id = ?")
+    const prev = r.mechanic_id ? await db.prepare('SELECT name FROM mechanics WHERE id = ?').get(r.mechanic_id) : null;
+    await db.prepare("UPDATE requests SET mechanic_id = ?, status = 'mechanic_assigned', updated_at = ? WHERE id = ?")
       .run(mechanicId, nowIso(), id);
     const eventNote = isReassign
       ? `Reassigned from ${prev?.name ?? 'previous mechanic'} to ${m.name}. Reason: ${note}`
       : `Assigned to ${m.name}${note ? `. ${note}` : ''}`;
-    addEvent(db, id, 'mechanic_assigned', eventNote, req.staff.id);
+    await addEvent(db, id, 'mechanic_assigned', eventNote, req.staff.id);
     // Keep the apps in step: the job starts afresh for the new mechanic, and everyone involved is told.
-    db.prepare("UPDATE request_app SET job_status = 'accepted', timeline = '[]' WHERE request_id = ?").run(id);
-    notifyMechanic(db, mechanicId, 'accepted', `SaarthiMitra assigned request ${id} to you. Open Jobs to see it.`, id);
-    if (r.mechanic_id) notifyMechanic(db, r.mechanic_id, 'info', `Request ${id} was reassigned to another mechanic.`, id);
-    if (!r.is_demo) notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Mechanic assigned', `${m.name} was assigned to your request ${id}.`, id);
-    audit(req, isReassign ? 'request.reassign' : 'request.assign', {
+    await db.prepare("UPDATE request_app SET job_status = 'accepted', timeline = '[]' WHERE request_id = ?").run(id);
+    await notifyMechanic(db, mechanicId, 'accepted', `SaarthiMitra assigned request ${id} to you. Open Jobs to see it.`, id);
+    if (r.mechanic_id) await notifyMechanic(db, r.mechanic_id, 'info', `Request ${id} was reassigned to another mechanic.`, id);
+    if (!r.is_demo) await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Mechanic assigned', `${m.name} was assigned to your request ${id}.`, id);
+    await audit(req, isReassign ? 'request.reassign' : 'request.assign', {
       entityType: 'request', entityId: id,
       summary: `${isReassign ? 'Reassigned' : 'Assigned'} request ${id} to ${m.name}`,
       details: { mechanicId, previousMechanicId: r.mechanic_id, note },
@@ -249,13 +245,13 @@ router.post('/:id/assign', requirePermission('requests.manage'), (req, res) => {
   res.json({ ok: true, ...out });
 });
 
-router.post('/:id/status', requirePermission('requests.manage'), (req, res) => {
+router.post('/:id/status', requirePermission('requests.manage'), async (req, res) => {
   const id = str(req.params.id, 'Request id', { required: true, max: 40 });
   const status = oneOf(req.body?.status, 'Status', REQUEST_STATUSES, { required: true });
   const note = str(req.body?.note, 'Note', { required: true, min: 5, max: 500 });
 
-  tx((db) => {
-    const r = loadRequest(db, id);
+  await tx(async (db) => {
+    const r = await loadRequest(db, id);
     if (!(NEXT_STATUS[r.status] ?? []).includes(status)) {
       throw conflict(`Cannot move a request from "${LABEL[r.status]}" to "${LABEL[status]}".`);
     }
@@ -263,11 +259,11 @@ router.post('/:id/status', requirePermission('requests.manage'), (req, res) => {
       throw conflict('Assign a mechanic first.');
     }
     const now = nowIso();
-    db.prepare(`UPDATE requests SET status = ?, updated_at = ?,
+    await db.prepare(`UPDATE requests SET status = ?, updated_at = ?,
                 completed_at = CASE WHEN ? = 'completed' THEN ? ELSE completed_at END WHERE id = ?`)
       .run(status, now, status, now, id);
-    addEvent(db, id, status, `Manual update by staff: ${note}`, req.staff.id);
-    audit(req, 'request.status', {
+    await addEvent(db, id, status, `Manual update by staff: ${note}`, req.staff.id);
+    await audit(req, 'request.status', {
       entityType: 'request', entityId: id,
       summary: `Updated request ${id}: ${LABEL[r.status]} → ${LABEL[status]}`,
       details: { from: r.status, to: status, note },
@@ -276,20 +272,20 @@ router.post('/:id/status', requirePermission('requests.manage'), (req, res) => {
   res.json({ ok: true, status });
 });
 
-router.post('/:id/cancel', requirePermission('requests.manage'), (req, res) => {
+router.post('/:id/cancel', requirePermission('requests.manage'), async (req, res) => {
   const id = str(req.params.id, 'Request id', { required: true, max: 40 });
   const reason = str(req.body?.reason, 'Reason', { required: true, min: 10, max: 500 });
 
-  tx((db) => {
-    const r = loadRequest(db, id);
+  await tx(async (db) => {
+    const r = await loadRequest(db, id);
     if (!ACTIVE.includes(r.status)) throw conflict(`A request that is "${LABEL[r.status]}" cannot be cancelled.`);
     const now = nowIso();
-    db.prepare(`UPDATE requests SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, cancelled_by = 'staff',
+    await db.prepare(`UPDATE requests SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, cancelled_by = 'staff',
                 updated_at = ? WHERE id = ?`).run(now, reason, now, id);
-    addEvent(db, id, 'cancelled', `Cancelled by staff. Reason: ${reason}`, req.staff.id);
-    if (r.mechanic_id) notifyMechanic(db, r.mechanic_id, 'info', `Request ${id} was cancelled by SaarthiMitra.`, id);
-    if (!r.is_demo) notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Request cancelled', `Your request ${id} was cancelled by SaarthiMitra. Reason: ${reason}`, id);
-    audit(req, 'request.cancel', {
+    await addEvent(db, id, 'cancelled', `Cancelled by staff. Reason: ${reason}`, req.staff.id);
+    if (r.mechanic_id) await notifyMechanic(db, r.mechanic_id, 'info', `Request ${id} was cancelled by SaarthiMitra.`, id);
+    if (!r.is_demo) await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Request cancelled', `Your request ${id} was cancelled by SaarthiMitra. Reason: ${reason}`, id);
+    await audit(req, 'request.cancel', {
       entityType: 'request', entityId: id, summary: `Cancelled request ${id}`, details: { from: r.status, reason },
     });
   });

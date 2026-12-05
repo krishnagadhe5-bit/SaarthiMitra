@@ -6,31 +6,31 @@ import { ACTIVE_STATUSES } from '../lib/constants.js';
 const router = Router();
 
 // Small reference payload every signed-in screen may need.
-router.get('/meta', requireAuth, (_req, res) => {
+router.get('/meta', requireAuth, async (_req, res) => {
   const db = getDb();
-  const demo = db.prepare(`SELECT
+  const demo = await db.prepare(`SELECT
       (SELECT COUNT(*) FROM users WHERE is_demo = 1) AS users,
       (SELECT COUNT(*) FROM mechanics WHERE is_demo = 1) AS mechanics,
       (SELECT COUNT(*) FROM requests WHERE is_demo = 1) AS requests`).get();
-  const categories = db.prepare('SELECT id, name, is_emergency FROM service_categories WHERE active = 1 ORDER BY sort_order').all();
+  const categories = await db.prepare('SELECT id, name, is_emergency FROM service_categories WHERE active = 1 ORDER BY sort_order').all();
   res.json({
     demoData: { active: demo.users + demo.mechanics + demo.requests > 0, ...demo },
     categories,
     integrations: {
       // True once a driver or mechanic has signed in to the mobile app against this backend.
-      customerAppSync: !!db.prepare('SELECT 1 FROM app_sessions LIMIT 1').get(),
+      customerAppSync: !!await db.prepare('SELECT 1 FROM app_sessions LIMIT 1').get(),
       emailProvider: !!process.env.SM_EMAIL_PROVIDER,
       pushProvider: !!process.env.SM_PUSH_PROVIDER,
       // True once a real mechanic's phone has reported a position.
-      liveLocationFeed: !!db.prepare('SELECT 1 FROM mechanics WHERE is_demo = 0 AND location_updated_at IS NOT NULL LIMIT 1').get(),
+      liveLocationFeed: !!await db.prepare('SELECT 1 FROM mechanics WHERE is_demo = 0 AND location_updated_at IS NOT NULL LIMIT 1').get(),
       paymentGateway: false,    // no payment provider: finance entries are recorded by staff
       aiAssistant: false,       // neither app has an AI assistant that reports here yet
     },
   });
 });
 
-router.get('/categories', requirePermission('categories.view'), (_req, res) => {
-  const rows = getDb().prepare(`
+router.get('/categories', requirePermission('categories.view'), async (_req, res) => {
+  const rows = await getDb().prepare(`
     SELECT c.*,
       (SELECT COUNT(*) FROM mechanic_categories mc JOIN mechanics m ON m.id = mc.mechanic_id
         WHERE mc.category_id = c.id AND m.verification_status = 'verified') AS verified_mechanics,

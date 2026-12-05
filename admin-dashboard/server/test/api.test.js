@@ -9,14 +9,15 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'sm-admin-test-'));
-process.env.SM_DB_PATH = join(dir, 'test.db');
+process.env.SM_DB_PATH = join(dir, 'pg');
 const PASSWORD = 'TestPassword123';
 execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/seed-demo.js'], {
   cwd: root, env: { ...process.env, SM_DEMO_PASSWORD: PASSWORD }, stdio: 'ignore',
 });
 
 const { createApp } = await import('../src/app.js');
-const { getDb } = await import('../src/db/index.js');
+const { getDb, initDb } = await import('../src/db/index.js');
+await initDb();
 const { sha256 } = await import('../src/lib/security.js');
 
 let server, base;
@@ -25,7 +26,7 @@ before(async () => {
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}/api`;
 });
-after(() => { server.close(); getDb().close(); rmSync(dir, { recursive: true, force: true }); });
+after(async () => { server.close(); await getDb().close(); rmSync(dir, { recursive: true, force: true }); });
 
 async function call(method, path, { body, cookie, csrf = true } = {}) {
   const res = await fetch(base + path, {
@@ -86,16 +87,16 @@ test('wrong password is rejected generically, then the account locks', async () 
   assert.equal(last.status, 423);
   const correct = await call('POST', '/auth/login', { body: { email, password: PASSWORD } });
   assert.equal(correct.status, 423, 'locked even with the right password');
-  getDb().prepare('UPDATE staff SET locked_until = NULL, failed_attempts = 0 WHERE email = ?').run(email);
+  await getDb().prepare('UPDATE staff SET locked_until = NULL, failed_attempts = 0 WHERE email = ?').run(email);
 });
 
 test('password reset: generic response, token works once, old sessions end', async () => {
   const cookie = await login('operations_manager');
   const generic = await call('POST', '/auth/forgot-password', { body: { email: 'nobody@saarthimitra.demo' } });
   assert.equal(generic.status, 200);
-  const staff = getDb().prepare("SELECT id FROM staff WHERE email = 'operations.manager@saarthimitra.demo'").get();
+  const staff = await getDb().prepare("SELECT id FROM staff WHERE email = 'operations.manager@saarthimitra.demo'").get();
   const token = 'test-reset-token-abc';
-  getDb().prepare('INSERT INTO password_resets (token_hash, staff_id, created_at, expires_at) VALUES (?,?,?,?)')
+  await getDb().prepare('INSERT INTO password_resets (token_hash, staff_id, created_at, expires_at) VALUES (?,?,?,?)')
     .run(sha256(token), staff.id, new Date().toISOString(), new Date(Date.now() + 600000).toISOString());
   assert.equal((await call('POST', '/auth/reset-password', { body: { token, password: 'short' } })).status, 400);
   assert.equal((await call('POST', '/auth/reset-password', { body: { token, password: 'NewPassword456' } })).status, 200);
@@ -114,7 +115,7 @@ test('RBAC is enforced by the API', async () => {
   assert.equal(summary.recentRequests, undefined, 'analyst gets no request PII on the dashboard');
 
   const support = await login('support_executive');
-  const userId = getDb().prepare("SELECT id FROM users WHERE status = 'active' AND blocked = 0 LIMIT 1").get().id;
+  const userId = (await getDb().prepare("SELECT id FROM users WHERE status = 'active' AND blocked = 0 LIMIT 1").get()).id;
   assert.equal((await call('POST', `/users/${userId}/block`, { cookie: support, body: { blocked: true, reason: 'test reason' } })).status, 403);
   assert.equal((await call('POST', `/requests/SM-R-000001/cancel`, { cookie: support, body: { reason: 'not allowed here' } })).status, 403);
   const mm = await login('mechanic_manager');
@@ -131,19 +132,19 @@ test('lists mask contact details; profiles show them', async () => {
 
 test('user activate / deactivate / block with validation and audit', async () => {
   const cookie = await login('super_admin');
-  const id = getDb().prepare("SELECT id FROM users WHERE status = 'active' AND blocked = 0 LIMIT 1").get().id;
+  const id = (await getDb().prepare("SELECT id FROM users WHERE status = 'active' AND blocked = 0 LIMIT 1").get()).id;
   assert.equal((await call('POST', `/users/${id}/status`, { cookie, body: { status: 'inactive' } })).status, 400, 'reason required');
   assert.equal((await call('POST', `/users/${id}/status`, { cookie, body: { status: 'inactive', reason: 'Requested by customer' } })).status, 200);
   assert.equal((await call('POST', `/users/${id}/status`, { cookie, body: { status: 'inactive', reason: 'again please' } })).status, 409);
   assert.equal((await call('POST', `/users/${id}/block`, { cookie, body: { blocked: true, reason: 'Fraudulent requests' } })).status, 200);
-  const log = getDb().prepare("SELECT * FROM audit_logs WHERE entity_type = 'user' AND entity_id = ? ORDER BY id").all(String(id));
+  const log = await getDb().prepare("SELECT * FROM audit_logs WHERE entity_type = 'user' AND entity_id = ? ORDER BY id").all(String(id));
   assert.deepEqual(log.map((l) => l.action), ['user.deactivate', 'user.block']);
 });
 
 test('mechanic verification state machine', async () => {
   const cookie = await login('mechanic_manager');
   const db = getDb();
-  const pending = db.prepare(`SELECT m.id FROM mechanics m WHERE verification_status = 'pending'
+  const pending = await db.prepare(`SELECT m.id FROM mechanics m WHERE verification_status = 'pending'
     AND EXISTS (SELECT 1 FROM mechanic_documents d WHERE d.mechanic_id = m.id AND d.doc_type = 'id_proof') LIMIT 1`).get();
   const path = `/mechanics/${pending.id}/verification`;
   assert.equal((await call('POST', path, { cookie, body: { action: 'suspend', reason: 'not yet verified at all' } })).status, 409);
@@ -152,18 +153,18 @@ test('mechanic verification state machine', async () => {
   assert.equal((await call('POST', path, { cookie, body: { action: 'approve' } })).status, 200);
   assert.equal((await call('POST', path, { cookie, body: { action: 'suspend', reason: 'Customer complaints under review' } })).status, 200);
   assert.equal((await call('POST', path, { cookie, body: { action: 'reactivate', reason: 'Investigation closed, cleared' } })).status, 200);
-  const hist = db.prepare('SELECT to_status FROM mechanic_status_history WHERE mechanic_id = ? ORDER BY id').all(pending.id).map((h) => h.to_status);
+  const hist = (await db.prepare('SELECT to_status FROM mechanic_status_history WHERE mechanic_id = ? ORDER BY id').all(pending.id)).map((h) => h.to_status);
   assert.deepEqual(hist.slice(-4), ['under_review', 'verified', 'suspended', 'verified']);
 
   // Missing required document blocks approval.
-  const noId = db.prepare("SELECT id FROM mechanics WHERE verification_status = 'pending' AND id <> ? LIMIT 1").get(pending.id);
-  db.prepare("DELETE FROM mechanic_documents WHERE mechanic_id = ? AND doc_type = 'id_proof'").run(noId.id);
+  const noId = await db.prepare("SELECT id FROM mechanics WHERE verification_status = 'pending' AND id <> ? LIMIT 1").get(pending.id);
+  await db.prepare("DELETE FROM mechanic_documents WHERE mechanic_id = ? AND doc_type = 'id_proof'").run(noId.id);
   const blocked = await call('POST', `/mechanics/${noId.id}/verification`, { cookie, body: { action: 'approve' } });
   assert.equal(blocked.status, 409);
   assert.match(blocked.json.error.message, /id proof/);
 
   // Cannot suspend a mechanic with an active job.
-  const busy = db.prepare(`SELECT mechanic_id AS id FROM requests WHERE status IN ('mechanic_assigned','on_the_way','arrived','in_progress') AND mechanic_id IS NOT NULL LIMIT 1`).get();
+  const busy = await db.prepare(`SELECT mechanic_id AS id FROM requests WHERE status IN ('mechanic_assigned','on_the_way','arrived','in_progress') AND mechanic_id IS NOT NULL LIMIT 1`).get();
   const r = await call('POST', `/mechanics/${busy.id}/verification`, { cookie, body: { action: 'suspend', reason: 'test suspension reason' } });
   assert.equal(r.status, 409);
 });
@@ -171,7 +172,7 @@ test('mechanic verification state machine', async () => {
 test('request assign → progress → complete, and cancel', async () => {
   const cookie = await login('super_admin');
   const db = getDb();
-  const req = db.prepare("SELECT id FROM requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 1").get();
+  const req = await db.prepare("SELECT id FROM requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 1").get();
   const cands = (await call('GET', `/requests/${req.id}/candidates`, { cookie })).json.items;
   const ineligible = cands.find((c) => !c.eligible);
   if (ineligible) {
@@ -187,7 +188,7 @@ test('request assign → progress → complete, and cancel', async () => {
   }
   assert.equal((await call('POST', `/requests/${req.id}/cancel`, { cookie, body: { reason: 'Too late to cancel' } })).status, 409);
 
-  const other = db.prepare("SELECT id FROM requests WHERE status = 'pending' LIMIT 1").get();
+  const other = await db.prepare("SELECT id FROM requests WHERE status = 'pending' LIMIT 1").get();
   assert.equal((await call('POST', `/requests/${other.id}/cancel`, { cookie, body: { reason: 'short' } })).status, 400);
   assert.equal((await call('POST', `/requests/${other.id}/cancel`, { cookie, body: { reason: 'Duplicate request from same customer' } })).status, 200);
   const detail = (await call('GET', `/requests/${other.id}`, { cookie })).json;
@@ -197,7 +198,7 @@ test('request assign → progress → complete, and cancel', async () => {
 
 test('request detail masks customer contact for roles without customer access', async () => {
   const cookie = await login('mechanic_manager');
-  const id = getDb().prepare('SELECT id FROM requests LIMIT 1').get().id;
+  const id = (await getDb().prepare('SELECT id FROM requests LIMIT 1').get()).id;
   const r = (await call('GET', `/requests/${id}`, { cookie })).json;
   assert.equal(r.customer.contact_masked, true);
   assert.ok(r.customer.phone.includes('•'));

@@ -1,75 +1,162 @@
-import { DatabaseSync } from 'node:sqlite';
+// Database access (PostgreSQL).
+//
+//  - With DATABASE_URL set, the server uses that PostgreSQL database (for example Supabase).
+//  - Without it, an embedded PostgreSQL (PGlite) keeps its files in SM_DB_PATH, so development
+//    and the tests need nothing installed. Both speak the same SQL.
+//
+// Call `await initDb()` once at startup. After that `getDb()` returns a small handle:
+//   await db.prepare(sql).get(...params)   first row or undefined
+//   await db.prepare(sql).all(...params)   every row
+//   await db.prepare(sql).run(...params)   { changes, lastInsertRowid } (the id only with `RETURNING id`)
+// SQL is written with `?` placeholders; they are numbered for PostgreSQL here.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const DB_PATH = process.env.SM_DB_PATH || resolve(here, '../../data/admin.db');
+const DATABASE_URL = process.env.DATABASE_URL;
+const LOCAL_PATH = process.env.SM_DB_PATH || resolve(here, '../../data/pg');
+/** Where the data lives, for the startup log. Never includes credentials. */
+export const DB_TARGET = DATABASE_URL ? `PostgreSQL at ${new URL(DATABASE_URL).host}` : `embedded PostgreSQL in ${LOCAL_PATH}`;
 
-let db;
+// bigint (COUNT, SUM) and numeric (AVG, ROUND) arrive as text by default; the values used here are small.
+const INT8 = 20;
+const NUMERIC = 1700;
 
-export function getDb() {
-  if (db) return db;
-  if (DB_PATH !== ':memory:') mkdirSync(dirname(DB_PATH), { recursive: true });
-  db = new DatabaseSync(DB_PATH);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+/** @typedef {{ query: (text: string, params: unknown[]) => Promise<{ rows: any[], rowCount: number }>, exec: (sql: string) => Promise<void> }} Runner */
+
+/** @type {{ runner: Runner, transaction: <T>(fn: (r: Runner) => Promise<T>) => Promise<T>, close: () => Promise<void> } | undefined} */
+let engine;
+/** The runner of the transaction the current async call chain is inside, if any. */
+const inTx = new AsyncLocalStorage();
+
+async function openPostgres() {
+  const { default: pg } = await import('pg');
+  pg.types.setTypeParser(INT8, Number);
+  pg.types.setTypeParser(NUMERIC, Number);
+  // Hosted databases require TLS. Their pooler certificates are not signed by a public authority,
+  // so the connection is encrypted but the certificate is checked only when SM_DB_CA provides the CA.
+  const local = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
+  const ssl = local ? false : process.env.SM_DB_CA ? { ca: process.env.SM_DB_CA } : { rejectUnauthorized: false };
+  // An sslmode in the address would override the setting above, so it is dropped.
+  const address = new URL(DATABASE_URL);
+  address.searchParams.delete('sslmode');
+  const pool = new pg.Pool({ connectionString: address.toString(), ssl, max: Number(process.env.SM_DB_POOL) || 5 });
+  pool.on('error', (err) => console.error('[db] idle connection error', err.message));
+  const wrap = (c) => ({
+    query: async (text, params) => { const r = await c.query(text, params); return { rows: r.rows, rowCount: r.rowCount ?? 0 }; },
+    exec: async (sql) => { await c.query(sql); },
+  });
+  return {
+    runner: wrap(pool),
+    async transaction(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const out = await fn(wrap(client));
+        await client.query('COMMIT');
+        return out;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    close: () => pool.end(),
+  };
+}
+
+async function openEmbedded() {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const memory = LOCAL_PATH === ':memory:';
+  if (!memory) mkdirSync(LOCAL_PATH, { recursive: true });
+  const db = new PGlite(memory ? 'memory://' : LOCAL_PATH, { parsers: { [INT8]: Number, [NUMERIC]: Number } });
+  await db.waitReady;
+  const wrap = (c) => ({
+    query: async (text, params) => { const r = await c.query(text, params); return { rows: r.rows, rowCount: r.affectedRows ?? 0 }; },
+    exec: async (sql) => { await c.exec(sql); },
+  });
+  return { runner: wrap(db), transaction: (fn) => db.transaction((t) => fn(wrap(t))), close: () => db.close() };
+}
+
+/** `?` placeholders -> $1, $2, ... (question marks inside quoted text are left alone). */
+const numbered = new Map();
+function toPg(sql) {
+  let out = numbered.get(sql);
+  if (out === undefined) {
+    let n = 0;
+    out = sql.replace(/'(?:[^']|'')*'|\?/g, (m) => (m === '?' ? `$${++n}` : m));
+    numbered.set(sql, out);
+  }
+  return out;
+}
+// Flags are 0/1 integer columns, and a missing value means NULL.
+const param = (v) => (v === undefined ? null : v === true ? 1 : v === false ? 0 : v);
+
+const runner = () => {
+  if (!engine) throw new Error('The database is not open yet: call initDb() first.');
+  return inTx.getStore() ?? engine.runner;
+};
+
+const handle = {
+  prepare(sql) {
+    const text = toPg(sql);
+    const query = (params) => runner().query(text, params.map(param));
+    return {
+      /** @returns {Promise<any>} */
+      get: async (...params) => (await query(params)).rows[0],
+      /** @returns {Promise<any[]>} */
+      all: async (...params) => (await query(params)).rows,
+      /**
+       * `lastInsertRowid` is set when the statement ends with `RETURNING id`.
+       * @returns {Promise<{ changes: number, lastInsertRowid: number | undefined }>}
+       */
+      run: async (...params) => { const r = await query(params); return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id }; },
+    };
+  },
+  /** Runs one or more statements that take no parameters. */
+  exec: (sql) => runner().exec(sql),
+  /** Closes the database (tests and scripts). */
+  async close() {
+    const e = engine;
+    engine = undefined;
+    await e?.close();
+  },
+};
+
+/** Opens the database, creates missing tables and the built-in service categories. Safe to call again. */
+export async function initDb() {
+  if (engine) return handle;
+  engine = await (DATABASE_URL ? openPostgres() : openEmbedded());
   const schema = readFileSync(resolve(here, 'schema.sql'), 'utf8');
-  db.exec(schema);
-  migrate(db);
-  rebuildRequestApp(db, schema);
-  seedCategories(db);
-  return db;
+  await handle.exec(schema);
+  // Hosted PostgreSQL services such as Supabase expose the public schema through their own web API.
+  // Row level security with no policies closes that door; this server connects as the tables' owner
+  // and is not affected.
+  const tables = [...schema.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map((m) => m[1]);
+  await handle.exec(tables.map((t) => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join(' '));
+  await seedCategories();
+  return handle;
 }
 
-// Columns added after Phase 1. CREATE TABLE IF NOT EXISTS leaves existing tables
-// untouched, so older databases get the columns added here.
-const ADDED_COLUMNS = [
-  ['staff', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'],
-  ['mechanics', 'live_lat', 'REAL'],
-  ['mechanics', 'live_lng', 'REAL'],
-  ['reviews', 'flag_reason', 'TEXT'],
-  ['reviews', 'flagged_by', 'INTEGER REFERENCES staff(id) ON DELETE SET NULL'],
-  ['reviews', 'flagged_at', 'TEXT'],
-];
-function migrate(d) {
-  for (const [table, col, def] of ADDED_COLUMNS) {
-    const cols = d.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
-    if (!cols.includes(col)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
-  }
+/** The database handle. `initDb()` must have completed. */
+export function getDb() {
+  return handle;
 }
 
-// request_app first shipped without tyre requests. SQLite cannot change a CHECK constraint in
-// place, so an older table is rebuilt from the current definition and its rows are copied over.
-function rebuildRequestApp(d, schema) {
-  const current = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'request_app'").get().sql;
-  if (current.includes("'TYRE'")) return;
-  const create = /CREATE TABLE IF NOT EXISTS request_app \([^;]*\);/.exec(schema)[0];
-  const cols = d.prepare('PRAGMA table_info(request_app)').all().map((c) => c.name).join(', ');
-  d.exec('BEGIN IMMEDIATE');
-  try {
-    d.exec('ALTER TABLE request_app RENAME TO request_app_old');
-    d.exec(create);
-    d.exec(`INSERT INTO request_app (${cols}) SELECT ${cols} FROM request_app_old`);
-    d.exec('DROP TABLE request_app_old');
-    d.exec('COMMIT');
-  } catch (err) {
-    d.exec('ROLLBACK');
-    throw err;
-  }
-}
-
-/** Run fn inside a transaction; rolls back if it throws. */
-export function tx(fn) {
-  const d = getDb();
-  d.exec('BEGIN IMMEDIATE');
-  try {
-    const out = fn(d);
-    d.exec('COMMIT');
-    return out;
-  } catch (err) {
-    d.exec('ROLLBACK');
-    throw err;
-  }
+/**
+ * Runs fn inside a transaction; rolls back if it throws. Every query made by fn, and by anything
+ * it awaits, uses the transaction's connection. A nested call joins the surrounding transaction.
+ * @template T
+ * @param {(db: typeof handle) => Promise<T> | T} fn
+ * @returns {Promise<T>}
+ */
+export async function tx(fn) {
+  if (inTx.getStore()) return fn(handle);
+  if (!engine) throw new Error('The database is not open yet: call initDb() first.');
+  return engine.transaction((r) => inTx.run(r, () => fn(handle)));
 }
 
 // Service categories are platform configuration (not business records), so they
@@ -84,11 +171,11 @@ const CATEGORIES = [
   ['emergency', 'Emergency Assistance', 'Accident or safety-critical situation needing urgent help.', 1],
 ];
 
-function seedCategories(d) {
-  const ins = d.prepare(
-    'INSERT OR IGNORE INTO service_categories (id, name, description, is_emergency, sort_order) VALUES (?,?,?,?,?)'
+async function seedCategories() {
+  const ins = handle.prepare(
+    'INSERT INTO service_categories (id, name, description, is_emergency, sort_order) VALUES (?,?,?,?,?) ON CONFLICT (id) DO NOTHING',
   );
-  CATEGORIES.forEach(([id, name, desc, em], i) => ins.run(id, name, desc, em, i));
+  for (const [i, [id, name, desc, em]] of CATEGORIES.entries()) await ins.run(id, name, desc, em, i);
 }
 
 export const nowIso = () => new Date().toISOString();

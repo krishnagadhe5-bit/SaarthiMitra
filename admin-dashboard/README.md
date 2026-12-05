@@ -4,7 +4,7 @@ Internal admin dashboard for the SaarthiMitra team. It is a **separate applicati
 
 ```
 saarthimitra-admin/
-├── server/   Admin API: Node 24 + Express 5 + SQLite (built-in node:sqlite)
+├── server/   Admin API: Node 24 + Express 5 + PostgreSQL
 └── web/      Admin UI: React 19 + TypeScript + Vite + Tailwind 4 + Recharts + Leaflet
 ```
 
@@ -32,7 +32,7 @@ cd server && npm run dev              # API on http://127.0.0.1:4000
 cd web && npm run dev                 # UI on http://localhost:5174 (proxies /api to the server)
 ```
 
-The database (`server/data/`) and uploaded files (`server/uploads/`) are not part of the repository. A fresh clone or zip therefore has no drivers, mechanics or requests until the mobile app sends some to it. To carry real data to another computer, copy those two folders.
+Without any settings the server keeps its data on this computer: an embedded PostgreSQL in `server/data/pg` and uploaded files in `server/uploads/`. Neither is part of the repository, so a fresh clone or zip has no drivers, mechanics or requests until the mobile app sends some to it. To share one set of data between computers and deployments, point every copy at the same hosted database with `DATABASE_URL` (see *Database and file storage*).
 
 Run the API tests with `cd server && npm test`.
 
@@ -51,15 +51,31 @@ One Node web service runs everything: the API, the mobile app API and the built 
 
 | Environment variable | Value | Why |
 |---|---|---|
-| `NODE_VERSION` | `24` | `node:sqlite` needs Node 22.13 or newer |
+| `NODE_VERSION` | `24` | the version this is tested on |
 | `NODE_ENV` | `production` | secure cookies; no reset links in logs |
 | `HOST` | `0.0.0.0` | listen on the host's network interface |
 | `SM_TRUST_PROXY` | `1` | the host's HTTPS proxy is in front |
-| `SM_DB_PATH` | `/var/data/admin.db` | database on the persistent disk |
-| `SM_UPLOAD_DIR` | `/var/data/uploads` | uploaded photos and documents on the persistent disk |
+| `DATABASE_URL` | your PostgreSQL address | where all records are stored |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | from your Supabase project | where uploaded photos and documents are stored |
 | `SM_ADMIN_EMAIL`, `SM_ADMIN_PASSWORD`, `SM_ADMIN_NAME` | your first login | creates that Super Admin on startup if it does not exist; an existing account is never changed |
 
-`PORT` is set by the host. Mount a persistent disk at `/var/data`: without one, the database and uploads are lost on every restart or redeploy.
+`PORT` is set by the host. With `DATABASE_URL` and the two Supabase values set, nothing is kept on the host itself, so restarts and redeploys lose no data and no disk is needed.
+
+On hosts that build from a Dockerfile (for example Railway), set the root directory to `admin-dashboard` and leave the build and start commands empty: the `Dockerfile` there builds the console and starts the server, and already sets `NODE_ENV` and `HOST`. Add the other variables from the table above.
+
+## Database and file storage
+
+The server speaks PostgreSQL only. Which PostgreSQL it uses depends on `DATABASE_URL`:
+
+| | Records | Uploaded files |
+|---|---|---|
+| Nothing set (development, tests) | embedded PostgreSQL (PGlite) in `SM_DB_PATH`, default `server/data/pg` | folder `SM_UPLOAD_DIR`, default `server/uploads` |
+| `DATABASE_URL` set | that PostgreSQL database | unchanged |
+| `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` set | unchanged | private Supabase Storage bucket `SUPABASE_BUCKET` (default `uploads`) |
+
+Tables are created on startup if they are missing. **Supabase:** use the *Session pooler* connection string for `DATABASE_URL`, create a private bucket named `uploads`, and keep the service role key secret (it is only ever used by this server). Row level security is switched on for every table, so Supabase's own public data API cannot read them; this server connects as the tables' owner.
+
+SQL is written with `?` placeholders through `getDb().prepare(sql).get/all/run(...)`, which are async (`src/db/index.js`); `tx(fn)` runs `fn` in one transaction.
 
 ## Demo data
 
