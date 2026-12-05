@@ -33,13 +33,6 @@ export default function WelcomeScreen() {
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" />
 
-      {/* Settings gear — top-right */}
-      <View style={styles.settingsRow}>
-        <TouchableOpacity style={styles.settingsBtn} activeOpacity={0.7}>
-          <MaterialCommunityIcons name="cog" size={20} color="#64768e" />
-        </TouchableOpacity>
-      </View>
-
       {/* TOP: logo + brand */}
       <View style={styles.top}>
         <Image
@@ -65,7 +58,7 @@ export default function WelcomeScreen() {
         </View>
       </View>
 
-      {/* BOTTOM: button + dots */}
+      {/* BOTTOM: button */}
       <View style={styles.bottom}>
         <TouchableOpacity
           style={styles.btn}
@@ -74,12 +67,6 @@ export default function WelcomeScreen() {
         >
           <Text style={styles.btnText}>Get Started  →</Text>
         </TouchableOpacity>
-
-        <View style={styles.dots}>
-          <View style={[styles.dot, styles.dotActive]} />
-          <View style={styles.dot} />
-          <View style={styles.dot} />
-        </View>
       </View>
     </SafeAreaView>
   );
@@ -92,24 +79,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
 
-  /* Settings row */
-  settingsRow: {
-    alignItems: 'flex-end',
-    paddingTop: 8,
-  },
-  settingsBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#f0f4f8',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
   /* Top section */
   top: {
     alignItems: 'center',
-    paddingTop: 16,
+    paddingTop: 64,
   },
   logo: {
     width: 130,
@@ -184,7 +157,6 @@ const styles = StyleSheet.create({
   bottom: {
     paddingBottom: 12,
     alignItems: 'center',
-    gap: 20,
   },
   btn: {
     width: '100%',
@@ -204,21 +176,5 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     letterSpacing: 0.2,
-  },
-  dots: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#d4e6f7',
-  },
-  dotActive: {
-    width: 22,
-    borderRadius: 4,
-    backgroundColor: '#F58220',
   },
 });
