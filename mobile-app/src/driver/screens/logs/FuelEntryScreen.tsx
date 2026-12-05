@@ -4,6 +4,7 @@ import { Alert, Text } from '../../components/T';
 import { colors, spacing } from '../../constants/theme';
 import { Button, ChipSelect, ErrorState, Input, Loader, Notice, Screen, confirmDialog } from '../../components/ui';
 import { SourceTag } from '../../components/SourceTag';
+import { CalendarPicker } from '../../components/CalendarPicker';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../api/endpoints';
@@ -103,7 +104,7 @@ export function FuelEntryScreen({ route, navigation }: MainScreen<'FuelEntry'>) 
         <Text style={{ color: colors.textMuted, marginBottom: spacing.md }}>{tx('Truck')}: {trucks[0].registrationNumber}</Text>
       ) : null}
 
-      <Input label="Date" required value={form.date} onChangeText={set('date')} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" error={errors.date} />
+      <CalendarPicker label="Date" required value={form.date} onChange={set('date')} maxDate={todayIso()} error={errors.date} />
       <Input label="Fuel quantity (litres)" required value={form.quantity} onChangeText={set('quantity')} placeholder="e.g. 120" keyboardType="decimal-pad" error={errors.quantity} />
       <Input label="Amount paid (₹)" required value={form.amount} onChangeText={set('amount')} placeholder="e.g. 11250" keyboardType="decimal-pad" error={errors.amount} />
       <Input label="Odometer reading (km)" required value={form.odometer} onChangeText={set('odometer')} placeholder="e.g. 40500" keyboardType="number-pad" error={errors.odometer} />

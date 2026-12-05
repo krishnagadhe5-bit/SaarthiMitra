@@ -4,6 +4,8 @@ import { Alert, Text } from '../../components/T';
 import { colors, spacing } from '../../constants/theme';
 import { AuthImage, Badge, Button, Card, ChipSelect, Input, Notice, Screen, SectionHeader } from '../../components/ui';
 import { StatePicker } from '../../components/StatePicker';
+import { CalendarPicker } from '../../components/CalendarPicker';
+import { todayIso } from '../../utils/dates';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../api/endpoints';
@@ -37,7 +39,7 @@ export function LicenceScreen() {
     if (!/^[A-Z0-9 -]{8,20}$/.test(num)) e.number = 'Enter a valid licence number (e.g. MH12 20110012345)';
     if (!f.type) e.type = 'Choose licence type';
     if (!f.issuingState.trim()) e.issuingState = 'Enter issuing state';
-    if (!isValidDate(f.expiryDate)) e.expiryDate = 'Use format YYYY-MM-DD';
+    if (!isValidDate(f.expiryDate)) e.expiryDate = 'Choose the expiry date';
     else if (f.expiryDate < new Date().toISOString().slice(0, 10)) e.expiryDate = 'This licence has expired';
     setErrors(e);
     return !Object.values(e).some(Boolean);
@@ -122,7 +124,7 @@ export function LicenceScreen() {
       <Input label="Driving licence number" required value={f.number} onChangeText={set('number')} autoCapitalize="characters" error={errors.number} />
       <ChipSelect label="Licence type" required options={LICENCE_TYPES} value={f.type} onChange={set('type')} error={errors.type} />
       <StatePicker label="Issuing state" required value={f.issuingState} onChange={set('issuingState')} error={errors.issuingState} />
-      <Input label="Expiry date" required value={f.expiryDate} onChangeText={set('expiryDate')} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" maxLength={10} error={errors.expiryDate} />
+      <CalendarPicker label="Expiry date" required value={f.expiryDate} onChange={set('expiryDate')} minDate={todayIso()} error={errors.expiryDate} />
       <Button title="Save details" variant="secondary" icon="content-save" loading={busy === 'save'} disabled={!!busy} onPress={saveDetails} />
 
       <SectionHeader title="Licence photos" />
