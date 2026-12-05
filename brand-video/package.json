@@ -1,0 +1,25 @@
+{
+  "name": "saarthimitra-brand-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SaarthiMitra Shot 11 cinematic brand reveal (Remotion)",
+  "scripts": {
+    "studio": "remotion studio",
+    "preview": "remotion render Shot11BrandReveal out/SaarthiMitra_Shot_11_Preview_540x960.mp4 --scale=0.5 --crf=28",
+    "render": "remotion render Shot11BrandReveal out/SaarthiMitra_Shot_11_Brand_Reveal.mp4",
+    "still": "remotion still Shot11BrandReveal out/still.png --frame=230",
+    "audio": "node scripts/generate-audio.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.548",
+    "@remotion/google-fonts": "4.0.548",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "typescript": "^7.0.2"
+  }
+}
