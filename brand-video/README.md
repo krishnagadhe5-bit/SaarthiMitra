@@ -6,7 +6,7 @@ location signal travels down the road to the mechanic (orange), who picks up
 his toolbox, walks over and fixes the truck. The headlights come back on, the
 driver says thank you, they shake hands, and that handshake becomes the
 official SaarthiMitra logo while the highway curves round them into the logo's
-ring. Then the brand name, the tagline **"Har Safar Mein, Ek Mitra."** and a
+ring. Then the brand name, the tagline **"Driving Safety, Delivering Trust"** and a
 ~3 s hold. No dialogue is needed to follow it.
 
 | Spec | Value |
@@ -125,8 +125,8 @@ Outputs go to `brand-video\out\`. The final file is
 | 7.1–8.2 s | Toolbox down, three wrench strokes on the grille, engine restarts and the headlights come on | `Wrench`, `Truck` |
 | 8.3–9.8 s | Driver bows with hand on heart; both step in and shake hands at the centre | `storyRig.tsx` (IK arms) |
 | 9.8–11.7 s | Truck, phone and toolbox fade away, camera pushes in on the handshake; bodies, heads and arms morph into the logo shapes (hands stay joined); the highway bends round them into the blue ring and the white background opens | `StoryScene.tsx` (`roadPath`), `storyRig.tsx` (flubber morph) |
-| 11.65 s | The vector morph hands over to the original logo file (pixel-exact) | `StoryScene.tsx` |
-| 11.9–12.6 s | "SaarthiMitra", then "Har Safar Mein, **Ek Mitra.**" | `BrandTypography`, `TaglineAnimation` |
+| 11.65 s | The vector morph hands over to the original logo file (pixel-exact), with a gentle settle, one thin blue and orange ripple and a single light sheen | `StoryScene.tsx` |
+| 11.9–12.6 s | "SaarthiMitra", then "Driving Safety, **Delivering Trust**" | `BrandTypography`, `TaglineAnimation` |
 | 12.6–15 s | Hold on the final frame | |
 
 Story files:
@@ -347,6 +347,6 @@ Story (v2) checks:
 
 - Full 1080×1920 render: 450 frames, 30 fps, H.264 yuv420p + AAC 48 kHz stereo, decodes with no errors.
 - Inspected keyframes across every beat (breakdown, phone request, signal, walk, repair, headlights, gratitude, handshake, morph, ring, name, tagline, hold).
-- On-screen text checked: "SaarthiMitra" and "Har Safar Mein, Ek Mitra."
+- On-screen text checked: "SaarthiMitra" and "Driving Safety, Delivering Trust"
 - Final logo is the original logo file, shown without filters or distortion.
 - Mix loudness ≈ −17 LUFS integrated, peaks ≈ −3 dBFS.

@@ -6,9 +6,9 @@
  */
 export const story = {
   durationSec: 15,
-  tagline: 'Har Safar Mein, Ek Mitra.',
+  tagline: 'Driving Safety, Delivering Trust',
   /** Words from this index are shown in logo orange ("Ek Mitra."). */
-  taglineAccentFromWord: 3,
+  taglineAccentFromWord: 2,
   outputFileName: 'SaarthiMitra_Shot_11_Brand_Story.mp4',
 
   t: {

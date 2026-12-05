@@ -204,11 +204,15 @@ const mechanic: Script = {
 // ---------------------------------------------------------------- road
 /** The highway, bent with curvature k around its bottom point; at k = 1/R it is the logo ring. */
 const roadPath = (mu: number) => {
+  // The highway curls into the ring: once off-screen trimming is done its
+  // length equals the ring's circumference, so the bend angle is exactly
+  // 2π·mu and the ends meet precisely at the logo ring when mu = 1.
   const k = mu / R;
-  const L = 6200 + (2 * Math.PI * R - 6200) * mu;
+  const r = k > 1e-6 ? 1 / k : Infinity;
+  const L = Math.max(2 * Math.PI * R, 6200 - (6200 - 2 * Math.PI * R) * Math.min(mu / 0.12, 1));
   const by = G + ROAD_W / 2 + (geo.ring.cy + R - (G + ROAD_W / 2)) * mu;
   const bx = geo.ring.cx;
-  const n = 220;
+  const n = 240;
   const pts: string[] = [];
   for (let i = 0; i <= n; i++) {
     const u = -L / 2 + (L * i) / n;
@@ -224,7 +228,8 @@ const roadPath = (mu: number) => {
     }
     pts.push(`${x.toFixed(2)},${y.toFixed(2)}`);
   }
-  return {d: `M${pts.join(' L')}`, width: ROAD_W + (geo.ring.outer - geo.ring.inner - ROAD_W) * mu};
+  const width = ROAD_W + (geo.ring.outer - geo.ring.inner - ROAD_W) * mu;
+  return {d: `M${pts.join(' L')}`, width, innerBottom: by - width / 2, cy: by - r, innerR: r - width / 2};
 };
 
 const mixHex = (a: string, b: string, t: number) => {
@@ -239,7 +244,11 @@ export const StoryScene: React.FC = () => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const cam = camAt(frame);
-  const world = `translate(${540 - cam.cx * cam.z} ${960 - cam.cy * cam.z}) scale(${cam.z})`;
+  // Final logo polish: a gentle settle as the ring closes (ripple + sheen below).
+  const settle =
+    1 +
+    0.035 * Math.sin(Math.PI * interpolate(frame, [T.roadBendEnd - 10, T.logoLock + 16], [0, 1], {...clamp, easing: inOut}));
+  const world = `translate(540 ${brand.layout.logoY}) scale(${settle}) translate(-540 ${-brand.layout.logoY}) translate(${540 - cam.cx * cam.z} ${960 - cam.cy * cam.z}) scale(${cam.z})`;
 
   // Truck: rolls in, sputters, stalls.
   // Cruising rumble, then irregular sputter jolts as the engine dies.
@@ -297,7 +306,13 @@ export const StoryScene: React.FC = () => {
   const roadColor = mixHex('#1A2232', brand.colors.logoBlue, ramp(frame, T.roadBendStart, T.roadBendEnd - 8));
   const backdrop = 1 - ramp(frame, T.cameraIn, T.morphStart + 10);
   // White background opens from the centre as the road closes into the ring.
-  const discR = interpolate(frame, [T.discStart, T.roadBendEnd + 2], [0, R], {...clamp, easing: out});
+  const discGrow = interpolate(frame, [T.discStart, T.roadBendEnd], [0, 1], {...clamp, easing: out});
+  // Concentric with the final ring, never past the road's inner edge below the hands.
+  const discR = Math.max(0, Math.min(geo.ring.inner + 2, road.innerBottom - geo.ring.cy)) * discGrow;
+  // As the curl tightens, a second disc fills the curling ring's own interior so
+  // no dark crescent shows between the white background and the ring.
+  const fill2 = interpolate(roadMu, [0.7, 0.95], [0, 1], {...clamp, easing: inOut});
+  const disc2R = fill2 > 0 ? (road.innerR + 2) * fill2 : 0;
   const lock = interpolate(frame, [T.logoLock, T.logoLock + 10], [0, 1], clamp);
   const groundShadow = 1 - ramp(frame, T.morphStart - 4, T.morphStart + 8);
 
@@ -312,8 +327,17 @@ export const StoryScene: React.FC = () => {
     return <polygon points={`-4200,${G} ${p.join(' ')} 5200,${G}`} transform={`translate(${ox} 0)`} fill={color} />;
   };
 
-  const lockedLeft = 540 - LOGO_PX / 2;
-  const lockedTop = brand.layout.logoY - LOGO_PX / 2;
+  const ripple = (delay: number, color: string, width: number) => {
+    const t = interpolate(frame, [T.logoLock + delay, T.logoLock + delay + 30], [0, 1], clamp);
+    if (t <= 0 || t >= 1) return null;
+    const rr = LOGO_PX / 2 + 6 + out(t) * 150;
+    return <circle cx={540} cy={brand.layout.logoY} r={rr} fill="none" stroke={color} strokeWidth={width * (1 - t)} opacity={0.55 * (1 - t)} />;
+  };
+  const sheenT = interpolate(frame, [T.logoLock + 4, T.logoLock + 32], [0, 1], {...clamp, easing: inOut});
+  const sheenOn = sheenT > 0 && sheenT < 1;
+  const logoPx = LOGO_PX * settle;
+  const lockedLeft = 540 - logoPx / 2;
+  const lockedTop = brand.layout.logoY - logoPx / 2;
 
   return (
     <AbsoluteFill style={{backgroundColor: brand.colors.navy}}>
@@ -354,6 +378,7 @@ export const StoryScene: React.FC = () => {
           />
           {/* white logo background opens behind the handshake */}
           {discR > 0 ? <circle cx={geo.ring.cx} cy={geo.ring.cy} r={discR} fill="#FFFFFF" /> : null}
+          {disc2R > 0 ? <circle cx={geo.ring.cx} cy={road.cy} r={disc2R} fill="#FFFFFF" /> : null}
 
           <Truck s={truck} />
           <Toolbox x={tb.x} y={tb.y} tilt={tilt} opacity={tbOpacity} />
@@ -372,9 +397,38 @@ export const StoryScene: React.FC = () => {
           ) : null}
         </g>
       </svg>
-      {lock > 0 ? (
-        <Img src={staticFile(brand.logo.src)} style={{position: 'absolute', left: lockedLeft, top: lockedTop, width: LOGO_PX, height: LOGO_PX, opacity: lock}} />
+      {/* always mounted (invisible until the lock) so it is decoded long before it appears */}
+      <Img src={staticFile(brand.logo.src)} style={{position: 'absolute', left: lockedLeft, top: lockedTop, width: logoPx, height: logoPx, opacity: lock}} />
+      {sheenOn ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: lockedLeft,
+            top: lockedTop,
+            width: logoPx,
+            height: logoPx,
+            borderRadius: '50%',
+            overflow: 'hidden',
+            pointerEvents: 'none',
+          }}
+        >
+          <div
+            style={{
+              position: 'absolute',
+              top: -LOGO_PX * 0.5,
+              left: interpolate(sheenT, [0, 1], [-LOGO_PX * 0.9, LOGO_PX * 1.3]),
+              width: LOGO_PX * 0.45,
+              height: LOGO_PX * 2,
+              transform: 'rotate(22deg)',
+              background: 'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.32) 50%, rgba(255,255,255,0) 100%)',
+            }}
+          />
+        </div>
       ) : null}
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{position: 'absolute', inset: 0, pointerEvents: 'none'}}>
+        {ripple(0, brand.colors.logoBlue, 6)}
+        {ripple(6, brand.colors.logoOrange, 4)}
+      </svg>
     </AbsoluteFill>
   );
 };
