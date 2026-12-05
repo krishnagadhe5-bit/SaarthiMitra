@@ -21,16 +21,18 @@ Requires Node.js 22.13+ (tested on 24).
 cd server && npm install
 cd ../web && npm install
 
-# 2. Create accounts
+# 2. Create your login (the password is printed once). The database starts empty: no demo data.
 cd ../server
-npm run seed:demo                     # demo data + one demo staff account per role (password printed once)
-#   or, for a real account with no demo data:
 npm run create-admin -- --email you@company.com --name "Your Name" --role super_admin
+#   Optional, only to try the console with fake records (remove them again with: npm run clear:demo):
+#   npm run seed:demo
 
 # 3. Start (two terminals)
 cd server && npm run dev              # API on http://127.0.0.1:4000
 cd web && npm run dev                 # UI on http://localhost:5174 (proxies /api to the server)
 ```
+
+The database (`server/data/`) and uploaded files (`server/uploads/`) are not part of the repository. A fresh clone or zip therefore has no drivers, mechanics or requests until the mobile app sends some to it. To carry real data to another computer, copy those two folders.
 
 Run the API tests with `cd server && npm test`.
 
