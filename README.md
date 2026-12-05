@@ -6,7 +6,7 @@ Road-side help for truck drivers and mechanics.
 |---|---|---|
 | `mobile-app/` | One mobile app: welcome page, then Truck Driver or Mechanic | `cd mobile-app && npm install && npx expo start` |
 | `admin-dashboard/` | Admin console for the team (web app with its own server) | see `admin-dashboard/README.md` |
-| `brand-video/` | Remotion project for the ad's Shot 11 brand reveal (8 s, 1080×1920) | see `brand-video/README.md` |
+| `brand-video/` | Remotion project for the ad's Shot 11 brand story (15 s, 1080×1920; 8 s reveal kept as backup) | see `brand-video/README.md` |
 
 In the mobile app the welcome page opens first. The user picks **Truck Driver** or **Mechanics** and goes to that dashboard. The admin dashboard is for staff only, so it is not on the welcome page. It runs in a browser on its own.
 

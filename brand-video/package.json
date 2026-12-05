@@ -5,9 +5,11 @@
   "description": "SaarthiMitra Shot 11 cinematic brand reveal (Remotion)",
   "scripts": {
     "studio": "remotion studio",
-    "preview": "remotion render Shot11BrandReveal out/SaarthiMitra_Shot_11_Preview_540x960.mp4 --scale=0.5 --crf=28",
-    "render": "remotion render Shot11BrandReveal out/SaarthiMitra_Shot_11_Brand_Reveal.mp4",
-    "still": "remotion still Shot11BrandReveal out/still.png --frame=230",
+    "preview": "remotion render Shot11BrandStory out/SaarthiMitra_Shot_11_Story_Preview_540x960.mp4 --scale=0.5 --crf=28",
+    "render": "remotion render Shot11BrandStory out/SaarthiMitra_Shot_11_Brand_Story.mp4",
+    "still": "remotion still Shot11BrandStory out/still.png --frame=420",
+    "preview:backup": "remotion render Shot11BrandReveal out/SaarthiMitra_Shot_11_Preview_540x960.mp4 --scale=0.5 --crf=28",
+    "render:backup": "remotion render Shot11BrandReveal out/SaarthiMitra_Shot_11_Brand_Reveal.mp4",
     "audio": "node scripts/generate-audio.mjs",
     "typecheck": "tsc --noEmit"
   },

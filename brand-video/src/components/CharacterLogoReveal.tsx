@@ -24,7 +24,7 @@ const S = geo.size; // 1024
 const LOGO_PX = brand.logo.size;
 const K = LOGO_PX / S; // logo units -> screen px
 
-type CharacterDef = {
+export type CharacterDef = {
   id: 'blue' | 'orange';
   /** +1 faces/walks right, -1 faces/walks left. */
   dir: 1 | -1;
@@ -40,7 +40,7 @@ type CharacterDef = {
   enterOffset: number;
 };
 
-const BLUE: CharacterDef = {
+export const BLUE: CharacterDef = {
   id: 'blue',
   dir: 1,
   color: brand.colors.logoBlue,
@@ -53,7 +53,7 @@ const BLUE: CharacterDef = {
   enterOffset: -1250,
 };
 
-const ORANGE: CharacterDef = {
+export const ORANGE: CharacterDef = {
   id: 'orange',
   dir: -1,
   color: brand.colors.logoOrange,
@@ -66,7 +66,7 @@ const ORANGE: CharacterDef = {
   enterOffset: 1250,
 };
 
-const RIG = {
+export const RIG = {
   thigh: 170,
   shin: 160,
   legWidth: 66,
@@ -79,7 +79,7 @@ const RIG = {
 
 // ---- shape morph interpolators (built once) ----
 const torsoPoly = (c: CharacterDef) => roundedRect(c.torso[0], c.torso[1], c.torso[2], c.torso[3], 78, 46, 12);
-const MORPH = {
+export const MORPH = {
   blueBody: flubber(torsoPoly(BLUE), geo.blue.body, {maxSegmentLength: 4, string: true}),
   orangeBody: flubber(torsoPoly(ORANGE), geo.orange.body, {maxSegmentLength: 4, string: true}),
   blueHand: flubber(circlePoly(BLUE.handTarget.x, BLUE.handTarget.y, RIG.handRadius), geo.blue.hand!, {
@@ -88,7 +88,7 @@ const MORPH = {
   }),
 };
 
-const darker = (hex: string, amount: number) => {
+export const darker = (hex: string, amount: number) => {
   const n = parseInt(hex.slice(1), 16);
   const mix = (c: number, t: number) => Math.round(c * (1 - amount) + t * amount);
   const r = mix((n >> 16) & 255, 11);
@@ -235,7 +235,7 @@ const Character: React.FC<{pose: Pose; frame: number}> = ({pose, frame}) => {
 };
 
 /** Two half-circle arcs that draw the blue border upwards from the bottom. */
-const Ring: React.FC<{progress: number}> = ({progress}) => {
+export const Ring: React.FC<{progress: number}> = ({progress}) => {
   if (progress <= 0) return null;
   const {cx, cy, inner, outer} = geo.ring;
   const r = (inner + outer) / 2;

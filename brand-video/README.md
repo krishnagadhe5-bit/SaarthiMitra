@@ -1,17 +1,26 @@
-# SaarthiMitra – Shot 11 Brand Reveal (Remotion)
+# SaarthiMitra – Shot 11 Brand Story (Remotion)
 
-The final 8-second shot of the SaarthiMitra commercial: a dark highway, orange
-the two people from the official logo walking in from opposite sides, meeting
-in the centre and shaking hands, then transforming into the official logo,
-followed by the brand name, the tagline **"Driving Safety, Delivering Trust"**
-and **COMING SOON**.
+**Main shot (v2): "From Breakdown to Brotherhood", 15 seconds.** A truck breaks
+down on a dark highway, the driver (blue) asks for help on his phone, a
+location signal travels down the road to the mechanic (orange), who picks up
+his toolbox, walks over and fixes the truck. The headlights come back on, the
+driver says thank you, they shake hands, and that handshake becomes the
+official SaarthiMitra logo while the highway curves round them into the logo's
+ring. Then the brand name, the tagline **"Har Safar Mein, Ek Mitra."** and a
+~3 s hold. No dialogue is needed to follow it.
 
 | Spec | Value |
 |---|---|
 | Resolution | 1080 × 1920 (9:16) |
-| Frame rate / length | 30 fps, 8 s, 240 frames |
+| Frame rate / length | 30 fps, 15 s, 450 frames |
 | Output | MP4, H.264 video + AAC audio |
-| File name | `out/SaarthiMitra_Shot_11_Brand_Reveal.mp4` |
+| File name | `out/SaarthiMitra_Shot_11_Brand_Story.mp4` |
+| Composition | `Shot11BrandStory` (plus `Shot11BrandStory-SafeZones`) |
+
+**Backup (v1):** the earlier 8-second character-to-logo reveal is kept untouched
+as the `Shot11BrandReveal` composition (`npm run render:backup`,
+output `out/SaarthiMitra_Shot_11_Brand_Reveal.mp4`). The sections further down
+titled *Storyboard*, *Changing … timing* describe that v1 shot.
 
 Everything is drawn with code (React + SVG) and all sound is synthesized by a
 script in this folder, so there are no stock assets, no paid APIs and no
@@ -82,21 +91,75 @@ Scrub the timeline, or press Space to play. Props (`showSafeZones`,
 ## 4. Render
 
 ```powershell
-# Low-resolution preview (540 x 960) – fast, for review
+# Low-resolution preview (540 x 960) of the 15 s story – fast, for review
 npm run preview
 
-# Final 1080 x 1920 H.264/AAC master
+# Final 1080 x 1920 H.264/AAC master of the 15 s story
 npm run render
 
-# Single frame as PNG (frame 230, the end card) for checking sharpness
+# Single frame as PNG (frame 420, the final hold) for checking sharpness
 npm run still
+
+# Backup: the earlier 8 s character reveal
+npm run preview:backup
+npm run render:backup
 
 # Type check
 npm run typecheck
 ```
 
 Outputs go to `brand-video\out\`. The final file is
-`out\SaarthiMitra_Shot_11_Brand_Reveal.mp4`.
+`out\SaarthiMitra_Shot_11_Brand_Story.mp4` (backup:
+`out\SaarthiMitra_Shot_11_Brand_Reveal.mp4`).
+
+---
+
+## The 15-second story (v2) and where it lives
+
+| Time | Beat | Where |
+|---|---|---|
+| 0–1.8 s | Truck cruises along the night highway, engine sputters, truck coasts to a stop, hazard lights blink | `src/story/Truck.tsx`, `StoryScene.tsx` |
+| 2.0–3.0 s | Door opens, driver (blue) steps down, looks worried (head drops, hand to head) | `StoryScene.tsx` (`driver` script) |
+| 3.2–4.5 s | Driver raises his phone and taps; a dashed orange location signal runs along the road to the mechanic; request bubble pops up | `src/story/Props.tsx` (`Phone`, `Signal`, `RequestBubble`) |
+| 4.5–6.9 s | Mechanic (orange) bends, picks up the toolbox and walks in from the right with a natural walk cycle | `StoryScene.tsx` (`mechanic` script), `storyRig.tsx` |
+| 7.1–8.2 s | Toolbox down, three wrench strokes on the grille, engine restarts and the headlights come on | `Wrench`, `Truck` |
+| 8.3–9.8 s | Driver bows with hand on heart; both step in and shake hands at the centre | `storyRig.tsx` (IK arms) |
+| 9.8–11.7 s | Truck, phone and toolbox fade away, camera pushes in on the handshake; bodies, heads and arms morph into the logo shapes (hands stay joined); the highway bends round them into the blue ring and the white background opens | `StoryScene.tsx` (`roadPath`), `storyRig.tsx` (flubber morph) |
+| 11.65 s | The vector morph hands over to the original logo file (pixel-exact) | `StoryScene.tsx` |
+| 11.9–12.6 s | "SaarthiMitra", then "Har Safar Mein, **Ek Mitra.**" | `BrandTypography`, `TaglineAnimation` |
+| 12.6–15 s | Hold on the final frame | |
+
+Story files:
+
+```
+src/story/
+├─ story.config.ts   ★ story copy, beat times (seconds), world layout, audio files and volumes
+├─ tracks.ts         beat→frame table and keyframe helpers
+├─ storyRig.tsx      the two characters (walk cycle, bend, IK arms, morph into the logo)
+├─ Truck.tsx         side-view truck (door, hazards, headlights, wheels)
+├─ Props.tsx         phone, pulse, location signal, request bubble, toolbox, wrench
+├─ StoryScene.tsx    camera, road→ring, all beats
+└─ StoryAudio.tsx    music bed + sound effects placed on the beats
+src/compositions/Shot11BrandStory.tsx   the 15 s composition
+```
+
+**Retiming:** change the numbers in `story.config.ts → t` (seconds). Animation
+and sound effects follow the beats automatically.
+
+**Sound (all synthesized by `npm run audio`, files in `public\audio\sfx\story\`
+and `public\audio\music\story-music.wav`):** diesel engine running, sputtering
+and stalling; hazard ticks; door thuds; phone tap and send; soft two-note
+notification; toolbox set down; three wrench clanks with ratchet clicks; starter
+motor and engine catching as the headlights come on; whoosh, soft low impact
+and shimmer for the logo reveal. The music starts dark and sparse, warms when
+help is on the way, turns hopeful when the lights come on, and resolves on the
+logo. Volumes are in `story.config.ts → audio.volumes` and per cue in
+`StoryAudio.tsx`.
+
+**Hindi narration:** the story is told without dialogue, so narration is off
+(`story.config.ts → audio.narration.enabled: false`). To add a voice-over,
+put the recording at `public\audio\narration\narration_hi.wav`, set
+`enabled: true` and `startSec` (11.9 starts on the brand name).
 
 ---
 
@@ -279,3 +342,11 @@ so an internet connection is needed the first time.
   *SafeZones* composition).
 - No overlapping elements: the logo finishes moving up before the name starts.
 - Integrated loudness of the mix ≈ −16 LUFS (placeholder narration is silent).
+
+Story (v2) checks:
+
+- Full 1080×1920 render: 450 frames, 30 fps, H.264 yuv420p + AAC 48 kHz stereo, decodes with no errors.
+- Inspected keyframes across every beat (breakdown, phone request, signal, walk, repair, headlights, gratitude, handshake, morph, ring, name, tagline, hold).
+- On-screen text checked: "SaarthiMitra" and "Har Safar Mein, Ek Mitra."
+- Final logo is the original logo file, shown without filters or distortion.
+- Mix loudness ≈ −17 LUFS integrated, peaks ≈ −3 dBFS.
