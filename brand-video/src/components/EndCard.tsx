@@ -67,6 +67,7 @@ export const EndCard: React.FC<Props> = ({
         </div>
         <div style={{width: 90 * lines, height: 2, background: `linear-gradient(270deg, transparent, ${c.logoOrange})`}} />
       </div>
+      {disclosure ? (
       <div
         style={{
           position: 'absolute',
@@ -84,6 +85,7 @@ export const EndCard: React.FC<Props> = ({
       >
         {disclosure}
       </div>
+      ) : null}
     </AbsoluteFill>
   );
 };

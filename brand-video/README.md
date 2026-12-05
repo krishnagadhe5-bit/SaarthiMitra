@@ -2,7 +2,7 @@
 
 The final 8-second shot of the SaarthiMitra commercial: a dark highway, orange
 light trails that converge on the official logo, the brand name with a light
-sweep, the tagline, **COMING SOON** and the disclosure line.
+sweep, the tagline **"Driving Safety, Delivering Trust"** and **COMING SOON**.
 
 | Spec | Value |
 |---|---|
@@ -103,9 +103,9 @@ Outputs go to `brand-video\out\`. The final file is
 | Time | What happens | Component |
 |---|---|---|
 | 0–2 s | Night highway, perspective lane markings, drifting dust, orange light trails heading to the centre | `HighwayBackground`, `CinematicParticles`, `LightTrails` |
-| 2–4 s | Trails converge, short flash + one shock ring + bass impact, logo springs in, then glides up | `LogoReveal` |
+| 2–4 s | Trails converge, short flash + one shock ring + bass impact, a burst of blue and orange particles (the logo's colours), logo springs in, then glides up | `LogoReveal`, `LogoParticleBurst` |
 | 4–6 s | "SaarthiMitra" letters rise from blur while tracking tightens, orange light sweep, thin orange rule | `BrandTypography` |
-| 6–8 s | Tagline word by word, COMING SOON, disclosure, ~1 s hold | `TaglineAnimation`, `EndCard` |
+| 6–8 s | Tagline word by word, COMING SOON, ~1 s hold | `TaglineAnimation`, `EndCard` |
 | whole | Music bed, whooshes, impact, shimmer, Hindi narration | `AudioMix` |
 
 ```
@@ -181,10 +181,12 @@ Narration line: **"सारथी मित्र... हर सफर में
 Everything is in `src\brand\brand.config.ts`:
 
 - `colors.logoBlue` / `colors.logoOrange` – sampled from the official logo and
-  used for brand text accents (COMING SOON, tagline accent, rule).
+  used for brand text accents (COMING SOON, tagline accent, rule) and for the
+  dust particles and the particle burst at the logo reveal.
 - `colors.orange` – light trails and glow. `colors.navy` – background.
   `colors.steel` – road markings and disclosure text. `colors.white` – brand name.
-- `tagline`, `comingSoon`, `disclosure` – on-screen copy.
+- `tagline`, `taglineAccentFromWord`, `comingSoon` – on-screen copy ("Delivering Trust" is shown in logo orange).
+- `disclosure` – optional small line under COMING SOON; it is empty (hidden) now. Put text in it to show it again.
 - `fonts` – font names for reference; actual loading is in `src\brand\fonts.ts`
   (swap the `@remotion/google-fonts/<Font>` import to change a font).
 - `timing` – when each beat starts (seconds). Light trails, SFX and

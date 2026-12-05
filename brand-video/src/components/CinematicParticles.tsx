@@ -15,8 +15,8 @@ const PARTICLES = new Array(COUNT).fill(0).map((_, i) => {
     x: (r('x') - 0.5) * 9,
     h: r('h') * 4.2 - 0.6,
     z0: r('z') * DEPTH,
-    size: 0.006 + r('s') * 0.014, // world size
-    warm: r('w') > 0.55,
+    size: 0.008 + r('s') * 0.016, // world size
+    warm: r('w') > 0.5, // half orange, half blue (official logo colours)
     alpha: 0.25 + r('a') * 0.5,
     parallax: 0.35 + r('p') * 0.4, // airborne dust moves slower than the road
   };
@@ -39,12 +39,14 @@ export const CinematicParticles: React.FC<{opacity?: number}> = ({opacity = 1}) 
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
         <defs>
           <radialGradient id="mote">
-            <stop offset="0" stopColor="#fff" stopOpacity={1} />
-            <stop offset="1" stopColor="#fff" stopOpacity={0} />
+            <stop offset="0" stopColor="#CFE9FF" stopOpacity={1} />
+            <stop offset="0.5" stopColor={c.logoBlue} stopOpacity={0.9} />
+            <stop offset="1" stopColor={c.logoBlue} stopOpacity={0} />
           </radialGradient>
           <radialGradient id="moteWarm">
-            <stop offset="0" stopColor="#FFC48A" stopOpacity={1} />
-            <stop offset="1" stopColor={c.orange} stopOpacity={0} />
+            <stop offset="0" stopColor="#FFE2B8" stopOpacity={1} />
+            <stop offset="0.5" stopColor={c.logoOrange} stopOpacity={0.9} />
+            <stop offset="1" stopColor={c.logoOrange} stopOpacity={0} />
           </radialGradient>
         </defs>
         {PARTICLES.map((p, i) => {

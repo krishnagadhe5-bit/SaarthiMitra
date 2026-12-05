@@ -8,12 +8,18 @@
 
 export const brand = {
   name: 'SaarthiMitra',
-  /** Official tagline (on screen, English). */
-  tagline: 'Where tyre dies, help will rise.',
+  /** Tagline shown on the end card. */
+  tagline: 'Driving Safety, Delivering Trust',
+  /** Index of the first word shown in logo orange (here: "Delivering Trust"). */
+  taglineAccentFromWord: 2,
   comingSoon: 'COMING SOON',
-  disclosure: 'Concept Film — Service Under Development',
+  /** Optional small disclosure line under COMING SOON. Leave empty ('') to hide it. */
+  disclosure: '',
 
   /** Hindi narration line (kept here for reference / subtitles; audio file below). */
+  /** Campaign line (not shown on screen in Shot 11). */
+  campaignLine: 'Where tyre dies, help will rise.',
+
   narrationText: 'सारथी मित्र... हर सफर में साथ निभाने का एक नया संकल्प।',
 
   logo: {
