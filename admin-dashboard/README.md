@@ -38,6 +38,29 @@ Run the API tests with `cd server && npm test`.
 
 **Production:** run `cd web && npm run build`, then `cd server && NODE_ENV=production npm start`. The server then serves `web/dist` itself. Put it behind HTTPS and set `SM_TRUST_PROXY` if a reverse proxy is in front.
 
+### Deploying (for example on Render)
+
+One Node web service runs everything: the API, the mobile app API and the built console.
+
+| Setting | Value |
+|---|---|
+| Root directory | `admin-dashboard` |
+| Build command | `cd web && npm ci --include=dev && npm run build && cd ../server && npm ci` |
+| Start command | `cd server && npm start` |
+| Health check path | `/api/health` |
+
+| Environment variable | Value | Why |
+|---|---|---|
+| `NODE_VERSION` | `24` | `node:sqlite` needs Node 22.13 or newer |
+| `NODE_ENV` | `production` | secure cookies; no reset links in logs |
+| `HOST` | `0.0.0.0` | listen on the host's network interface |
+| `SM_TRUST_PROXY` | `1` | the host's HTTPS proxy is in front |
+| `SM_DB_PATH` | `/var/data/admin.db` | database on the persistent disk |
+| `SM_UPLOAD_DIR` | `/var/data/uploads` | uploaded photos and documents on the persistent disk |
+| `SM_ADMIN_EMAIL`, `SM_ADMIN_PASSWORD`, `SM_ADMIN_NAME` | your first login | creates that Super Admin on startup if it does not exist; an existing account is never changed |
+
+`PORT` is set by the host. Mount a persistent disk at `/var/data`: without one, the database and uploads are lost on every restart or redeploy.
+
 ## Demo data
 
 `npm run seed:demo` generates sample customers, mechanics, requests, reviews, support tickets, simulated mechanic positions, AI assistant conversation summaries and five knowledge-base articles. **It never generates payments, refunds or settlements.** Finance records only exist when staff record them. A payment recorded against a demo request is itself marked demo and is removed by `--reset`.
