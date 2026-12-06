@@ -1,13 +1,32 @@
-import {loadFont as loadPoppins} from '@remotion/google-fonts/Poppins';
-import {loadFont as loadInter} from '@remotion/google-fonts/Inter';
+import {continueRender, delayRender, staticFile} from 'remotion';
 
-// Only the weights we actually use are downloaded. Remotion waits for them
-// before rendering each frame, so Studio and the MP4 always match.
-export const {fontFamily: displayFont} = loadPoppins('normal', {
-  weights: ['500', '600'],
-  subsets: ['latin'],
-});
-export const {fontFamily: bodyFont} = loadInter('normal', {
-  weights: ['400', '500', '600'],
-  subsets: ['latin'],
-});
+/**
+ * Poppins and Inter (SIL Open Font License, from Google Fonts), bundled in
+ * public/fonts so renders work offline and never depend on a font CDN.
+ */
+export const displayFont = 'Poppins';
+export const bodyFont = 'Inter';
+
+const faces: [string, string, string][] = [
+  ['Poppins', '500', 'fonts/Poppins-500.woff2'],
+  ['Poppins', '600', 'fonts/Poppins-600.woff2'],
+  ['PoppinsDeva', '600', 'fonts/Poppins-600-devanagari.woff2'],
+  ['Inter', '400', 'fonts/Inter-400.woff2'],
+  ['Inter', '500', 'fonts/Inter-500.woff2'],
+  ['Inter', '600', 'fonts/Inter-600.woff2'],
+];
+
+if (typeof document !== 'undefined') {
+  const handle = delayRender('Loading local brand fonts');
+  Promise.all(
+    faces.map(([family, weight, file]) => {
+      const face = new FontFace(family, `url(${staticFile(file)}) format('woff2')`, {weight, style: 'normal'});
+      return face.load().then((f) => document.fonts.add(f));
+    }),
+  )
+    .then(() => continueRender(handle))
+    .catch((err) => {
+      console.error(err);
+      continueRender(handle);
+    });
+}
