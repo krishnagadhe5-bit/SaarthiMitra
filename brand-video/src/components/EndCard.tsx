@@ -9,6 +9,8 @@ type Props = {
   disclosure?: string;
   comingSoonStart?: number;
   disclosureStart?: number;
+  disclosureSize?: number;
+  disclosureColor?: string;
 };
 
 /**
@@ -20,6 +22,8 @@ export const EndCard: React.FC<Props> = ({
   disclosure = brand.disclosure,
   comingSoonStart = cue.comingSoonStart,
   disclosureStart = cue.disclosureStart,
+  disclosureSize = 32,
+  disclosureColor,
 }) => {
   const frame = useCurrentFrame();
   const c = brand.colors;
@@ -76,9 +80,9 @@ export const EndCard: React.FC<Props> = ({
           right: brand.layout.safe.side,
           textAlign: 'center',
           fontWeight: 400,
-          fontSize: 32,
+          fontSize: disclosureSize,
           lineHeight: 1.2,
-          color: c.steel,
+          color: disclosureColor ?? c.steel,
           opacity: ds,
           transform: `translateY(${(1 - ds) * 10}px)`,
         }}

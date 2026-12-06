@@ -1,0 +1,463 @@
+{
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "duration": 69.25,
+  "durationInFrames": 2078,
+  "shots": [
+    {
+      "id": "01",
+      "beat": "01",
+      "title": "Truck travelling at night",
+      "src": "reel/video/shot01.mp4",
+      "audio": "reel/audio/source/shot01.wav",
+      "srcIn": 0.0,
+      "start": 0.0,
+      "dur": 4.8
+    },
+    {
+      "id": "02",
+      "beat": "02",
+      "title": "Tyre breakdown",
+      "src": "reel/video/shot02.mp4",
+      "audio": "reel/audio/source/shot02.wav",
+      "srcIn": 0.8,
+      "start": 4.8,
+      "dur": 2.8
+    },
+    {
+      "id": "03",
+      "beat": "03",
+      "title": "Stranded truck",
+      "src": "reel/video/shot03.mp4",
+      "audio": "reel/audio/source/shot03.wav",
+      "srcIn": 0.2,
+      "start": 7.6,
+      "dur": 4.9
+    },
+    {
+      "id": "04",
+      "beat": "04",
+      "title": "Driver inspecting the damaged tyre",
+      "src": "reel/video/shot04.mp4",
+      "audio": "reel/audio/source/shot04.wav",
+      "srcIn": 0.0,
+      "start": 12.5,
+      "dur": 6.4
+    },
+    {
+      "id": "05",
+      "beat": "05",
+      "title": "Driver phones for help (original dialogue)",
+      "src": "reel/video/shot05.mp4",
+      "audio": "reel/audio/source/shot05.wav",
+      "srcIn": 0.05,
+      "start": 18.9,
+      "dur": 5.75
+    },
+    {
+      "id": "06",
+      "beat": "06",
+      "title": "Mechanic receives the request",
+      "src": "reel/video/shot06.mp4",
+      "audio": "reel/audio/source/shot06.wav",
+      "srcIn": 1.0,
+      "start": 24.65,
+      "dur": 4.6
+    },
+    {
+      "id": "07",
+      "beat": "07",
+      "title": "Mechanic lifts his toolbox",
+      "src": "reel/video/shot07.mp4",
+      "audio": "reel/audio/source/shot07.wav",
+      "srcIn": 0.6,
+      "start": 29.25,
+      "dur": 4.4
+    },
+    {
+      "id": "08",
+      "beat": "08A",
+      "title": "Mechanic arrives on motorcycle",
+      "src": "reel/video/shot08.mp4",
+      "audio": "reel/audio/source/shot08.wav",
+      "srcIn": 0.0,
+      "start": 33.65,
+      "dur": 4.6
+    },
+    {
+      "id": "09",
+      "beat": "08B",
+      "title": "Mechanic reassures the driver (original dialogue)",
+      "src": "reel/video/shot09.mp4",
+      "audio": "reel/audio/source/shot09.wav",
+      "srcIn": 0.0,
+      "start": 38.25,
+      "dur": 5.2
+    },
+    {
+      "id": "10",
+      "beat": "09",
+      "title": "Mechanic repairs the tyre",
+      "src": "reel/video/shot10.mp4",
+      "audio": "reel/audio/source/shot10.wav",
+      "srcIn": 0.4,
+      "start": 43.45,
+      "dur": 5.2
+    },
+    {
+      "id": "11",
+      "beat": "10A",
+      "title": "Repair done, thanks (original dialogue)",
+      "src": "reel/video/shot11.mp4",
+      "audio": "reel/audio/source/shot11.wav",
+      "srcIn": 0.0,
+      "start": 48.65,
+      "dur": 5.6
+    },
+    {
+      "id": "12",
+      "beat": "10B",
+      "title": "Journey resumes",
+      "src": "reel/video/shot12.mp4",
+      "audio": "reel/audio/source/shot12.wav",
+      "srcIn": 0.0,
+      "start": 54.25,
+      "dur": 5.2
+    }
+  ],
+  "brand": {
+    "beat": "11",
+    "title": "SaarthiMitra brand reveal",
+    "overlap": 0.8,
+    "skip": 0.5,
+    "dur": 10.6,
+    "start": 58.65,
+    "endCard": {
+      "comingSoon": 8.6,
+      "disclosure": 8.9
+    }
+  },
+  "narration": [
+    {
+      "id": "N01",
+      "shot": "01",
+      "start": 0.55,
+      "dur": 3.7,
+      "file": "reel/audio/narration/N01.wav",
+      "placeholder": true,
+      "hi": "सफर कितना भी लंबा हो, मुश्किलें कभी बताकर नहीं आतीं।",
+      "en": "No matter how long the journey, trouble never comes with a warning."
+    },
+    {
+      "id": "N03",
+      "shot": "03",
+      "start": 7.95,
+      "dur": 4.4,
+      "file": "reel/audio/narration/N03.wav",
+      "placeholder": true,
+      "hi": "सुनसान रास्ता... बंद पड़ी गाड़ी... और मदद का कोई पता नहीं।",
+      "en": "A deserted road... a broken-down truck... and no help in sight."
+    },
+    {
+      "id": "N04",
+      "shot": "04",
+      "start": 12.75,
+      "dur": 5.9,
+      "file": "reel/audio/narration/N04.wav",
+      "placeholder": true,
+      "hi": "जब बीच रास्ते में गाड़ी खराब हो जाए, तो सबसे बड़ा सवाल होता है... अब मदद कहाँ मिलेगी?",
+      "en": "When your vehicle breaks down midway, the biggest question is... where will you find help?"
+    },
+    {
+      "id": "N06",
+      "shot": "06",
+      "start": 25.35,
+      "dur": 3.7,
+      "file": "reel/audio/narration/N06.wav",
+      "placeholder": true,
+      "hi": "इसी परेशानी का समाधान लेकर आ रहा है... सारथी मित्र।",
+      "en": "SaarthiMitra is being built to solve this very problem."
+    },
+    {
+      "id": "N07",
+      "shot": "07",
+      "start": 29.55,
+      "dur": 3.8,
+      "file": "reel/audio/narration/N07.wav",
+      "placeholder": true,
+      "hi": "हमारा उद्देश्य है, हर ड्राइवर को सही मैकेनिक से जोड़ना।",
+      "en": "Our mission is to connect every driver with the right mechanic."
+    },
+    {
+      "id": "N09",
+      "shot": "10",
+      "start": 43.9,
+      "dur": 4.3,
+      "file": "reel/audio/narration/N09.wav",
+      "placeholder": true,
+      "hi": "क्योंकि हर रुका हुआ पहिया, किसी की रुकी हुई रोज़ी-रोटी है।",
+      "en": "Because every stopped wheel means someone's livelihood is on hold."
+    },
+    {
+      "id": "N10B",
+      "shot": "12",
+      "start": 54.75,
+      "dur": 3.7,
+      "file": "reel/audio/narration/N10B.wav",
+      "placeholder": true,
+      "hi": "सफर आपका है... साथ निभाने का संकल्प हमारा।",
+      "en": "It's your journey. Our commitment is to stand by you."
+    },
+    {
+      "id": "N11",
+      "shot": "BRAND",
+      "start": 62.35,
+      "dur": 4.3,
+      "file": "reel/audio/narration/N11.wav",
+      "placeholder": true,
+      "hi": "सारथी मित्र... हर सफर में साथ निभाने का एक नया संकल्प।",
+      "en": "SaarthiMitra — a new commitment to stand by you on every journey."
+    }
+  ],
+  "dialogue": [
+    {
+      "id": "D05a",
+      "shot": "05",
+      "speaker": "driver",
+      "start": 19.13,
+      "end": 21.83,
+      "hi": "भाई, गाड़ी का टायर पंचर हो गया है।",
+      "en": "Brother, my truck has a flat tyre."
+    },
+    {
+      "id": "D05b",
+      "shot": "05",
+      "speaker": "driver",
+      "start": 22.81,
+      "end": 24.31,
+      "hi": "आसपास कोई मैकेनिक मिलेगा क्या?",
+      "en": "Is there a mechanic nearby?"
+    },
+    {
+      "id": "D08a",
+      "shot": "09",
+      "speaker": "mechanic",
+      "start": 38.43,
+      "end": 40.45,
+      "hi": "भाईसाहब, चिंता मत करो।",
+      "en": "Don't worry, brother."
+    },
+    {
+      "id": "D08b",
+      "shot": "09",
+      "speaker": "mechanic",
+      "start": 41.37,
+      "end": 43.03,
+      "hi": "मैं आ गया हूँ, अभी गाड़ी देखता हूँ।",
+      "en": "I'm here now. Let me check your truck."
+    },
+    {
+      "id": "D10a",
+      "shot": "11",
+      "speaker": "mechanic",
+      "start": 48.65,
+      "end": 49.37,
+      "hi": "हो गया भाईसाहब,",
+      "en": "It's done, brother."
+    },
+    {
+      "id": "D10b",
+      "shot": "11",
+      "speaker": "mechanic",
+      "start": 49.87,
+      "end": 51.59,
+      "hi": "अब आप आराम से अपना सफर जारी रख सकते हैं।",
+      "en": "You can continue your journey now."
+    },
+    {
+      "id": "D10c",
+      "shot": "11",
+      "speaker": "driver",
+      "start": 53.15,
+      "end": 53.93,
+      "hi": "बहुत-बहुत धन्यवाद भाई!",
+      "en": "Thank you so much, brother!"
+    }
+  ],
+  "subtitles": [
+    {
+      "start": 0.55,
+      "end": 2.248,
+      "text": "No matter how long the journey,",
+      "kind": "narration",
+      "ref": "N01"
+    },
+    {
+      "start": 2.288,
+      "end": 4.5,
+      "text": "trouble never comes with a warning.",
+      "kind": "narration",
+      "ref": "N01"
+    },
+    {
+      "start": 7.95,
+      "end": 10.82,
+      "text": "A deserted road... a broken-down truck...",
+      "kind": "narration",
+      "ref": "N03"
+    },
+    {
+      "start": 10.86,
+      "end": 12.6,
+      "text": "and no help in sight.",
+      "kind": "narration",
+      "ref": "N03"
+    },
+    {
+      "start": 12.75,
+      "end": 15.191,
+      "text": "When your vehicle breaks down midway,",
+      "kind": "narration",
+      "ref": "N04"
+    },
+    {
+      "start": 15.231,
+      "end": 16.934,
+      "text": "the biggest question is...",
+      "kind": "narration",
+      "ref": "N04"
+    },
+    {
+      "start": 16.974,
+      "end": 18.9,
+      "text": "where will you find help?",
+      "kind": "narration",
+      "ref": "N04"
+    },
+    {
+      "start": 19.13,
+      "end": 22.08,
+      "text": "Brother, my truck has a flat tyre.",
+      "kind": "driver",
+      "ref": "D05a"
+    },
+    {
+      "start": 22.81,
+      "end": 24.56,
+      "text": "Is there a mechanic nearby?",
+      "kind": "driver",
+      "ref": "D05b"
+    },
+    {
+      "start": 25.35,
+      "end": 27.16,
+      "text": "SaarthiMitra is being built",
+      "kind": "narration",
+      "ref": "N06"
+    },
+    {
+      "start": 27.2,
+      "end": 29.3,
+      "text": "to solve this very problem.",
+      "kind": "narration",
+      "ref": "N06"
+    },
+    {
+      "start": 29.55,
+      "end": 31.839,
+      "text": "Our mission is to connect every driver",
+      "kind": "narration",
+      "ref": "N07"
+    },
+    {
+      "start": 31.879,
+      "end": 33.6,
+      "text": "with the right mechanic.",
+      "kind": "narration",
+      "ref": "N07"
+    },
+    {
+      "start": 38.43,
+      "end": 40.7,
+      "text": "Don't worry, brother.",
+      "kind": "mechanic",
+      "ref": "D08a"
+    },
+    {
+      "start": 41.37,
+      "end": 43.28,
+      "text": "I'm here now. Let me check your truck.",
+      "kind": "mechanic",
+      "ref": "D08b"
+    },
+    {
+      "start": 43.9,
+      "end": 46.043,
+      "text": "Because every stopped wheel means",
+      "kind": "narration",
+      "ref": "N09"
+    },
+    {
+      "start": 46.083,
+      "end": 48.45,
+      "text": "someone's livelihood is on hold.",
+      "kind": "narration",
+      "ref": "N09"
+    },
+    {
+      "start": 48.65,
+      "end": 49.65,
+      "text": "It's done, brother.",
+      "kind": "mechanic",
+      "ref": "D10a"
+    },
+    {
+      "start": 49.87,
+      "end": 51.84,
+      "text": "You can continue your journey now.",
+      "kind": "mechanic",
+      "ref": "D10b"
+    },
+    {
+      "start": 53.15,
+      "end": 54.18,
+      "text": "Thank you so much, brother!",
+      "kind": "driver",
+      "ref": "D10c"
+    },
+    {
+      "start": 54.75,
+      "end": 55.991,
+      "text": "It's your journey.",
+      "kind": "narration",
+      "ref": "N10B"
+    },
+    {
+      "start": 56.031,
+      "end": 58.7,
+      "text": "Our commitment is to stand by you.",
+      "kind": "narration",
+      "ref": "N10B"
+    },
+    {
+      "start": 62.35,
+      "end": 64.393,
+      "text": "SaarthiMitra — a new commitment",
+      "kind": "narration",
+      "ref": "N11"
+    },
+    {
+      "start": 64.433,
+      "end": 66.9,
+      "text": "to stand by you on every journey.",
+      "kind": "narration",
+      "ref": "N11"
+    }
+  ],
+  "conceptLabel": {
+    "start": 24.65,
+    "end": 59.45,
+    "text": "Concept Visualisation"
+  }
+}

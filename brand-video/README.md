@@ -350,3 +350,17 @@ Story (v2) checks:
 - On-screen text checked: "SaarthiMitra" and "Driving Safety, Delivering Trust"
 - Final logo is the original logo file, shown without filters or distortion.
 - Mix loudness ≈ −17 LUFS integrated, peaks ≈ −3 dBFS.
+
+## Reel 01: full 13-beat Instagram commercial
+
+Compositions `Reel01` (burned-in English subtitles), `Reel01-NoSubtitles`, `Reel01-SafeZones` and the still `Reel01-Cover`.
+
+1. `bash scripts/reel/prepare_clips.sh <folder with shot01.mp4 … shot13.mp4>` grades and upscales the approved clips into `public/reel/` (not committed; originals are never changed).
+2. Optional: put narration takes in `public/reel/audio/narration/<ID>.wav` (IDs in `scripts/reel/build_timeline.py`).
+3. `python scripts/reel/build_timeline.py` writes `src/reel/timeline.json` (shots, narration, dialogue, subtitles, labels). Edit the tables at the top of that script to change the cut.
+4. `python scripts/reel/mix_audio.py` builds the original score, sound design and stems, and mixes to −14 LUFS.
+5. `python scripts/reel/export_text.py out/` writes the SRT, Hindi transcript, recording sheet and Editing_Timeline.json.
+6. `npx remotion render Reel01 out/SaarthiMitra_Reel_01_Final.mp4 --video-bitrate=16M --audio-bitrate=256k`
+7. `bash scripts/reel/qa_check.sh out/SaarthiMitra_Reel_01_Final.mp4`
+
+Fonts are bundled in `public/fonts` so renders do not depend on a font CDN.
