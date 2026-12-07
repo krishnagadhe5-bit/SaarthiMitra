@@ -57,7 +57,11 @@ One Node web service runs everything: the API, the mobile app API and the built 
 | `SM_TRUST_PROXY` | `1` | the host's HTTPS proxy is in front |
 | `DATABASE_URL` | your PostgreSQL address | where all records are stored |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | from your Supabase project | where uploaded photos and documents are stored |
+| `FIREBASE_SERVICE_ACCOUNT` | the Firebase service-account key (JSON content or its base64 form) | optional: turns on push notifications to the driver and mechanic apps |
+| `GA_MEASUREMENT_ID`, `GA_API_SECRET` | from your Google Analytics 4 data stream | optional: usage events, sent from the server without personal data |
 | `SM_ADMIN_EMAIL`, `SM_ADMIN_PASSWORD`, `SM_ADMIN_NAME` | your first login | creates that Super Admin on startup if it does not exist; an existing account is never changed |
+
+Every setting is listed with an explanation in `server/.env.example`. Locally, copy it to `server/.env`; `npm run dev` and `npm start` read that file. The startup log says where records and files are kept and whether push and analytics are on. Setup steps for Firebase and the free-plan limits are in `FREE_API_INTEGRATION_REPORT.md` at the top of the repository.
 
 `PORT` is set by the host. With `DATABASE_URL` and the two Supabase values set, nothing is kept on the host itself, so restarts and redeploys lose no data and no disk is needed.
 

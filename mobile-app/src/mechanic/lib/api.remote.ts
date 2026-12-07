@@ -122,6 +122,11 @@ export async function setAvailable(available: boolean): Promise<MechanicView> {
   return call("POST", "/availability", { available, ...(available ? await knownPosition() : null) });
 }
 
+/** The phone's position while the mechanic is Available (see components/useOnlinePosition.ts). */
+export async function reportPosition(position: LatLng): Promise<void> {
+  await call("POST", "/position", position);
+}
+
 export async function submitForVerification(): Promise<MechanicView> {
   return call("POST", "/submit");
 }
@@ -194,6 +199,15 @@ export async function listNotices(): Promise<Notice[]> {
 }
 export async function markNoticesRead(): Promise<void> {
   await call("POST", "/notices/read");
+}
+
+// ---------- push notifications ----------
+/** Links this phone's Firebase token to the signed-in mechanic. */
+export async function registerPush(token: string, platform: "android" | "ios"): Promise<{ pushEnabled: boolean }> {
+  return call("POST", "/push/register", { token, platform });
+}
+export async function unregisterPush(token: string): Promise<void> {
+  await call("POST", "/push/unregister", { token });
 }
 
 // ---------- spare parts directory ----------

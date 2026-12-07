@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import * as api from "../lib/api";
+import { registerForPush, unregisterFromPush } from "../lib/push";
 import type { MechanicView } from "../types";
 
 interface AuthApi {
@@ -23,10 +24,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => { setMe(await api.getMe()); }, []);
   useEffect(() => { refresh().finally(() => setLoading(false)); }, [refresh]);
+
+  // Keep this phone registered for the signed-in mechanic's notifications. Android's permission dialog is
+  // shown only to approved mechanics (they are the ones who receive requests); others register silently
+  // if notifications are already allowed. Problems are not shown here: Settings explains them when asked.
+  const id = me?.id, wantsPush = me?.settings.notifyPush, approved = me?.status === "approved";
+  useEffect(() => {
+    if (id && wantsPush) registerForPush(approved).catch(() => undefined);
+  }, [id, wantsPush, approved]);
   const value = useMemo<AuthApi>(() => ({
     me, loading, setMe, refresh,
     login: async (mobile) => { const m = await api.login(mobile); setMe(m); return m; },
-    logout: async () => { await api.logout(); setMe(null); },
+    // The phone is unregistered first: that call needs the session that logout ends.
+    logout: async () => { await unregisterFromPush(); await api.logout(); setMe(null); },
   }), [me, loading, refresh]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

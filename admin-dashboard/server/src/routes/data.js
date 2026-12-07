@@ -271,7 +271,7 @@ async function deleteDriver(db, userId) {
   await db.prepare('DELETE FROM support_tickets WHERE user_id = ?').run(userId);
   await db.prepare('DELETE FROM reviews WHERE user_id = ?').run(userId);
   await db.prepare("DELETE FROM notification_recipients WHERE recipient_type = 'user' AND recipient_id = ?").run(userId);
-  for (const t of ['app_notifications', 'app_sessions', 'app_files']) await db.prepare(`DELETE FROM ${t} WHERE actor_type = 'driver' AND actor_id = ?`).run(userId);
+  for (const t of ['app_notifications', 'app_sessions', 'app_files', 'app_devices']) await db.prepare(`DELETE FROM ${t} WHERE actor_type = 'driver' AND actor_id = ?`).run(userId);
   await db.prepare("DELETE FROM app_otps WHERE actor_type = 'driver' AND phone = ?").run(phoneDigits(u.phone));
   await db.prepare('DELETE FROM users WHERE id = ?').run(userId); // profile and trucks cascade
   return { name: u.name, requests: requestIds.length, files };
@@ -292,7 +292,7 @@ async function deleteMechanic(db, mechanicId) {
   await db.prepare("DELETE FROM notification_recipients WHERE recipient_type = 'mechanic' AND recipient_id = ?").run(mechanicId);
   const acc = await db.prepare('SELECT id FROM mechanic_accounts WHERE mechanic_id = ?').get(mechanicId);
   if (acc) {
-    for (const t of ['app_notifications', 'app_sessions']) await db.prepare(`DELETE FROM ${t} WHERE actor_type = 'mechanic' AND actor_id = ?`).run(acc.id);
+    for (const t of ['app_notifications', 'app_sessions', 'app_devices']) await db.prepare(`DELETE FROM ${t} WHERE actor_type = 'mechanic' AND actor_id = ?`).run(acc.id);
     await db.prepare('DELETE FROM mechanic_accounts WHERE id = ?').run(acc.id);
   }
   await db.prepare("DELETE FROM app_otps WHERE actor_type = 'mechanic' AND phone = ?").run(phoneDigits(m.phone));

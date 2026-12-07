@@ -1,8 +1,10 @@
 // Shared pieces of the mobile app API (/api/v1): phone numbers, one-time passwords,
 // app sessions, in-app notifications, stored photos and request numbering.
 import { randomInt } from 'node:crypto';
-import { getDb, nowIso } from '../db/index.js';
+import { getDb, nowIso, afterCommit } from '../db/index.js';
 import { HttpError } from './http.js';
+import { distanceKm, livePosition } from './location.js';
+import { pushTo, saveDevice, removeDevice, validPushToken, pushConfigured, CHANNEL } from './push.js';
 import { randomToken, sha256 } from './security.js';
 import { storage } from './storage.js';
 
@@ -135,15 +137,62 @@ export function appAuth(actorType) {
 
 /* ---------------- notifications ---------------- */
 
+/**
+ * Adds a notification to the app's in-app list and, once the surrounding change is saved,
+ * sends it to the account's phones as a push. One call is one notification: nothing else pushes it again.
+ */
 export async function notifyApp(db, actorType, actorId, kind, title, body, requestId = null) {
   await db.prepare(`INSERT INTO app_notifications (actor_type, actor_id, kind, title, body, request_id, created_at)
               VALUES (?,?,?,?,?,?,?)`).run(actorType, actorId, kind, title, body, requestId, nowIso());
+  afterCommit(() => pushTo(actorType, [actorId], { title, body, data: { type: kind, requestId } }));
 }
 
 /** Tells the mechanic app's user behind a `mechanics` row something (no-op for rows without an app account). */
 export async function notifyMechanic(db, mechanicId, kind, body, requestId = null) {
   const acc = await db.prepare('SELECT id FROM mechanic_accounts WHERE mechanic_id = ?').get(mechanicId);
   if (acc) await notifyApp(db, 'mechanic', acc.id, kind, 'SaarthiMitra', body, requestId);
+}
+
+const NEW_REQUEST_FANOUT = 50; // most mechanics told about one new request (the nearest ones)
+
+/**
+ * Tells approved mechanics who are Available, free and close enough that a new request is waiting.
+ * A push only: the request already shows in their New Requests list, so no in-app row is added.
+ * Distance is measured the way that list measures it (garage pin, else the last shared position).
+ */
+export async function pushNewRequestToMechanics(db, request, label) {
+  if (!pushConfigured() || request.lat == null) return;
+  const rows = await db.prepare(`SELECT m.*, a.id AS account_id FROM mechanics m JOIN mechanic_accounts a ON a.mechanic_id = m.id
+    WHERE m.is_demo = 0 AND m.verification_status = 'verified' AND m.availability = 'online'
+      AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.mechanic_id = m.id AND r.status IN ('mechanic_assigned','on_the_way','arrived','in_progress'))`).all();
+  const near = rows.map((m) => {
+    const live = livePosition(m);
+    const from = m.lat != null && m.lng != null ? m : live ? { lat: live.lat, lng: live.lng } : null;
+    return { id: m.account_id, km: from ? distanceKm(from.lat, from.lng, request.lat, request.lng) : null, radius: m.service_radius_km };
+  }).filter((m) => m.km == null || m.km <= m.radius)
+    .sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9)).slice(0, NEW_REQUEST_FANOUT);
+  if (!near.length) return;
+  const place = request.city ? ` in ${request.city}` : '';
+  afterCommit(() => pushTo('mechanic', near.map((m) => m.id), {
+    title: 'New breakdown request', body: `${label}${place}. Open SaarthiMitra to see it.`,
+    data: { type: 'sos', requestId: request.id }, channel: CHANNEL.sos,
+  }));
+}
+
+/* ---------------- push registration ---------------- */
+
+/** Body of the apps' "register this phone" call: { token, platform }. */
+export async function registerDevice(actorType, actorId, body) {
+  const platform = body?.platform === 'ios' ? 'ios' : body?.platform === 'android' ? 'android' : null;
+  if (!validPushToken(body?.token) || !platform) throw invalid('The notification token is not valid.');
+  await saveDevice(actorType, actorId, body.token, platform);
+  // pushEnabled false: the token is kept, but this server has no Firebase key yet, so nothing can be sent.
+  return { ok: true, pushEnabled: pushConfigured() };
+}
+
+export async function unregisterDevice(actorType, actorId, body) {
+  if (validPushToken(body?.token)) await removeDevice(actorType, actorId, body.token);
+  return { ok: true };
 }
 
 /* ---------------- stored images ---------------- */

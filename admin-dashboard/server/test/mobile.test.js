@@ -147,6 +147,25 @@ test('mechanic: OTP, onboarding, staff verification, availability', async () => 
   assert.equal((await app('POST', '/mechanic/login', { body: { mobile: '9822200001' } })).status, 200);
 });
 
+test('mechanic position: shared only while Available, and no longer shown as live after going offline', async () => {
+  const mech = await newMechanic('9844400001', 'Position Mechanic');
+  const pos = { lat: 18.47, lng: 73.86 };
+  assert.equal((await app('POST', '/mechanic/position', { body: pos })).status, 401);
+  assert.equal((await app('POST', '/mechanic/position', { token: mech.token, body: pos })).status, 403, 'not approved yet');
+  const id = await submitAndApprove(mech);
+  assert.equal((await app('POST', '/mechanic/position', { token: mech.token, body: { lat: 200, lng: 0 } })).status, 400);
+  assert.equal((await app('POST', '/mechanic/position', { token: mech.token, body: pos })).status, 200);
+  const row = () => getDb().prepare('SELECT location_sharing, live_lat, live_lng FROM mechanics WHERE id = ?').get(id);
+  assert.deepEqual({ ...(await row()) }, { location_sharing: 1, live_lat: 18.47, live_lng: 73.86 });
+
+  assert.equal((await app('POST', '/mechanic/availability', { token: mech.token, body: { available: false } })).status, 200);
+  assert.equal((await row()).location_sharing, 0, 'going offline ends location sharing');
+  assert.equal((await app('POST', '/mechanic/position', { token: mech.token, body: pos })).status, 409, 'an offline mechanic is not tracked');
+  assert.equal((await row()).location_sharing, 0);
+  const tracking = await call('GET', '/tracking', { cookie: await login('operations_manager') });
+  assert.equal(tracking.json.mechanics.find((m) => m.id === id)?.position ?? null, null, 'staff no longer see a live position');
+});
+
 test('SOS: raised once, offered in range without contact details, accepted by one mechanic, tracked to arrival', async () => {
   const driver = await newDriver('9833300001', 'Lifecycle Driver');
   const token = driver.accessToken;

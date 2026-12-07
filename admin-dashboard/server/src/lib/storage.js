@@ -1,7 +1,9 @@
 // Where uploaded files (request photos, ID documents, licence and truck photos) are kept.
 //
 //  - With SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY set: a private Supabase Storage bucket
-//    (SUPABASE_BUCKET, default "uploads"). Files are only ever read by this server.
+//    (SUPABASE_BUCKET, default "uploads"). Nobody can read the bucket directly. After this server
+//    has checked that the caller may see a file, it hands out a signed link to that one file
+//    which stops working after SIGNED_URL_SECONDS.
 //  - Otherwise: the SM_UPLOAD_DIR folder on this machine.
 //
 // Files are addressed by a path relative to the store, e.g. "requests/SM-R-000001/ab12.jpg".
@@ -10,6 +12,8 @@ import { dirname, resolve, sep } from 'node:path';
 import { UPLOAD_DIR } from './constants.js';
 
 const key = (path) => path.replace(/\\/g, '/');
+/** How long a signed link to a private file works. Long enough to load it, too short to pass around. */
+export const SIGNED_URL_SECONDS = 300;
 
 function diskStore() {
   const full = (path) => {
@@ -51,6 +55,15 @@ async function supabaseStore() {
       }
       return Buffer.from(await data.arrayBuffer());
     },
+    /** @returns {Promise<string | null>} a short-lived link to the file, or null when it does not exist */
+    async signedUrl(path) {
+      const { data, error } = await files.createSignedUrl(key(path), SIGNED_URL_SECONDS);
+      if (error) {
+        if (/not.?found|does not exist/i.test(error.message ?? '') || error.status === 404 || error.statusCode === '404') return null;
+        throw new Error(`Could not sign the file link: ${error.message}`);
+      }
+      return data.signedUrl;
+    },
     async remove(path) {
       const { error } = await files.remove([key(path)]);
       if (error) throw new Error(`Could not delete the file: ${error.message}`);
@@ -62,14 +75,33 @@ const useSupabase = !!(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_
 if (!!process.env.SUPABASE_URL !== !!process.env.SUPABASE_SERVICE_ROLE_KEY) {
   throw new Error('Set both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, or neither.');
 }
-/** @type {{ describe: string, put: (path: string, bytes: Buffer, mime: string) => Promise<void>, get: (path: string) => Promise<Buffer | null>, remove: (path: string) => Promise<void> }} */
+/** @type {{ describe: string, put: (path: string, bytes: Buffer, mime: string) => Promise<void>, get: (path: string) => Promise<Buffer | null>, remove: (path: string) => Promise<void>, signedUrl?: (path: string) => Promise<string | null> }} */
 export const storage = useSupabase ? await supabaseStore() : diskStore();
 
-/** Sends a stored file as the response, or returns false when it is missing. */
-export async function sendStoredFile(res, path, mime) {
-  const bytes = path ? await storage.get(path) : null;
+/**
+ * Answers with a stored file, or returns false when it is missing. Call only after checking that
+ * the caller may see it. From Supabase Storage the answer is a redirect to a signed link, so the
+ * file travels straight from storage to the viewer; from the local folder the bytes are sent.
+ */
+export async function sendStoredFile(res, path, mime, cacheControl = 'private, max-age=3600') {
+  if (!path) return false;
+  if (storage.signedUrl) {
+    let url;
+    try {
+      url = await storage.signedUrl(path);
+    } catch (err) {
+      console.error(`[storage] ${err.message}; sending the file through the server instead.`);
+    }
+    if (url === null) return false;
+    if (url) {
+      res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' });
+      res.redirect(302, url);
+      return true;
+    }
+  }
+  const bytes = await storage.get(path);
   if (!bytes) return false;
-  res.set({ 'Content-Type': mime || 'application/octet-stream', 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+  res.set({ 'Content-Type': mime || 'application/octet-stream', 'Content-Disposition': 'inline', 'Cache-Control': cacheControl, 'X-Content-Type-Options': 'nosniff' });
   res.send(bytes);
   return true;
 }

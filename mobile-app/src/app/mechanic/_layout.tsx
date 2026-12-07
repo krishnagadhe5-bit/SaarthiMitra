@@ -4,6 +4,8 @@ import type { Href } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { AuthProvider, useAuth } from "../../mechanic/context/Auth";
 import { ToastProvider } from "../../mechanic/context/Toast";
+import { listenForMechanicPush } from "../../mechanic/lib/push";
+import { useOnlinePosition } from "../../mechanic/components/useOnlinePosition";
 import { colors } from "../../mechanic/theme";
 
 /**
@@ -28,6 +30,15 @@ function Gate() {
     if (me.status !== "approved") { if (!["status", "profile", "settings", "register"].includes(top)) go("/mechanic/status"); return; }
     if (["", "welcome", "login", "register", "status"].includes(top) && top !== "status") go("/mechanic/(app)");
   }, [me, loading, top, router]);
+
+  useOnlinePosition(me?.status === "approved" && !!me.availability.available);
+
+  // A tapped notification opens the request or job it is about (approved mechanics only: others are kept on their status page).
+  const approved = me?.status === "approved";
+  useEffect(() => {
+    if (!approved) return;
+    return listenForMechanicPush((href) => router.push(href as Href));
+  }, [approved, router]);
   return null;
 }
 

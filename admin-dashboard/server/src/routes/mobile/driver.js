@@ -6,12 +6,14 @@ import multer from 'multer';
 import { getDb, tx, nowIso } from '../../db/index.js';
 import { ACTIVE_STATUSES } from '../../lib/constants.js';
 import { sendStoredFile } from '../../lib/storage.js';
+import { pushConfigured } from '../../lib/push.js';
+import { track } from '../../lib/analytics.js';
 import { randomToken } from '../../lib/security.js';
 import { throttle } from '../../lib/throttle.js';
 import { livePosition, bestDistance } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
-  endSession, appAuth, notifyApp, notifyMechanic, sniffType, storeFile, addRequestMedia, mediaPath, nextRequestId, addRequestEvent,
+  endSession, appAuth, notifyApp, notifyMechanic, pushNewRequestToMechanics, registerDevice, unregisterDevice, sniffType, storeFile, addRequestMedia, mediaPath, nextRequestId, addRequestEvent,
   BREAKDOWN_CATEGORIES, MAX_FILE_BYTES, smsConnected, CANCEL_LOCKED_MESSAGE,
 } from '../../lib/mobile.js';
 
@@ -35,7 +37,7 @@ router.get('/auth/config', (_req, res) => {
     devSimulatorEnabled: false,
     serviceRadiusKm: SERVICE_RADIUS_KM, maxServiceRadiusKm: MAX_SERVICE_RADIUS_KM,
     payments: { mode: 'DEMO', upiEnabled: false },
-    pushNotifications: false,
+    pushNotifications: pushConfigured(),
     requestsEnabled: true,
   });
 });
@@ -111,6 +113,7 @@ router.post('/auth/verify-otp', async (req, res) => {
     }
     if (user.blocked) throw new AppError(403, 'This account is blocked. Contact SaarthiMitra support.', 'ACCOUNT_BLOCKED');
     await db.prepare("DELETE FROM app_otps WHERE actor_type = 'driver' AND phone = ?").run(phone);
+    track('driver_app', user.id, isNewUser ? 'sign_up' : 'login', { method: 'otp' });
     return { ...await issueSession('driver', user.id), isNewUser, userId: String(user.id) };
   });
   res.json(out);
@@ -539,6 +542,9 @@ async function createRequest(req, res, { type, category, categoryId, priority, d
         JSON.stringify(loc.extra));
     await addRequestEvent(db, id, 'pending', received, 'customer', u.id);
     await notifyApp(db, 'driver', u.id, 'REQUEST', notice[0], notice[1].replace('{id}', id), id);
+    track('driver_app', u.id, 'service_request_created', { request_type: type, category, priority });
+    // Tyre requests are not offered to mechanics; staff assign those.
+    if (type !== 'TYRE') await pushNewRequestToMechanics(db, { id, lat: loc.lat, lng: loc.lng, city: loc.city }, BREAKDOWN_CATEGORIES[category]?.label ?? 'Breakdown');
     return requestOf(db, await loadRequest(db, u.id, id));
   });
   res.json(out);
@@ -614,6 +620,7 @@ router.post('/requests/:id/cancel', auth, async (req, res) => {
       .run(now, reason, now, r.id);
     await addRequestEvent(db, r.id, 'cancelled', `Cancelled by the driver. Reason: ${reason}`, 'customer', req.user.id);
     if (r.mechanic_id) await notifyMechanic(db, r.mechanic_id, 'info', `The driver cancelled request ${r.id}.`, r.id);
+    track('driver_app', req.user.id, 'service_request_cancelled', { had_mechanic: r.mechanic_id ? 'yes' : 'no' });
     return requestOf(db, await loadRequest(db, req.user.id, r.id));
   });
   res.json(out);
@@ -733,6 +740,11 @@ router.post('/reports', auth, async (req, res) => {
 });
 
 /* ---------------- notifications ---------------- */
+
+// This phone's push token (Firebase Cloud Messaging). The app sends it after sign-in and whenever it changes,
+// and removes it before signing out.
+router.post('/push/register', auth, async (req, res) => res.json(await registerDevice('driver', req.user.id, req.body)));
+router.post('/push/unregister', auth, async (req, res) => res.json(await unregisterDevice('driver', req.user.id, req.body)));
 
 router.get('/notifications', auth, async (req, res) => {
   const rows = await getDb().prepare("SELECT * FROM app_notifications WHERE actor_type = 'driver' AND actor_id = ? ORDER BY created_at DESC, id DESC LIMIT 50").all(req.user.id);

@@ -2,6 +2,7 @@
   "expo": {
     "name": "SaarthiMitra",
     "slug": "saarthimitra",
+    "owner": "krishnamitras-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -56,11 +57,18 @@
         }
       ],
       "expo-sharing",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "color": "#0C66B0",
+          "defaultChannel": "updates"
+        }
+      ]
     ],
     "extra": {
       "eas": {
-        "projectId": "c0dad9d5-65ed-4fb5-81ed-33c61d017fe6"
+        "projectId": "55713e9c-ca28-448b-8ebf-b8219207dd00"
       }
     }
   }

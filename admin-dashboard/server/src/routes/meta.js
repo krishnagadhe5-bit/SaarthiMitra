@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { requireAuth, requirePermission } from '../lib/session.js';
 import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { pushConfigured } from '../lib/push.js';
 
 const router = Router();
 
@@ -20,7 +21,7 @@ router.get('/meta', requireAuth, async (_req, res) => {
       // True once a driver or mechanic has signed in to the mobile app against this backend.
       customerAppSync: !!await db.prepare('SELECT 1 FROM app_sessions LIMIT 1').get(),
       emailProvider: !!process.env.SM_EMAIL_PROVIDER,
-      pushProvider: !!process.env.SM_PUSH_PROVIDER,
+      pushProvider: pushConfigured(),
       // True once a real mechanic's phone has reported a position.
       liveLocationFeed: !!await db.prepare('SELECT 1 FROM mechanics WHERE is_demo = 0 AND location_updated_at IS NOT NULL LIMIT 1').get(),
       paymentGateway: false,    // no payment provider: finance entries are recorded by staff

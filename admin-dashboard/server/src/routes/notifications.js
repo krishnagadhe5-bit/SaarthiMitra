@@ -4,13 +4,37 @@ import { requirePermission } from '../lib/session.js';
 import { str, oneOf, intParam, pageParams, notFound, badRequest, HttpError } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
 import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { pushConfigured, pushTo, CHANNEL } from '../lib/push.js';
 
 const router = Router();
 router.use(requirePermission('notifications.send'));
 
-// No push / SMS provider is connected yet. Notifications are written to an
-// outbox with every recipient 'awaiting_provider'; nothing claims delivery.
-export const providerConfigured = () => !!process.env.SM_PUSH_PROVIDER;
+// Announcements are delivered as push notifications through Firebase Cloud Messaging and are also
+// added to the apps' in-app lists. While Firebase is not connected (see lib/push.js) they are only
+// written to the outbox with every recipient 'awaiting_provider'; nothing claims delivery.
+export const providerConfigured = pushConfigured;
+
+/**
+ * Delivers a stored announcement. A recipient is 'sent' when Firebase accepted the message for at
+ * least one of their phones, and 'failed' when they have no phone registered or Firebase refused it.
+ */
+async function deliver(id, kind, title, body, userIds, mechanicIds) {
+  const db = getDb();
+  const now = nowIso();
+  const accounts = mechanicIds.length
+    ? await db.prepare(`SELECT id, mechanic_id FROM mechanic_accounts WHERE mechanic_id IN (${mechanicIds.map(() => '?').join(',')})`).all(...mechanicIds)
+    : [];
+  const note = db.prepare('INSERT INTO app_notifications (actor_type, actor_id, kind, title, body, created_at) VALUES (?,?,?,?,?,?)');
+  for (const u of userIds) await note.run('driver', u, 'ANNOUNCEMENT', title, body, now);
+  for (const a of accounts) await note.run('mechanic', a.id, 'info', title, `${title}: ${body}`, now);
+  const message = { title, body, data: { type: 'announcement' }, channel: kind === 'emergency' ? CHANNEL.sos : CHANNEL.updates };
+  const drivers = await pushTo('driver', userIds, message);
+  const mechanics = await pushTo('mechanic', accounts.map((a) => a.id), message);
+  const mark = db.prepare('UPDATE notification_recipients SET status = ?, updated_at = ? WHERE notification_id = ? AND recipient_type = ? AND recipient_id = ?');
+  for (const u of userIds) await mark.run(drivers.has(u) ? 'sent' : 'failed', nowIso(), id, 'user', u);
+  const accountOf = new Map(accounts.map((a) => [a.mechanic_id, a.id]));
+  for (const m of mechanicIds) await mark.run(mechanics.has(accountOf.get(m)) ? 'sent' : 'failed', nowIso(), id, 'mechanic', m);
+}
 
 const AUDIENCES = {
   all_users: 'All active customers',
@@ -79,9 +103,12 @@ router.post('/', async (req, res) => {
     await audit(req, kind === 'emergency' ? 'notification.emergency' : 'notification.create', {
       entityType: 'notification', entityId: id, summary: `${kind === 'emergency' ? 'Emergency announcement' : 'Notification'} "${title}" to ${a.label} (${count})`,
     });
-    return { id, recipientCount: count };
+    return { id, recipientCount: count, users: a.users, mechanics: a.mechanics };
   });
-  res.status(201).json({ ok: true, ...out, delivery: providerConfigured() ? 'queued' : 'awaiting_provider' });
+  const { users, mechanics, ...saved } = out;
+  // Delivery runs in the background: a large audience must not hold the response.
+  if (providerConfigured()) deliver(saved.id, kind, title, body, users, mechanics).catch((err) => console.error(`[push] announcement ${saved.id} failed: ${err.message}`));
+  res.status(201).json({ ok: true, ...saved, delivery: providerConfigured() ? 'queued' : 'awaiting_provider' });
 });
 
 router.get('/', async (req, res) => {

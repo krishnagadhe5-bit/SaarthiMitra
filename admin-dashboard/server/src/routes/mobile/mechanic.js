@@ -7,10 +7,12 @@ import { getDb, tx, nowIso } from '../../db/index.js';
 import { ACTIVE_STATUSES } from '../../lib/constants.js';
 import { removeStoredFiles } from '../../lib/storage.js';
 import { throttle } from '../../lib/throttle.js';
+import { track } from '../../lib/analytics.js';
 import { distanceKm, livePosition } from '../../lib/location.js';
 import {
   AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, issueSession, endSession,
   appAuth, notifyApp, decodeDataUrl, storeFile, addRequestMedia, mediaPath, addRequestEvent, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
+  registerDevice, unregisterDevice,
 } from '../../lib/mobile.js';
 
 const router = Router();
@@ -137,6 +139,7 @@ router.post('/mechanic/register', small, async (req, res) => {
     const id = Number((await db.prepare('INSERT INTO mechanic_accounts (mobile, data, progress, created_at) VALUES (?,?,1,?) RETURNING id')
       .run(mobile, JSON.stringify(data), nowIso())).lastInsertRowid);
     const acc = await db.prepare('SELECT * FROM mechanic_accounts WHERE id = ?').get(id);
+    track('mechanic_app', id, 'sign_up', { method: 'otp' });
     return { token: (await issueSession('mechanic', id)).accessToken, mechanic: await viewOf(db, acc) };
   });
   res.status(201).json(out);
@@ -149,6 +152,7 @@ router.post('/mechanic/login', small, async (req, res) => {
     const acc = await db.prepare('SELECT * FROM mechanic_accounts WHERE mobile = ?').get(mobile);
     if (!acc) throw fail(404, 'No account uses this mobile number. Please register first.', 'USER_NOT_FOUND');
     if (!await consumeVerifiedOtp('mechanic', mobile)) throw fail(400, 'Verify your mobile number with the OTP first.', 'OTP_REQUIRED');
+    track('mechanic_app', acc.id, 'login', { method: 'otp' });
     return { token: (await issueSession('mechanic', acc.id)).accessToken, mechanic: await viewOf(db, acc) };
   });
   res.json(out);
@@ -229,10 +233,24 @@ router.post('/mechanic/availability', auth, async (req, res) => {
   const out = await tx(async (db) => {
     const m = await approved(db, req.acc);
     await db.prepare('UPDATE mechanics SET availability = ? WHERE id = ?').run(req.body.available ? 'online' : 'offline', m.id);
-    await sharePosition(m.id, position(req.body));
+    if (req.body.available) await sharePosition(m.id, position(req.body));
+    // Going offline ends location sharing: the last position is no longer shown as live. (A job in
+    // progress keeps reporting from its own screen, which switches sharing back on.)
+    else await db.prepare('UPDATE mechanics SET location_sharing = 0 WHERE id = ?').run(m.id);
     return viewOf(db, req.acc);
   });
   res.json(out);
+});
+
+// The phone's position while the mechanic is Available, so staff and the request list work from where
+// the mechanic really is. Refused when the mechanic is offline: an offline mechanic is not tracked.
+router.post('/mechanic/position', auth, async (req, res) => {
+  const pos = position(req.body);
+  if (!pos) throw invalid('A position is required.');
+  const m = await approved(getDb(), req.acc);
+  if (m.availability !== 'online') throw fail(409, 'Location is shared only while you are Available.', 'UNAVAILABLE');
+  await sharePosition(m.id, pos);
+  res.json({ ok: true });
 });
 
 router.post('/mechanic/submit', auth, async (req, res) => {
@@ -284,6 +302,7 @@ router.post('/mechanic/submit', auth, async (req, res) => {
 
     await db.prepare('UPDATE mechanic_accounts SET mechanic_id = ?, progress = 6, submitted_at = ? WHERE id = ?').run(mechanicId, now, acc.id);
     await notifyApp(db, 'mechanic', acc.id, 'account', 'SaarthiMitra', 'Your registration was submitted. Our team will review your documents.');
+    track('mechanic_app', acc.id, 'mechanic_registration_submitted', { resubmitted: existing ? 'yes' : 'no' });
     return { view: await viewOf(db, await reloadAcc(db, acc.id)), replaced: old.map((o) => o.file_path) };
   });
   await removeStoredFiles(out.replaced); // only after the new documents are committed
@@ -404,6 +423,7 @@ router.post('/mechanic/requests/:id/accept', auth, async (req, res) => {
     await db.prepare("UPDATE request_app SET job_status = 'accepted', timeline = ? WHERE request_id = ?").run(JSON.stringify([{ status: 'accepted', at: now }]), r.id);
     await addRequestEvent(db, r.id, 'mechanic_assigned', `Accepted by ${m.name} from the mechanic app`, 'mechanic', m.id);
     await notifyApp(db, 'mechanic', req.acc.id, 'accepted', 'SaarthiMitra', `You accepted request ${r.id}. The driver has been informed.`, r.id);
+    track('mechanic_app', req.acc.id, 'service_request_accepted');
     await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Mechanic on your request', `${m.name} accepted your request ${r.id}.`, r.id);
     return requestView(db, req, r, m);
   });
@@ -539,6 +559,7 @@ router.post('/mechanic/jobs/:id/complete', auth, async (req, res) => {
     await db.prepare("UPDATE requests SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?").run(now, now, r.id);
     for (const p of photos) await addRequestMedia(db, r.id, 'completion', p.bytes, p);
     await addRequestEvent(db, r.id, 'completed', `Completion report: ${completion.description}. Amount charged: Rs ${amount}`, 'mechanic', m.id);
+    track('mechanic_app', req.acc.id, 'service_request_completed', { request_type: app?.type ?? 'BREAKDOWN' });
     await notifyApp(db, 'mechanic', req.acc.id, 'completed', 'SaarthiMitra', `Job ${r.id} marked completed. The driver was asked to confirm and rate you.`, r.id);
     await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Service completed', `${m.name} completed request ${r.id}. Amount: Rs ${amount}. Pay the mechanic directly, then confirm and rate the service.`, r.id);
     return requestView(db, req, await db.prepare('SELECT * FROM requests WHERE id = ?').get(r.id), m);
@@ -567,6 +588,11 @@ router.post('/mechanic/jobs/:id/invoice', auth, async (req, res) => {
 });
 
 /* ---------------- notifications ---------------- */
+
+// This phone's push token (Firebase Cloud Messaging). Sent after sign-in and whenever it changes;
+// removed before signing out and when the mechanic turns App notifications off.
+router.post('/mechanic/push/register', auth, async (req, res) => res.json(await registerDevice('mechanic', req.acc.id, req.body)));
+router.post('/mechanic/push/unregister', auth, async (req, res) => res.json(await unregisterDevice('mechanic', req.acc.id, req.body)));
 
 router.get('/mechanic/notices', auth, async (req, res) => {
   const rows = await getDb().prepare("SELECT * FROM app_notifications WHERE actor_type = 'mechanic' AND actor_id = ? ORDER BY created_at DESC, id DESC LIMIT 30").all(req.acc.id);

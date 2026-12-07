@@ -6,7 +6,7 @@ import {
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
 import { ACTIVE_STATUSES } from '../lib/constants.js';
-import { storage, sendStoredFile } from '../lib/storage.js';
+import { sendStoredFile } from '../lib/storage.js';
 import { notifyMechanic } from '../lib/mobile.js';
 
 const router = Router();
@@ -214,13 +214,10 @@ router.get('/:id/documents/:docId/file', requirePermission('mechanics.verify'), 
   const doc = await getDb().prepare('SELECT * FROM mechanic_documents WHERE id = ? AND mechanic_id = ?').get(docId, id);
   if (!doc) throw notFound('Document');
   if (!doc.file_path) throw new HttpError(404, 'No file is stored for this document (metadata only).', 'no_file');
-  const bytes = await storage.get(doc.file_path);
-  if (!bytes) throw new HttpError(404, 'Document file is missing from storage.', 'no_file');
+  if (!(await sendStoredFile(res, doc.file_path, doc.mime_type, 'private, no-store'))) throw new HttpError(404, 'Document file is missing from storage.', 'no_file');
   await audit(req, 'mechanic.document_view', {
     entityType: 'mechanic', entityId: id, summary: `Viewed document "${doc.file_name}"`, details: { docId },
   });
-  res.set({ 'Content-Type': doc.mime_type || 'application/octet-stream', 'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
-  res.send(bytes);
 });
 
 export default router;

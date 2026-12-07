@@ -28,7 +28,7 @@ const NUMERIC = 1700;
 
 /** @type {{ runner: Runner, transaction: <T>(fn: (r: Runner) => Promise<T>) => Promise<T>, close: () => Promise<void> } | undefined} */
 let engine;
-/** The runner of the transaction the current async call chain is inside, if any. */
+/** The transaction the current async call chain is inside, if any: its runner and what to do once it commits. */
 const inTx = new AsyncLocalStorage();
 
 async function openPostgres() {
@@ -97,7 +97,7 @@ const param = (v) => (v === undefined ? null : v === true ? 1 : v === false ? 0 
 
 const runner = () => {
   if (!engine) throw new Error('The database is not open yet: call initDb() first.');
-  return inTx.getStore() ?? engine.runner;
+  return inTx.getStore()?.runner ?? engine.runner;
 };
 
 const handle = {
@@ -163,7 +163,24 @@ export function getDb() {
 export async function tx(fn) {
   if (inTx.getStore()) return fn(handle);
   if (!engine) throw new Error('The database is not open yet: call initDb() first.');
-  return engine.transaction((r) => inTx.run(r, () => fn(handle)));
+  const after = [];
+  const out = await engine.transaction((runner) => inTx.run({ runner, after }, () => fn(handle)));
+  for (const job of after) run(job);
+  return out;
+}
+
+const run = (job) => { Promise.resolve().then(job).catch((err) => console.error('[db] after-commit job failed:', err.message)); };
+
+/**
+ * Runs job once the surrounding transaction has committed (never if it rolls back), or straight
+ * away outside a transaction. For side effects that cannot be undone, such as a push notification.
+ * The job runs in the background; its failure is logged and does not affect the request.
+ * @param {() => unknown} job
+ */
+export function afterCommit(job) {
+  const store = inTx.getStore();
+  if (store) store.after.push(job);
+  else run(job);
 }
 
 // Service categories are platform configuration (not business records), so they

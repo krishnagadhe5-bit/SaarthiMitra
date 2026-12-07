@@ -3,6 +3,7 @@ import { api } from '../api/endpoints';
 import { ApiError, setSessionExpiredHandler } from '../api/client';
 import { tokenStore, getJson, setJson, KEYS, clearUserData } from '../services/storage';
 import type { AuthTokens, DriverProfile } from '../types';
+import { disablePush, enablePush } from '../../push/push';
 
 type Status = 'loading' | 'signedOut' | 'signedIn';
 
@@ -92,7 +93,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStatus('signedIn');
   }, [refreshProfile]);
 
+  // Register this phone for the signed-in driver's notifications (request updates). Android's permission
+  // dialog is shown once; if the driver refuses, updates still appear inside the app.
+  useEffect(() => {
+    if (status === 'signedIn') enablePush('driver', api.registerPush, { ask: true }).catch(() => undefined);
+  }, [status]);
+
   const signOut = useCallback(async () => {
+    // The phone is unregistered first: that call needs the session that logout ends.
+    await disablePush('driver', api.unregisterPush);
     try {
       await api.logout();
     } catch {

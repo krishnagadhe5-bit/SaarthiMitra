@@ -55,3 +55,9 @@ coverage/
 .vscode/
 .idea/
 Thumbs.db
+
+# Firebase app configuration and keys (supplied at build time, see app.config.ts)
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*firebase-adminsdk*.json

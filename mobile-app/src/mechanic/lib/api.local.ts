@@ -356,6 +356,12 @@ export async function advanceTrip(id: string, to: "travelling" | "arrived", by: 
 /** Local mode has no driver app on the other side, so there is nobody to report the position to. */
 export async function reportJobPosition(_id: string, _position: LatLng): Promise<void> {}
 
+export async function reportPosition(_position: LatLng): Promise<void> {}
+
+// Local mode has no server, so there is nothing to send push notifications (lib/push.ts never calls these then).
+export async function registerPush(_token: string, _platform: "android" | "ios"): Promise<{ pushEnabled: boolean }> { return { pushEnabled: false }; }
+export async function unregisterPush(_token: string): Promise<void> {}
+
 export async function setNeededParts(id: string, text: string): Promise<void> {
   const me = await requireApproved();
   await locked(async () => {

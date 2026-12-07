@@ -4,7 +4,7 @@ import { Stack as RouterStack, useLocalSearchParams } from "expo-router";
 import { useAuth } from "../../mechanic/context/Auth";
 import { useToast } from "../../mechanic/context/Toast";
 import * as api from "../../mechanic/lib/api";
-import { registerForPush } from "../../mechanic/lib/push";
+import { registerForPush, unregisterFromPush } from "../../mechanic/lib/push";
 import type { Settings } from "../../mechanic/types";
 import { Body, Button, Card, H2, Screen, Stack, SwitchRow } from "../../mechanic/components/ui";
 import { colors, space } from "../../mechanic/theme";
@@ -34,6 +34,7 @@ export default function SettingsScreen() {
         const r = await registerForPush();
         if (!r.ok) toast.info(r.reason);
       }
+      if (k === "notifyPush" && !v) await unregisterFromPush();
       setMe(await api.updateMe({ settings: { ...me.settings, [k]: v } }));
     } catch (e) { toast.error((e as Error).message); }
   };

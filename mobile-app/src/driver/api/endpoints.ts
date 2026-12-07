@@ -125,6 +125,9 @@ export const api = {
   notifications: () => apiRequest<{ unread: number; items: AppNotification[] }>('/notifications'),
   markRead: (id: string) => apiRequest<{ ok: boolean }>(`/notifications/${id}/read`, { method: 'PATCH' }),
   markAllRead: () => apiRequest<{ ok: boolean }>('/notifications/read-all', { method: 'POST' }),
+  /** Links this phone's Firebase token to the signed-in driver (see src/push/push.ts). */
+  registerPush: (token: string, platform: 'android' | 'ios') => apiRequest<{ ok: boolean; pushEnabled: boolean }>('/push/register', { method: 'POST', body: { token, platform } }),
+  unregisterPush: (token: string) => apiRequest<{ ok: boolean }>('/push/unregister', { method: 'POST', body: { token } }),
 
   // Development simulator (only works when the backend enables it; every step is labelled SIMULATOR)
   devSampleData: (p: GeoPoint) => apiRequest<{ created: boolean; reason?: string }>('/dev/sample-data', { method: 'POST', body: p }),

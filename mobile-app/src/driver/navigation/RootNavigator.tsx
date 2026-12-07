@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View } from 'react-native';
-import { NavigationContainer, DefaultTheme, useIsFocused } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, createNavigationContainerRef, useIsFocused } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +9,8 @@ import { Icon } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import type { AuthStackParams, MainStackParams, TabParams } from './types';
+import { api } from '../api/endpoints';
+import { listenForPush } from '../../push/push';
 
 import { SplashScreen } from '../screens/auth/SplashScreen';
 import { LoginScreen } from '../screens/auth/LoginScreen';
@@ -158,11 +160,32 @@ function Auth() {
   );
 }
 
+const navigation = createNavigationContainerRef<MainStackParams>();
+
+/** While a driver is signed in: a tapped notification opens the request it is about, and the unread count follows. */
+function usePushNavigation(signedIn: boolean) {
+  const { refreshUnread } = useApp();
+  useEffect(() => {
+    if (!signedIn) return;
+    return listenForPush('driver', api.registerPush, (data) => {
+      refreshUnread();
+      const open = (tries: number) => {
+        // After a tap that started the app, the screens may need a moment to mount.
+        if (!navigation.isReady()) { if (tries > 0) setTimeout(() => open(tries - 1), 300); return; }
+        if (data.requestId) navigation.navigate('RequestDetail', { id: data.requestId });
+        else navigation.navigate('Notifications');
+      };
+      open(10);
+    });
+  }, [signedIn, refreshUnread]);
+}
+
 export function RootNavigator() {
   const { status } = useAuth();
+  usePushNavigation(status === 'signedIn');
   if (status === 'loading') return <SplashScreen />;
   return (
-    <NavigationContainer theme={theme}>
+    <NavigationContainer theme={theme} ref={navigation}>
       {status === 'signedIn' ? <Main /> : <Auth />}
     </NavigationContainer>
   );

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { track } from '../lib/analytics.js';
 import { getDb, nowIso, tx } from '../db/index.js';
 import {
   verifyPassword, burnPasswordCheck, hashPassword, randomToken, sha256, passwordPolicyError,
@@ -65,6 +66,7 @@ router.post('/login', async (req, res) => {
     .run(nowIso(), staff.id);
   await logLogin(req, staff.id, email, true);
   await createSession(req, res, staff.id, remember);
+  track('admin_console', staff.id, 'login', { method: 'password' });
   res.json({ ok: true });
 });
 

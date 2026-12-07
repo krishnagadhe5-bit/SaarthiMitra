@@ -4,3 +4,8 @@ server/data/
 server/uploads/
 *.log
 .env
+.env.*
+!.env.example
+# Firebase keys are never committed
+*service-account*.json
+*firebase-adminsdk*.json
