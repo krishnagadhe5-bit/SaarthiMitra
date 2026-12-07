@@ -257,6 +257,9 @@ export function RequestDetailScreen({ route, navigation }: MainScreen<'RequestDe
         <Button title="Cancel request" icon="close" variant="secondary" loading={busy === 'cancel'} style={{ marginTop: spacing.sm, borderColor: colors.danger }}
           onPress={() => confirmDialog('Cancel this request?', 'The mechanic / shop will be informed. You can raise a new request later.', 'Cancel request',
             () => act('cancel', () => api.cancelRequest(r.id, 'Cancelled by driver')), true)} />
+      ) : r.cancelLocked && !r.isTerminal ? (
+        <Notice tone="info" title="This request can no longer be cancelled"
+          text="Your mechanic has reached you or is less than 1 km away. If the mechanic has not come, or asks you to cancel and pay outside SaarthiMitra, tap Report a problem." />
       ) : null}
     </Screen>
   );

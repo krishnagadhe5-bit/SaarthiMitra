@@ -49,7 +49,8 @@ export default function JobDetail() {
   // Location tracking runs only for an open job that is not yet on site, and only while this screen is in front.
   const tripStep = job && job.status === "accepted" && (job.jobStatus === "accepted" || job.jobStatus === "travelling") ? job.jobStatus : null;
   const onReach = useCallback((to: "travelling" | "arrived") => advance(to, "gps"), [advance]);
-  const trip = useTripTracking(job ? { lat: job.location.lat, lng: job.location.lng } : null, tripStep, onReach);
+  const onPosition = useCallback((position: { lat: number; lng: number }) => { api.reportJobPosition(id, position).catch(() => undefined); }, [id]);
+  const trip = useTripTracking(job ? { lat: job.location.lat, lng: job.location.lng } : null, tripStep, onReach, onPosition);
 
   if (error && !loaded) return <Screen><ErrorState message={error} onRetry={reload} /></Screen>;
   if (!loaded) return <Screen scroll={false}><Spinner /></Screen>;

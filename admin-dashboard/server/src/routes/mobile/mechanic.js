@@ -10,7 +10,7 @@ import { throttle } from '../../lib/throttle.js';
 import { distanceKm, livePosition } from '../../lib/location.js';
 import {
   AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, issueSession, endSession,
-  appAuth, notifyApp, decodeDataUrl, storeFile, addRequestMedia, mediaPath, addRequestEvent, BREAKDOWN_CATEGORIES,
+  appAuth, notifyApp, decodeDataUrl, storeFile, addRequestMedia, mediaPath, addRequestEvent, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
 } from '../../lib/mobile.js';
 
 const router = Router();
@@ -206,8 +206,22 @@ function position(body) {
   const p = latLng(body);
   return p ?? null;
 }
-async function sharePosition(db, mechanicId, pos) {
-  if (pos) await db.prepare('UPDATE mechanics SET location_sharing = 1, live_lat = ?, live_lng = ?, location_updated_at = ? WHERE id = ?').run(pos.lat, pos.lng, nowIso(), mechanicId);
+/**
+ * Stores the position the mechanic's phone reported. When that puts the mechanic within
+ * CANCEL_LOCK_KM of the driver they are on the way to, the driver's cancel option is locked.
+ */
+async function sharePosition(mechanicId, pos) {
+  if (!pos) return;
+  await tx(async (db) => {
+    const now = nowIso();
+    await db.prepare('UPDATE mechanics SET location_sharing = 1, live_lat = ?, live_lng = ?, location_updated_at = ? WHERE id = ?').run(pos.lat, pos.lng, now, mechanicId);
+    const job = await db.prepare(`SELECT r.id, r.status, r.user_id, r.lat, r.lng FROM requests r JOIN request_app a ON a.request_id = r.id
+      WHERE r.mechanic_id = ? AND r.status IN ('mechanic_assigned','on_the_way') AND a.cancel_locked_at IS NULL AND r.lat IS NOT NULL`).get(mechanicId);
+    if (!job || distanceKm(pos.lat, pos.lng, job.lat, job.lng) > CANCEL_LOCK_KM) return;
+    await db.prepare('UPDATE request_app SET cancel_locked_at = ? WHERE request_id = ?').run(now, job.id);
+    await addRequestEvent(db, job.id, job.status, `The mechanic is within ${CANCEL_LOCK_KM} km of the driver. The driver can no longer cancel this request.`, 'mechanic', mechanicId);
+    await notifyApp(db, 'driver', job.user_id, 'REQUEST', 'Mechanic is nearby', `Your mechanic is less than ${CANCEL_LOCK_KM} km away for request ${job.id}.`, job.id);
+  });
 }
 
 router.post('/mechanic/availability', auth, async (req, res) => {
@@ -215,7 +229,7 @@ router.post('/mechanic/availability', auth, async (req, res) => {
   const out = await tx(async (db) => {
     const m = await approved(db, req.acc);
     await db.prepare('UPDATE mechanics SET availability = ? WHERE id = ?').run(req.body.available ? 'online' : 'offline', m.id);
-    await sharePosition(db, m.id, position(req.body));
+    await sharePosition(m.id, position(req.body));
     return viewOf(db, req.acc);
   });
   res.json(out);
@@ -355,7 +369,7 @@ router.get('/mechanic/requests', auth, async (req, res) => {
   if (m.availability !== 'online') return res.json({ state: 'blocked', reason: 'unavailable', requests: [] });
   // The app sends the phone's position when location is already allowed; it keeps live tracking current.
   const pos = latLng({ lat: Number(req.query.lat), lng: Number(req.query.lng) });
-  if (pos && req.query.lat !== undefined) await sharePosition(db, m.id, pos);
+  if (pos && req.query.lat !== undefined) await sharePosition(m.id, pos);
   const me = await db.prepare('SELECT * FROM mechanics WHERE id = ?').get(m.id);
   const hasOrigin = !!originOf(me);
   const requests = (await Promise.all((await db.prepare(`SELECT * FROM requests WHERE ${OPEN_SQL} ORDER BY created_at DESC LIMIT 100`).all())
@@ -454,6 +468,16 @@ router.post('/mechanic/jobs/:id/status', auth, async (req, res) => {
   res.json(out);
 });
 
+// The phone's position while the mechanic is on the way to a job. Body: { lat, lng }.
+router.post('/mechanic/jobs/:id/position', auth, async (req, res) => {
+  const pos = position(req.body);
+  if (!pos) throw invalid('A position is required.');
+  const m = await approved(getDb(), req.acc);
+  await myOpenJob(getDb(), m, req.params.id);
+  await sharePosition(m.id, pos);
+  res.json({ ok: true });
+});
+
 // Travelling / arrived, from the phone's location ("gps") or the mechanic's own tap ("manual"). Only moves forward.
 router.post('/mechanic/jobs/:id/trip', auth, async (req, res) => {
   const { to, by } = req.body ?? {};
@@ -462,7 +486,7 @@ router.post('/mechanic/jobs/:id/trip', auth, async (req, res) => {
     const m = await approved(db, req.acc);
     const r = await myOpenJob(db, m, req.params.id);
     const app = await appRow(db, r.id);
-    await sharePosition(db, m.id, position(req.body));
+    await sharePosition(m.id, position(req.body));
     const cur = stepOf(r, app);
     if (ORDER.indexOf(cur) < ORDER.indexOf(to)) {
       await moveJob(db, m, r, app, to === 'arrived' && cur === 'accepted' ? ['travelling', 'arrived'] : [to], by);

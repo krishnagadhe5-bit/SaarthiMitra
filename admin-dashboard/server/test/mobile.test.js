@@ -196,7 +196,8 @@ test('SOS: raised once, offered in range without contact details, accepted by on
   const arrived = await app('POST', `/mechanic/jobs/${id}/trip`, { token: a.token, body: { to: 'arrived', by: 'gps', lat: 18.4501, lng: 73.8601 } });
   assert.deepEqual(arrived.json.timeline.map((t) => t.status), ['accepted', 'travelling', 'arrived']);
   assert.equal((await app('GET', `/requests/${id}`, { token })).json.status, 'MECHANIC_ARRIVED');
-  assert.equal((await app('POST', `/requests/${id}/cancel`, { token })).status, 200, 'a driver can still cancel on arrival');
+  const refused = await app('POST', `/requests/${id}/cancel`, { token });
+  assert.deepEqual([refused.status, refused.json.error.code], [409, 'CANCEL_LOCKED'], 'a driver cannot cancel once the mechanic has arrived');
 });
 
 test('completion, confirmation, rating and what the console records', async () => {
@@ -371,4 +372,48 @@ test('data export and deletion: Excel by day with driver/mechanic filters; perma
   assert.equal((await app('GET', '/mechanic/me', { token: mech.token })).status, 401);
   assert.deepEqual((await getDb().prepare("SELECT action FROM audit_logs WHERE action LIKE 'data.delete%' ORDER BY id").all()).map((a) => a.action),
     ['data.delete_requests', 'data.delete_driver', 'data.delete_mechanic']);
+});
+
+test('cancel lock: the driver can cancel until the mechanic is within 1 km or has arrived; staff still can', async () => {
+  const driver = await newDriver('9888800001', 'Lock Driver');
+  const token = driver.accessToken;
+  const mech = await newMechanic('9888800002', 'Lock Mechanic');
+  await submitAndApprove(mech);
+  const other = await newMechanic('9888800003', 'Other Mechanic');
+  await submitAndApprove(other);
+  const view = async (id) => (await app('GET', `/requests/${id}`, { token })).json;
+
+  // Far away: the driver may still cancel after a mechanic accepted.
+  const first = (await sos(token, 'client-ref-5001')).json.id;
+  await app('POST', `/mechanic/requests/${first}/accept`, { token: mech.token });
+  assert.equal((await app('POST', `/mechanic/jobs/${first}/position`, { token: other.token, body: { lat: 18.4501, lng: 73.8601 } })).status, 403, 'only the assigned mechanic reports a position for a job');
+  assert.equal((await app('POST', `/mechanic/jobs/${first}/position`, { token: mech.token, body: { lat: 18.48, lng: 73.83 } })).status, 200);
+  assert.deepEqual([(await view(first)).canCancel, (await view(first)).cancelLocked], [true, false], 'about 4 km away: not locked');
+  assert.equal((await app('POST', `/requests/${first}/cancel`, { token })).status, 200);
+
+  // Within 1 km: locked, and it stays locked.
+  const second = (await sos(token, 'client-ref-5002')).json.id;
+  await app('POST', `/mechanic/requests/${second}/accept`, { token: mech.token });
+  assert.equal((await app('POST', `/mechanic/jobs/${second}/position`, { token: mech.token, body: { lat: 18.4555, lng: 73.8645 } })).status, 200);
+  const locked = await view(second);
+  assert.deepEqual([locked.canCancel, locked.cancelLocked, locked.status], [false, true, 'MECHANIC_ACCEPTED']);
+  assert.ok(locked.history.some((h) => /within 1 km/.test(h.note ?? '')), 'the driver sees why');
+  const refused = await app('POST', `/requests/${second}/cancel`, { token });
+  assert.deepEqual([refused.status, refused.json.error.code], [409, 'CANCEL_LOCKED']);
+  assert.match(refused.json.error.message, /Report a problem/);
+  await app('POST', `/mechanic/jobs/${second}/position`, { token: mech.token, body: { lat: 18.48, lng: 73.83 } });
+  assert.equal((await view(second)).canCancel, false, 'moving away again does not unlock it');
+  assert.equal((await getDb().prepare("SELECT COUNT(*) AS n FROM request_events WHERE request_id = ? AND note LIKE '%within 1 km%'").get(second)).n, 1, 'recorded once');
+
+  // Staff can still cancel.
+  const ops = await login('operations_manager');
+  assert.equal((await call('POST', `/requests/${second}/cancel`, { cookie: ops, body: { reason: 'Driver reported the mechanic asked for cash outside the app.' } })).status, 200);
+
+  // No GPS: marking arrival by hand locks it as well.
+  const third = (await sos(token, 'client-ref-5003')).json.id;
+  await app('POST', `/mechanic/requests/${third}/accept`, { token: mech.token });
+  assert.equal((await view(third)).canCancel, true);
+  await app('POST', `/mechanic/jobs/${third}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual' } });
+  assert.deepEqual([(await view(third)).canCancel, (await view(third)).cancelLocked], [false, true]);
+  assert.equal((await app('POST', `/requests/${third}/cancel`, { token })).status, 409);
 });

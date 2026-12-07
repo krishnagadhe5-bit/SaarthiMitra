@@ -12,7 +12,7 @@ import { livePosition, bestDistance } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
   endSession, appAuth, notifyApp, notifyMechanic, sniffType, storeFile, addRequestMedia, mediaPath, nextRequestId, addRequestEvent,
-  BREAKDOWN_CATEGORIES, MAX_FILE_BYTES, smsConnected,
+  BREAKDOWN_CATEGORIES, MAX_FILE_BYTES, smsConnected, CANCEL_LOCKED_MESSAGE,
 } from '../../lib/mobile.js';
 
 const router = Router();
@@ -421,7 +421,9 @@ const TYRE_POSITIONS = {
   FRONT_LEFT: 'Front left', FRONT_RIGHT: 'Front right', REAR_LEFT_OUTER: 'Rear left (outer)', REAR_LEFT_INNER: 'Rear left (inner)',
   REAR_RIGHT_OUTER: 'Rear right (outer)', REAR_RIGHT_INNER: 'Rear right (inner)', TRAILER: 'Trailer axle', OTHER: 'Other',
 };
-const CANCELLABLE = ['pending', 'accepted', 'mechanic_assigned', 'on_the_way', 'arrived'];
+// The driver may cancel until the mechanic is close: see CANCEL_LOCK_KM. Arrival always ends it.
+const CANCELLABLE = ['pending', 'accepted', 'mechanic_assigned', 'on_the_way'];
+const cancelLocked = (r, app) => !!app?.cancel_locked_at || ['arrived', 'in_progress'].includes(r.status);
 const ACTOR = { customer: 'DRIVER', mechanic: 'PROVIDER', staff: 'SYSTEM', system: 'SYSTEM' };
 
 async function providerOf(db, m) {
@@ -457,7 +459,8 @@ async function requestOf(db, r) {
   const paid = await db.prepare("SELECT id, amount_paise, method, received_at FROM transactions WHERE request_id = ? AND status = 'success'").get(r.id);
   return {
     id: r.id, publicId: r.id, type: app?.type ?? 'BREAKDOWN', status, statusLabel,
-    isTerminal: r.status === 'completed' || r.status === 'cancelled', canCancel: CANCELLABLE.includes(r.status), canRetrySearch: false,
+    isTerminal: r.status === 'completed' || r.status === 'cancelled', canCancel: CANCELLABLE.includes(r.status) && !cancelLocked(r, app),
+    cancelLocked: cancelLocked(r, app), canRetrySearch: false,
     description: r.description ?? null, submittedVia: 'APP', createdAt: r.created_at, updatedAt: r.updated_at, completedAt: r.completed_at ?? null,
     driverConfirmedAt: app?.driver_confirmed_at ?? null, cancelReason: r.cancel_reason ?? null,
     location: r.lat == null ? null : { lat: r.lat, lng: r.lng, address: r.address ?? null, city: r.city ?? null, state: loc.state ?? null, source: loc.source ?? 'GPS' },
@@ -604,6 +607,7 @@ router.post('/requests/:id/cancel', auth, async (req, res) => {
   const reason = optStr(req.body?.reason, 300) ?? 'Cancelled by driver';
   const out = await tx(async (db) => {
     const r = await loadRequest(db, req.user.id, req.params.id);
+    if (cancelLocked(r, await db.prepare('SELECT cancel_locked_at FROM request_app WHERE request_id = ?').get(r.id))) throw new AppError(409, CANCEL_LOCKED_MESSAGE, 'CANCEL_LOCKED');
     if (!CANCELLABLE.includes(r.status)) throw new AppError(409, 'This request can no longer be cancelled.', 'NOT_CANCELLABLE');
     const now = nowIso();
     await db.prepare(`UPDATE requests SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, cancelled_by = 'customer', updated_at = ? WHERE id = ?`)

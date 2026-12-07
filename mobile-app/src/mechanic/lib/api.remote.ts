@@ -162,6 +162,14 @@ export async function advanceTrip(id: string, to: "travelling" | "arrived", by: 
   return call("POST", `/jobs/${encodeURIComponent(id)}/trip`, { to, by, ...(await knownPosition()) });
 }
 
+/**
+ * Tells the backend where the mechanic is while on the way to a job. Once the mechanic is within
+ * 1 km of the driver, the backend stops the driver cancelling the request.
+ */
+export async function reportJobPosition(id: string, position: LatLng): Promise<void> {
+  await call("POST", `/jobs/${encodeURIComponent(id)}/position`, position);
+}
+
 export async function setNeededParts(id: string, text: string): Promise<void> {
   await call("PUT", `/jobs/${encodeURIComponent(id)}/parts`, { text });
 }

@@ -195,6 +195,15 @@ export const mediaPath = (id) => `/api/v1/media/${id}`;
 
 /* ---------------- requests ---------------- */
 
+/**
+ * Once the assigned mechanic is this close to the driver (or has arrived), the driver can no longer
+ * cancel the request from the app. It stops a job being taken off the platform at the last moment:
+ * "cancel it in the app and pay me directly". Staff can still cancel from the console.
+ */
+export const CANCEL_LOCK_KM = 1;
+export const CANCEL_LOCKED_MESSAGE = 'Your mechanic has reached you or is less than 1 km away, so this request can no longer be cancelled. '
+  + 'If the mechanic has not come, or asks you to cancel and pay outside SaarthiMitra, use "Report a problem".';
+
 export async function nextRequestId(db) {
   const n = (await db.prepare("SELECT COALESCE(MAX(CAST(substr(id, 6) AS INTEGER)), 0) + 1 AS n FROM requests WHERE id LIKE 'SM-R-%'").get()).n;
   return `SM-R-${String(n).padStart(6, '0')}`;

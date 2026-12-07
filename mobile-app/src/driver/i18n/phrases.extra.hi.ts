@@ -140,4 +140,6 @@ export const HI_EXTRA: Record<string, string> = {
   'e.g. Engine stopped suddenly, smoke from bonnet': 'जैसे: इंजन अचानक बंद हो गया, बोनट से धुआँ निकल रहा है',
   'Enter Manually': 'हाथ से डालें',
   'No mechanic or shop has received these requests. For danger to life call 112.': 'किसी मैकेनिक या दुकान को ये अनुरोध नहीं मिले हैं। जान को खतरा हो तो 112 पर कॉल करें।',
+  'This request can no longer be cancelled': 'यह अनुरोध अब रद्द नहीं किया जा सकता',
+  'Your mechanic has reached you or is less than 1 km away. If the mechanic has not come, or asks you to cancel and pay outside SaarthiMitra, tap Report a problem.': 'आपका मैकेनिक आप तक पहुँच गया है या 1 किमी से कम दूरी पर है। अगर मैकेनिक नहीं आया है, या वह अनुरोध रद्द करके SaarthiMitra के बाहर भुगतान करने को कहता है, तो "समस्या की रिपोर्ट करें" पर टैप करें।',
 };

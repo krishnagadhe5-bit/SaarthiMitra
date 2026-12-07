@@ -32,6 +32,7 @@ export const listJobs = impl.listJobs;
 export const getJob = impl.getJob;
 export const updateJobStatus = impl.updateJobStatus;
 export const advanceTrip = impl.advanceTrip;
+export const reportJobPosition = impl.reportJobPosition;
 export const setNeededParts = impl.setNeededParts;
 export const completeJob = impl.completeJob;
 export const demoDriverPays = impl.demoDriverPays;

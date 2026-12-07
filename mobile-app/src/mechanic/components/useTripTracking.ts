@@ -12,6 +12,9 @@ const MOVED_M = 150;
 const MOVING_MS = 2; // ~7 km/h
 /** Fixes less accurate than this are shown but never used to change the job status. */
 const MAX_ACCURACY_M = 100;
+/** The position is reported at most this often, and at once when the mechanic first comes within NEAR_M. */
+const REPORT_EVERY_MS = 30000;
+const NEAR_M = 1000;
 
 export type TripState =
   | { kind: "idle" }
@@ -27,7 +30,11 @@ export type TripState =
  * is open and the app is in front, and stops otherwise. No background tracking, nothing is sent anywhere:
  * the result only moves this job's local status forward (accepted -> travelling -> arrived).
  */
-export function useTripTracking(dest: LatLng | null, step: "accepted" | "travelling" | null, onReach: (to: "travelling" | "arrived") => Promise<boolean>) {
+export function useTripTracking(
+  dest: LatLng | null, step: "accepted" | "travelling" | null, onReach: (to: "travelling" | "arrived") => Promise<boolean>,
+  /** Called with accurate fixes while travelling, so the backend knows how close the mechanic is. */
+  onPosition?: (position: LatLng) => void,
+) {
   const [state, setState] = useState<TripState>({ kind: "idle" });
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(AppState.currentState === "active");
@@ -36,6 +43,9 @@ export function useTripTracking(dest: LatLng | null, step: "accepted" | "travell
   const sent = useRef<Set<string>>(new Set());
   const reach = useRef(onReach);
   useEffect(() => { reach.current = onReach; }, [onReach]);
+  const report = useRef(onPosition);
+  useEffect(() => { report.current = onPosition; }, [onPosition]);
+  const reported = useRef({ at: 0, near: false });
 
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
   useEffect(() => { const s = AppState.addEventListener("change", (a) => setActive(a === "active")); return () => s.remove(); }, []);
@@ -63,6 +73,11 @@ export function useTripTracking(dest: LatLng | null, step: "accepted" | "travell
             const acc = pos.coords.accuracy ?? 9999;
             setState({ kind: "watching", distanceM: d, accuracyM: acc });
             if (acc > MAX_ACCURACY_M) return;
+            const near = d <= NEAR_M;
+            if (Date.now() - reported.current.at >= REPORT_EVERY_MS || (near && !reported.current.near)) {
+              reported.current = { at: Date.now(), near };
+              report.current?.({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+            }
             // Each step is sent once; if saving fails it is forgotten so the next fix can try again.
             const fire = (to: "travelling" | "arrived") => { if (!sent.current.has(to)) { sent.current.add(to); reach.current(to).then((ok) => { if (!ok) sent.current.delete(to); }); } };
             if (d <= ARRIVE_M) return fire("arrived");

@@ -126,12 +126,19 @@ const handle = {
   },
 };
 
+// Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS leaves an existing table
+// untouched, so databases created earlier get these columns here.
+const ADDED_COLUMNS = [
+  ['request_app', 'cancel_locked_at', 'TEXT'],
+];
+
 /** Opens the database, creates missing tables and the built-in service categories. Safe to call again. */
 export async function initDb() {
   if (engine) return handle;
   engine = await (DATABASE_URL ? openPostgres() : openEmbedded());
   const schema = readFileSync(resolve(here, 'schema.sql'), 'utf8');
   await handle.exec(schema);
+  await handle.exec(ADDED_COLUMNS.map(([table, column, type]) => `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type};`).join(' '));
   // Hosted PostgreSQL services such as Supabase expose the public schema through their own web API.
   // Row level security with no policies closes that door; this server connects as the tables' owner
   // and is not affected.

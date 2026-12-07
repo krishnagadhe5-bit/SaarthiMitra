@@ -165,6 +165,8 @@ export interface ServiceRequest {
   statusLabel: string;
   isTerminal: boolean;
   canCancel: boolean;
+  /** true once the mechanic is within 1 km or has arrived: the request can no longer be cancelled from the app. */
+  cancelLocked?: boolean;
   canRetrySearch: boolean;
   description: string | null;
   submittedVia: string;

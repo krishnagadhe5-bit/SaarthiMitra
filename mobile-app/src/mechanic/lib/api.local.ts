@@ -353,6 +353,9 @@ export async function advanceTrip(id: string, to: "travelling" | "arrived", by: 
   });
 }
 
+/** Local mode has no driver app on the other side, so there is nobody to report the position to. */
+export async function reportJobPosition(_id: string, _position: LatLng): Promise<void> {}
+
 export async function setNeededParts(id: string, text: string): Promise<void> {
   const me = await requireApproved();
   await locked(async () => {

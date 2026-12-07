@@ -231,7 +231,7 @@ router.post('/:id/assign', requirePermission('requests.manage'), async (req, res
       : `Assigned to ${m.name}${note ? `. ${note}` : ''}`;
     await addEvent(db, id, 'mechanic_assigned', eventNote, req.staff.id);
     // Keep the apps in step: the job starts afresh for the new mechanic, and everyone involved is told.
-    await db.prepare("UPDATE request_app SET job_status = 'accepted', timeline = '[]' WHERE request_id = ?").run(id);
+    await db.prepare("UPDATE request_app SET job_status = 'accepted', timeline = '[]', cancel_locked_at = NULL WHERE request_id = ?").run(id);
     await notifyMechanic(db, mechanicId, 'accepted', `SaarthiMitra assigned request ${id} to you. Open Jobs to see it.`, id);
     if (r.mechanic_id) await notifyMechanic(db, r.mechanic_id, 'info', `Request ${id} was reassigned to another mechanic.`, id);
     if (!r.is_demo) await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Mechanic assigned', `${m.name} was assigned to your request ${id}.`, id);
