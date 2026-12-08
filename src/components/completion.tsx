@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { ActivityIndicator, Modal, Pressable, SectionList, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Pressable, SectionList, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Print from "expo-print";
@@ -282,13 +282,27 @@ export function ReceiptSheet({ receipt, visible, onClose }: { receipt: Receipt |
   if (!receipt) return null;
   const r = receipt;
 
+  // Digits only, with the India code, for a WhatsApp chat link. Empty when the driver's number is unknown.
+  const driverDigits = (() => {
+    const d = r.customer.phone.replace(/\D/g, "");
+    return d.length === 10 ? `91${d}` : d.length >= 11 ? d : "";
+  })();
+
   const share = async () => {
     setBusy("share");
     try {
       if (!(await Sharing.isAvailableAsync())) throw new Error("Sharing is not available on this phone.");
       const { uri } = await Print.printToFileAsync({ html: receiptHtml(r), width: 595, height: 842 });
+      // The share sheet lists WhatsApp, Gmail, Messages and Drive; the mechanic picks the driver's chat there.
       await Sharing.shareAsync(uri, { mimeType: "application/pdf", dialogTitle: `Share receipt ${r.number}`, UTI: "com.adobe.pdf" });
     } catch (e) { toast.error((e as Error).message || "Could not create the PDF."); } finally { setBusy(""); }
+  };
+  // Opens WhatsApp straight to this driver's number with the receipt summary ready to send.
+  const whatsapp = async () => {
+    if (!driverDigits) { toast.error("The driver's phone number is not available on this job."); return; }
+    const text = `Hello ${r.customer.name}, your service receipt ${r.number} for job ${r.jobId} from ${r.business.name}.\nTotal: ${inr(r.total)} | Received: ${inr(r.received)} | Balance due: ${inr(r.balance)}`;
+    try { await Linking.openURL(`https://wa.me/${driverDigits}?text=${encodeURIComponent(text)}`); }
+    catch { toast.error("Could not open WhatsApp. Is it installed?"); }
   };
   const print = async () => {
     setBusy("print");
@@ -353,6 +367,8 @@ export function ReceiptSheet({ receipt, visible, onClose }: { receipt: Receipt |
         </View>
         <Text style={{ fontSize: font.xs + 1, lineHeight: 16, color: colors.muted }}>Made from the completion report and your profile. Not a GST tax invoice: no GSTIN or tax is added.</Text>
       </View>
+      <Button title="WhatsApp the driver" icon="logo-whatsapp" variant="ghost" disabled={busy !== "" || !driverDigits} onPress={whatsapp} />
+      <Text style={{ fontSize: font.xs + 1, lineHeight: 16, color: colors.muted }}>Opens the driver's WhatsApp chat with the receipt summary. To send the PDF itself, tap Share PDF and choose the driver's chat in WhatsApp.</Text>
       {busy === "share" && <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}><ActivityIndicator color={colors.blue} /><Text style={{ color: colors.muted }}>Creating PDF...</Text></View>}
     </FullSheet>
   );
