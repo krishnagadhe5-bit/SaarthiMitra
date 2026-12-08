@@ -153,6 +153,7 @@ export function TruckFormScreen({ route, navigation }: MainScreen<'TruckForm'>) 
               <Badge label={KYC_LABEL[truck.verificationStatus] || truck.verificationStatus} tone={toneOf(truck.verificationStatus)} />
             </View>
             <Text style={{ color: colors.textMuted, marginTop: 4 }}>Upload the Registration Certificate (RC). It is reviewed manually by the SaarthiMitra team.</Text>
+            {truck.verificationRemarks ? <Text style={{ color: colors.text, marginTop: 6 }}>{truck.verificationRemarks}</Text> : null}
           </Card>
           {(['TRUCK_PHOTO', 'RC'] as const).map((d) => {
             const url = d === 'RC' ? truck.rcUrl : truck.photoUrl;

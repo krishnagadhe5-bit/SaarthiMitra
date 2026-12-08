@@ -1,5 +1,5 @@
 export type Permission =
-  | 'dashboard.view' | 'users.view' | 'users.manage' | 'users.block'
+  | 'dashboard.view' | 'users.view' | 'users.manage' | 'users.block' | 'drivers.verify'
   | 'mechanics.view' | 'mechanics.verify' | 'mechanics.manage' | 'categories.view'
   | 'requests.view' | 'requests.manage' | 'audit.view' | 'staff.manage' | 'analytics.view' | 'finance.view'
   | 'tracking.view' | 'support.view' | 'support.manage' | 'reviews.view' | 'reviews.moderate'

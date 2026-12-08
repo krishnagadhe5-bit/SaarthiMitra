@@ -12,6 +12,8 @@ const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const UsersListPage = lazy(() => import('./pages/users/UsersListPage'));
 const UserDetailPage = lazy(() => import('./pages/users/UserDetailPage'));
+const DriverVerificationPage = lazy(() => import('./pages/drivers/DriverVerificationPage'));
+const DriverVerificationDetailPage = lazy(() => import('./pages/drivers/DriverVerificationDetailPage'));
 const MechanicsListPage = lazy(() => import('./pages/mechanics/MechanicsListPage'));
 const MechanicDetailPage = lazy(() => import('./pages/mechanics/MechanicDetailPage'));
 const VerificationPage = lazy(() => import('./pages/mechanics/VerificationPage'));
@@ -69,6 +71,8 @@ export default function App() {
                 <Route index element={guard(['dashboard.view'], <DashboardPage />)} />
                 <Route path="users" element={guard(['users.view'], <UsersListPage />)} />
                 <Route path="users/:id" element={guard(['users.view'], <UserDetailPage />)} />
+                <Route path="drivers/verification" element={guard(['users.view'], <DriverVerificationPage />)} />
+                <Route path="drivers/verification/:id" element={guard(['users.view'], <DriverVerificationDetailPage />)} />
                 <Route path="mechanics" element={guard(['mechanics.view'], <MechanicsListPage />)} />
                 <Route path="mechanics/verification" element={guard(['mechanics.view'], <VerificationPage />)} />
                 <Route path="mechanics/:id" element={guard(['mechanics.view'], <MechanicDetailPage />)} />

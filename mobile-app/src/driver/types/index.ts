@@ -87,6 +87,8 @@ export interface Truck {
   photoUrl: string | null;
   rcUrl: string | null;
   verificationStatus: string;
+  /** The SaarthiMitra team's note on the last review (e.g. why the RC was rejected). */
+  verificationRemarks?: string | null;
   isPrimary: boolean;
   tyre: TyreInfo | null;
   /** null until the driver enters the truck's size and weight. */

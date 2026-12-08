@@ -58,6 +58,11 @@ router.get('/summary', async (req, res) => {
       LEFT JOIN mechanics m ON m.id = r.mechanic_id
       ORDER BY r.created_at DESC LIMIT 8`).all();
   }
+  if (has(req, 'users.view')) {
+    out.pendingDriverVerification = (await db.prepare(`SELECT COUNT(*) AS n FROM users u JOIN driver_profiles p ON p.user_id = u.id
+      WHERE u.is_demo = 0 AND ((p.data::jsonb #>> '{kyc,status}') = 'PENDING_VERIFICATION' OR EXISTS (SELECT 1 FROM driver_trucks t
+        WHERE t.user_id = u.id AND (t.data::jsonb ->> 'verificationStatus') = 'PENDING_VERIFICATION'))`).get()).n;
+  }
   if (has(req, 'mechanics.view')) {
     out.pendingApprovals = await db.prepare(`
       SELECT id, name, business_name, city, verification_status, applied_at FROM mechanics

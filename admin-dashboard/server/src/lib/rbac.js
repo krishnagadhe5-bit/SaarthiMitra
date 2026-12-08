@@ -7,6 +7,7 @@ export const PERMISSIONS = {
   'users.view': 'View customers and their contact details',
   'users.manage': 'Activate / deactivate customer accounts',
   'users.block': 'Block / unblock customer accounts',
+  'drivers.verify': 'Review, approve and reject truck drivers\' licences and truck documents',
   'mechanics.view': 'View mechanics',
   'mechanics.verify': 'Review, approve and reject mechanic applications',
   'mechanics.manage': 'Suspend and reactivate mechanics',
@@ -34,7 +35,7 @@ export const PERMISSIONS = {
 
 export const PERMISSION_GROUPS = [
   ['Overview', ['dashboard.view', 'analytics.view']],
-  ['Customers', ['users.view', 'users.manage', 'users.block']],
+  ['Customers', ['users.view', 'users.manage', 'users.block', 'drivers.verify']],
   ['Mechanics', ['mechanics.view', 'mechanics.verify', 'mechanics.manage', 'categories.view']],
   ['Operations', ['requests.view', 'requests.manage', 'tracking.view']],
   ['Support & reviews', ['support.view', 'support.manage', 'reviews.view', 'reviews.moderate']],
@@ -53,7 +54,7 @@ export const ROLES = {
   operations_manager: {
     label: 'Operations Manager', description: 'Runs day-to-day assistance operations and live tracking.',
     permissions: ['dashboard.view', 'requests.view', 'requests.manage', 'tracking.view', 'mechanics.view', 'users.view',
-      'users.block', 'categories.view', 'analytics.view', 'support.view', 'reviews.view',
+      'users.block', 'drivers.verify', 'categories.view', 'analytics.view', 'support.view', 'reviews.view',
       'notifications.send', 'notifications.emergency', 'kb.view', 'kb.edit', 'kb.approve'],
   },
   mechanic_manager: {
@@ -63,7 +64,7 @@ export const ROLES = {
   },
   support_executive: {
     label: 'Customer Support Executive', description: 'Handles customers, complaints and support tickets.',
-    permissions: ['dashboard.view', 'users.view', 'users.manage', 'requests.view', 'mechanics.view',
+    permissions: ['dashboard.view', 'users.view', 'users.manage', 'drivers.verify', 'requests.view', 'mechanics.view',
       'support.view', 'support.manage', 'reviews.view', 'notifications.send', 'kb.view', 'kb.edit'],
   },
   finance_manager: {

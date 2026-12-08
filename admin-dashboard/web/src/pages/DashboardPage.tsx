@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity, ArrowRight, CheckCircle2, ClipboardList, Clock, ShieldCheck, UserPlus, Users, UserCheck, Wrench, XCircle,
-  ShieldQuestion, CircleUserRound,
+  ShieldQuestion, CircleUserRound, IdCard,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useApi } from '../hooks/useApi';
@@ -20,6 +20,7 @@ interface Summary {
   stats: Record<'totalUsers' | 'activeUsers' | 'totalMechanics' | 'verifiedMechanics' | 'pendingVerification'
     | 'totalRequests' | 'activeRequests' | 'completedRequests' | 'cancelledRequests', number>;
   recentRequests?: { id: string; status: RequestStatus; priority: Priority; created_at: string; city: string; category: string; customer_name: string; mechanic_name: string | null }[];
+  pendingDriverVerification?: number;
   pendingApprovals?: { id: number; name: string; business_name: string | null; city: string; verification_status: VerificationStatus; applied_at: string }[];
   recentActivity: { kind: 'request' | 'mechanic' | 'user'; ref: string; detail: string; actor: string | null; created_at: string }[];
 }
@@ -88,6 +89,11 @@ export default function DashboardPage() {
           {can('mechanics.verify') && (
             <ButtonLink to="/mechanics/verification" icon={<ShieldCheck className="size-4" />}>
               Review applications{s ? ` (${s.pendingVerification})` : ''}
+            </ButtonLink>
+          )}
+          {can('drivers.verify') && summary.data?.pendingDriverVerification !== undefined && (
+            <ButtonLink to="/drivers/verification" icon={<IdCard className="size-4" />}>
+              Driver documents ({summary.data.pendingDriverVerification})
             </ButtonLink>
           )}
           {can('requests.view') && (

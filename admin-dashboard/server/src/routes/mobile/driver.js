@@ -233,6 +233,10 @@ router.post('/drivers/documents', auth, upload.single('file'), async (req, res) 
     const d = await loadData(db, req.user.id);
     const id = await savePrivateImage(db, req.user.id, req.file, { allowPdf: true });
     d.documents = [{ id, docType, status: 'UPLOADED', createdAt: nowIso() }, ...d.documents.filter((x) => x.docType !== docType)];
+    // A new licence photo after submitting means the earlier review no longer covers it.
+    if (d.kyc.status !== 'NOT_SUBMITTED' && d.kyc.status !== 'RESUBMISSION_REQUIRED') {
+      d.kyc = { status: 'RESUBMISSION_REQUIRED', remarks: 'Licence photo changed – please submit again.' };
+    }
     await saveData(db, req.user.id, d);
     return profileOf(db, req.user.id);
   });
@@ -244,8 +248,9 @@ router.post('/drivers/kyc/submit', auth, async (req, res) => {
     const d = await loadData(db, req.user.id);
     if (!d.licence.number || !d.licence.type || !d.licence.expiryDate) throw new AppError(400, 'Please add your licence number, type and expiry date first.', 'INCOMPLETE');
     if (!d.documents.some((x) => x.docType === 'LICENCE_FRONT')) throw new AppError(400, 'Please upload the front photo of your licence first.', 'INCOMPLETE');
-    // The admin console has no licence review screen yet, so nothing is approved automatically.
-    d.kyc = { status: 'PENDING_VERIFICATION', remarks: 'Received by SaarthiMitra. Licence review is not available yet, so it has not been verified.' };
+    if (d.kyc.status === 'PENDING_VERIFICATION') return profileOf(db, req.user.id); // already waiting: keep its place in the queue
+    // Staff review it in the admin console (Driver Verification); nothing is approved automatically.
+    d.kyc = { status: 'PENDING_VERIFICATION', remarks: 'Received by SaarthiMitra. Our team will review your licence.', submittedAt: nowIso() };
     await saveData(db, req.user.id, d);
     return profileOf(db, req.user.id);
   });
@@ -294,6 +299,7 @@ function truckOf(row) {
   return {
     id: row.id, registrationNumber: row.reg_number, model: d.model, manufacturer: d.manufacturer, truckType: d.truckType, axles: d.axles,
     fuelType: d.fuelType, photoUrl: filePath(d.photoFileId), rcUrl: filePath(d.rcFileId), verificationStatus: d.verificationStatus,
+    verificationRemarks: d.verificationRemarks ?? null,
     isPrimary: !!row.is_primary, tyre: d.tyre, dimensions: d.dimensions, createdAt: row.created_at,
   };
 }
@@ -351,6 +357,11 @@ router.put('/trucks/:id', auth, async (req, res) => {
         throw new AppError(409, 'Another truck has this registration number.', 'DUPLICATE_TRUCK');
       }
     }
+    // A verified or rejected truck whose registration number changes goes back for review.
+    if (reg !== row.reg_number && ['VERIFIED', 'REJECTED'].includes(d.verificationStatus)) {
+      d.verificationStatus = d.rcFileId ? 'PENDING_VERIFICATION' : 'NOT_SUBMITTED';
+      d.verificationRemarks = null;
+    }
     if (b.model !== undefined) d.model = optStr(b.model, 80);
     if (b.manufacturer !== undefined) d.manufacturer = optStr(b.manufacturer, 80);
     if (b.truckType !== undefined) d.truckType = optStr(b.truckType, 40);
@@ -375,7 +386,7 @@ router.post('/trucks/:id/documents', auth, upload.single('file'), async (req, re
     const d = JSON.parse(row.data);
     const id = await savePrivateImage(db, req.user.id, req.file, { allowPdf: docType === 'RC' });
     if (docType === 'TRUCK_PHOTO') d.photoFileId = id;
-    else { d.rcFileId = id; d.verificationStatus = 'PENDING_VERIFICATION'; }
+    else { d.rcFileId = id; d.verificationStatus = 'PENDING_VERIFICATION'; d.verificationRemarks = null; }
     await db.prepare('UPDATE driver_trucks SET data = ? WHERE id = ?').run(JSON.stringify(d), row.id);
     return truckOf(await loadTruck(db, req.user.id, row.id));
   });

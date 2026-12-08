@@ -24,6 +24,7 @@ import reportRoutes from './routes/reports.js';
 import { analyticsRouter as aiRoutes, ingestRouter } from './routes/ai.js';
 import mobileRoutes from './routes/mobile/index.js';
 import dataRoutes from './routes/data.js';
+import driverVerificationRoutes from './routes/driverVerification.js';
 
 export function createApp() {
   const app = express();
@@ -68,6 +69,7 @@ export function createApp() {
   api.use('/reports', reportRoutes);
   api.use('/ai', aiRoutes);
   api.use('/data', dataRoutes);
+  api.use('/driver-verification', driverVerificationRoutes);
   api.use((_req, _res, next) => next(new HttpError(404, 'API route not found.', 'not_found')));
   // The driver and mechanic apps. Mounted first so /api/v1 never reaches the staff API below.
   app.use('/api/v1', mobileRoutes);

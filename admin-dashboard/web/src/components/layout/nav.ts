@@ -1,5 +1,5 @@
 import {
-  LayoutDashboard, Users, Wrench, ShieldCheck, Tags, ClipboardList, Activity, CheckCircle2, XCircle, Map, MessageSquareWarning,
+  LayoutDashboard, Users, IdCard, Wrench, ShieldCheck, Tags, ClipboardList, Activity, CheckCircle2, XCircle, Map, MessageSquareWarning,
   LifeBuoy, Star, MessageSquareText, Bot, BookOpen, Receipt, IndianRupee, Wallet, FileBarChart, Gauge, UserCog, KeyRound,
   Bell, History, Settings, Shield, ScrollText, Database, type LucideIcon,
 } from 'lucide-react';
@@ -19,7 +19,12 @@ export interface NavSection { title: string; items: NavItem[] }
 
 export const NAV: NavSection[] = [
   { title: 'Overview', items: [{ label: 'Dashboard', to: '/', icon: LayoutDashboard, anyOf: ['dashboard.view'], phase: 1, match: (p) => p === '/' }] },
-  { title: 'User Management', items: [{ label: 'All Users', to: '/users', icon: Users, anyOf: ['users.view'], phase: 1, match: (p) => p.startsWith('/users') }] },
+  {
+    title: 'User Management', items: [
+      { label: 'All Users', to: '/users', icon: Users, anyOf: ['users.view'], phase: 1, match: (p) => p.startsWith('/users') },
+      { label: 'Driver Verification', to: '/drivers/verification', icon: IdCard, anyOf: ['users.view'], phase: 1, match: (p) => p.startsWith('/drivers/verification') },
+    ],
+  },
   {
     title: 'Mechanic Management', items: [
       { label: 'All Mechanics', to: '/mechanics', icon: Wrench, anyOf: ['mechanics.view'], phase: 1, match: (p) => p === '/mechanics' || /^\/mechanics\/\d+/.test(p) },
