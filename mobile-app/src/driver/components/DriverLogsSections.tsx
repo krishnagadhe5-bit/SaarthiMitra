@@ -10,8 +10,7 @@ import { RouteMap } from './RouteMap';
 import { JourneyRouteInfo } from './JourneyRouteInfo';
 import { useJourneyRoute } from '../hooks/useJourneyRoute';
 import { useLivePosition } from '../hooks/useLivePosition';
-import { useRouteTolls } from '../hooks/useRouteTolls';
-import { UpcomingTollCard } from './UpcomingTollCard';
+import { FASTAG_RECHARGE_ENABLED } from '../constants/features';
 import { DASHBOARD_PHOTOS, JourneyPhotoButton } from './HomeDashboardCards';
 import { useAuth } from '../context/AuthContext';
 import { resumeSharing } from '../sharing/liveShareRunner';
@@ -21,8 +20,6 @@ import { useNow } from '../hooks/useNow';
 import { api } from '../api/endpoints';
 import { journeyStatusLabel } from '../constants/logs';
 import { formatDuration, formatDay, minutesBetween } from '../utils/dates';
-import { isLowBalance } from '../utils/fastag';
-import { formatMoney } from '../utils/format';
 import type { DriverLogs } from '../hooks/useDriverLogs';
 import type { MainStackParams } from '../navigation/types';
 
@@ -30,9 +27,8 @@ type Nav = NativeStackNavigationProp<MainStackParams>;
 
 /**
  * Home dashboard sections under the four service cards: Ongoing Journey Info and My Vehicles & Logs
- * (Fuel Log, FASTag Status, Upcoming Toll Plaza). Fuel and FASTag values were typed by the driver and are
- * stored on this phone. The upcoming toll comes only from the configured toll-data source for the active
- * truck route; empty states say so instead of showing placeholders.
+ * (Fuel Log, FASTag Status). Fuel values were typed by the driver and are stored on this phone. FASTag
+ * recharge is shown as a locked "coming soon" card; empty states say so instead of showing placeholders.
  */
 export function DriverLogsSections({ logs }: { logs: DriverLogs }) {
   const navigation = useNavigation<Nav>();
@@ -46,12 +42,10 @@ export function DriverLogsSections({ logs }: { logs: DriverLogs }) {
     api.trucks().then((list) => setRegistration((list.find((t) => t.isPrimary) ?? list[0])?.registrationNumber ?? null)).catch(() => setRegistration(null));
   }, []);
 
-  const { journey, fuel, fastag } = logs;
+  const { journey, fuel } = logs;
   // The phone's GPS is followed only while a journey is active and this screen is in front.
   const gps = useLivePosition(!!journey && focused, 15000);
   const routeInfo = useJourneyRoute(profile?.id ?? null, journey, gps.position);
-  // Upcoming toll plaza: only during an active journey, from the same route and GPS readings (no extra subscription).
-  const tolls = useRouteTolls(journey, routeInfo, gps);
 
   // After the app is reopened, continue a live-share session whose journey is still running (or close it).
   const userId = profile?.id ?? null;
@@ -61,7 +55,6 @@ export function DriverLogsSections({ logs }: { logs: DriverLogs }) {
     if (userId && !logsLoading) resumeSharing(userId, journeyId, readCurrentPoint).catch(() => {});
   }, [userId, logsLoading, journeyId]);
   const lastFuel = fuel[0] ?? null;
-  const low = isLowBalance(fastag);
 
   return (
     <>
@@ -113,22 +106,21 @@ export function DriverLogsSections({ logs }: { logs: DriverLogs }) {
         <View style={st.tagRow}><SourceTag source={['DRIVER', 'LOCAL']} /></View>
       </Pressable>
 
-      <Pressable onPress={() => navigation.navigate('Fastag')} accessibilityRole="button" style={st.card}>
+      {/* FASTag recharge is locked until the official integration is approved (see constants/features.ts). */}
+      <View style={[st.card, !FASTAG_RECHARGE_ENABLED && st.cardLocked]}>
         <View style={st.row}>
           <View style={[st.iconBadge, { backgroundColor: tint(colors.secondary, 0.16) }]}><Icon name="credit-card-chip-outline" size={22} color={colors.secondary} /></View>
           <View style={{ flex: 1, marginHorizontal: spacing.md }}>
             <View style={st.titleRow}>
               <Text style={st.cardTitle}>{tx('Fastag Status')}</Text>
-              {low ? <Badge label="Low Balance" tone="warning" /> : null}
+              {FASTAG_RECHARGE_ENABLED ? null : <Badge label="COMING SOON" tone="warning" />}
             </View>
-            <Text style={st.sub}>{fastag.balance != null ? `${tx('Current balance')}: ${formatMoney(fastag.balance)}` : tx('Balance not entered')}</Text>
+            <Text style={st.sub}>{tx('FASTag recharge service is coming soon.')}</Text>
           </View>
-          <Button small title="Recharge" onPress={() => navigation.navigate('Recharge')} />
+          <Button small title="LOCKED" icon="lock-outline" variant="secondary" disabled onPress={() => undefined} />
         </View>
-        <View style={st.tagRow}><SourceTag source={fastag.balance != null ? ['DRIVER', 'LOCAL'] : 'AWAITING'} /></View>
-      </Pressable>
-
-      <UpcomingTollCard status={tolls.status} onPress={() => navigation.navigate('Toll')} />
+        <Text style={st.lockNote}>{tx('FASTag recharge will be available soon.')}</Text>
+      </View>
     </>
   );
 }
@@ -140,6 +132,8 @@ const st = StyleSheet.create({
   cardTitle: { flexShrink: 1, fontSize: font.body, fontWeight: '800', color: colors.text },
   sub: { fontSize: font.small, color: colors.textMuted, marginTop: 2 },
   tagRow: { marginTop: spacing.sm },
+  cardLocked: { backgroundColor: colors.secondaryLight, borderColor: tint(colors.secondary, 0.35) },
+  lockNote: { fontSize: font.small, color: colors.warningText, marginTop: spacing.sm },
   mapWrap: { marginVertical: spacing.sm },
   expand: { position: 'absolute', right: 8, bottom: 8, width: 28, height: 28, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
   btnStack: { alignItems: 'center', marginTop: spacing.sm },

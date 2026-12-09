@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { FASTAG_RECHARGE_ENABLED } from '../../constants/features';
 import { StyleSheet, View } from 'react-native';
 import { Text } from '../../components/T';
 import { colors, font, spacing } from '../../constants/theme';
@@ -20,6 +21,12 @@ const METHODS: { key: string; label: string; icon: 'bank' | 'qrcode-scan' | 'cre
  */
 export function RechargeScreen({ navigation }: MainScreen<'Recharge'>) {
   const [amount, setAmount] = useState('1000');
+
+  // Locked: this screen is never shown while FASTag recharge is not enabled.
+  useEffect(() => {
+    if (!FASTAG_RECHARGE_ENABLED) navigation.goBack();
+  }, [navigation]);
+  if (!FASTAG_RECHARGE_ENABLED) return null;
 
   return (
     <Screen edges={['left', 'right', 'bottom']} contentStyle={{ paddingBottom: spacing.xl }}>

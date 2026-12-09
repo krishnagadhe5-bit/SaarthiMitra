@@ -7,6 +7,7 @@ import { SourceTag } from '../../components/SourceTag';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import { repositories } from '../../data';
+import { FASTAG_RECHARGE_ENABLED } from '../../constants/features';
 import { LOW_BALANCE_PRESETS } from '../../constants/logs';
 import { parseNumber } from '../../utils/fuel';
 import { isLowBalance } from '../../utils/fastag';
@@ -82,7 +83,11 @@ export function FastagScreen({ navigation }: MainScreen<'Fastag'>) {
         <Text style={st.balance}>{saved.balance != null ? formatMoney(saved.balance) : tx('Not entered')}</Text>
         <View style={{ marginTop: spacing.sm }}><SourceTag source={['DRIVER', 'LOCAL']} /></View>
         {saved.updatedAt ? <Text style={st.meta}>{tx('You updated it')}: {formatDateTime(saved.updatedAt)}</Text> : null}
-        <Button small title="Recharge" icon="cash-plus" variant="secondary" onPress={() => navigation.navigate('Recharge')} style={{ marginTop: spacing.md, alignSelf: 'flex-start' }} />
+        {FASTAG_RECHARGE_ENABLED ? (
+          <Button small title="Recharge" icon="cash-plus" variant="secondary" onPress={() => navigation.navigate('Recharge')} style={{ marginTop: spacing.md, alignSelf: 'flex-start' }} />
+        ) : (
+          <Button small title="Locked" icon="lock-outline" variant="secondary" disabled onPress={() => undefined} style={{ marginTop: spacing.md, alignSelf: 'flex-start' }} />
+        )}
       </Card>
 
       <Notice tone="info" icon="information-outline" title="Entered by you" text="SaarthiMitra cannot read your real FASTag balance. Type the balance you see in your FASTag app or SMS, and update it after you recharge." />
