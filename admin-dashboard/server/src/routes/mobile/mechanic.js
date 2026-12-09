@@ -377,9 +377,8 @@ async function requestView(db, req, r, m) {
   };
 }
 
-// Tyre requests are not offered here (the mechanic app says so); staff assign those from the console.
-const OPEN_SQL = `is_demo = 0 AND mechanic_id IS NULL AND status IN ('pending','accepted') AND lat IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM request_app a WHERE a.request_id = requests.id AND a.type = 'TYRE')`;
+// Open to any approved mechanic within range: breakdown SOS and tyre requests alike.
+const OPEN_SQL = `is_demo = 0 AND mechanic_id IS NULL AND status IN ('pending','accepted') AND lat IS NOT NULL`;
 
 router.get('/mechanic/requests', auth, async (req, res) => {
   const db = getDb();

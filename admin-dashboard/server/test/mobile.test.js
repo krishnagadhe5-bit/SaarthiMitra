@@ -285,7 +285,7 @@ test('requests to places outside the platform are refused; staff can assign and 
   assert.deepEqual([denied.status, denied.json.error.code], [403, 'ACCOUNT_BLOCKED']);
 });
 
-test('tyre requests reach the console, are not offered in the mechanic feed, and staff can assign a mechanic', async () => {
+test('tyre requests reach the console and the mechanic feed, and a mechanic can accept one', async () => {
   const driver = await newDriver('9866600001', 'Tyre Driver');
   const token = driver.accessToken;
   const mech = await newMechanic('9866600002', 'Tyre Mechanic');
@@ -312,10 +312,8 @@ test('tyre requests reach the console, are not offered in the mechanic feed, and
   assert.match(detail.request.description, /2 x 295\/80R22\.5 \(radial, tubeless\); 1 damaged\. Position: Rear left \(outer\)\. Brand preference: MRF\. Tyre only.*Highway Tyres, 9000012345/);
 
   const feed = (await app('GET', '/mechanic/requests', { token: mech.token })).json;
-  assert.ok(!feed.requests.some((r) => r.id === id), 'tyre requests are not offered in the mechanic feed');
-  assert.equal((await app('POST', `/mechanic/requests/${id}/accept`, { token: mech.token })).status, 409);
-
-  assert.equal((await call('POST', `/requests/${id}/assign`, { cookie: ops, body: { mechanicId } })).status, 200);
+  assert.equal(feed.requests.find((r) => r.id === id)?.breakdownType, 'Tyre burst / replacement', 'tyre requests are offered in the mechanic feed');
+  assert.equal((await app('POST', `/mechanic/requests/${id}/accept`, { token: mech.token })).status, 200);
   const job = (await app('GET', `/mechanic/jobs/${id}`, { token: mech.token })).json;
   assert.deepEqual([job.breakdownType, job.jobStatus], ['Tyre burst / replacement', 'accepted']);
   const seen = (await app('GET', `/requests/${id}`, { token })).json;

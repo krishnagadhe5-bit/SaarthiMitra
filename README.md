@@ -25,4 +25,4 @@ What then happens:
 - A mechanic who submits the registration appears under **Verification**. After staff approve it, the mechanic can go Available, sees SOS requests within their travel distance, and accepts one.
 - Accepting, travelling, arriving and the completion report (with the amount charged) are added to the request's timeline. The driver's rating appears under **Reviews**, and problems reported from the app under **Complaints**.
 
-Not connected yet: SMS for OTP (the code is shown on screen with a notice), online payment (the driver pays the mechanic directly), tyre shops (a tyre request goes to the SaarthiMitra team, who assign a mechanic from **All Requests**), chat, and "Request this mechanic" for places listed from OpenStreetMap. The app says so in each of these places.
+Not connected yet: SMS for OTP (the code is shown on screen with a notice), online payment (the driver pays the mechanic directly), tyre shops (a tyre request goes to nearby mechanics, and the SaarthiMitra team can also assign one from **All Requests**), chat, and "Request this mechanic" for places listed from OpenStreetMap. The app says so in each of these places.

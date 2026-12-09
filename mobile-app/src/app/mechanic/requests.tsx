@@ -7,7 +7,7 @@ import { useAuth } from "../../mechanic/context/Auth";
 import { useToast } from "../../mechanic/context/Toast";
 import * as api from "../../mechanic/lib/api";
 import { Button, ErrorState, Screen } from "../../mechanic/components/ui";
-import { FeedState, FeedSummary, RequestListCard, RequestSkeleton, TyreBurstNote } from "../../mechanic/components/requests";
+import { FeedState, FeedSummary, RequestListCard, RequestSkeleton } from "../../mechanic/components/requests";
 import { useLoad } from "../../mechanic/components/useLoad";
 import { colors, font, space } from "../../mechanic/theme";
 
@@ -70,8 +70,6 @@ export default function Requests() {
           <Text style={{ fontSize: font.sm - 1, lineHeight: 18, color: colors.muted, textAlign: "center" }}>Requests beyond your {maxKm} km limit are hidden.</Text>
         </View>
       )}
-
-      <TyreBurstNote />
     </Screen>
   );
 }

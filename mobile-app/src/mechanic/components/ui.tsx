@@ -208,10 +208,12 @@ export const StatusBadge = ({ status }: { status: VerificationStatus }) => <Badg
 export function Notice({ tone = "blue", title, children }: { tone?: "blue" | "orange" | "red" | "green"; title?: string; children: ReactNode }) {
   const c = { blue: colors.blue, orange: colors.orange, red: colors.red, green: colors.green }[tone];
   const bg = { blue: colors.blueSoft, orange: colors.orangeSoft, red: colors.redSoft, green: colors.greenSoft }[tone];
+  // A sentence with a value in it ("Your profile is {status}.") arrives as an array of pieces, not one string.
+  const isText = [children].flat().every((x) => typeof x === "string" || typeof x === "number");
   return (
     <View style={{ backgroundColor: bg, borderLeftWidth: 5, borderLeftColor: c, padding: space.md, borderRadius: radius.md, gap: 2 }} accessibilityRole="alert">
       {title ? <Text style={{ fontWeight: "800", color: colors.ink, fontSize: font.md }}>{title}</Text> : null}
-      {typeof children === "string" ? <Text style={{ color: colors.ink, fontSize: font.sm + 1, lineHeight: 21 }}>{children}</Text> : children}
+      {isText ? <Text style={{ color: colors.ink, fontSize: font.sm + 1, lineHeight: 21 }}>{children}</Text> : children}
     </View>
   );
 }

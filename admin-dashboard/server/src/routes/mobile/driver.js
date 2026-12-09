@@ -420,7 +420,7 @@ const EVENT_LABEL = {
 // the SaarthiMitra team, who can assign a mechanic from the console. The statuses are the ones the app's
 // tyre screen knows, and never claim that a shop was notified.
 const TYRE_STATUS = {
-  pending: ['REQUESTED', 'Received by SaarthiMitra – waiting for the team to assign help'],
+  pending: ['REQUESTED', 'Sent to nearby mechanics – waiting for one to accept'],
   accepted: ['REQUESTED', 'Received by SaarthiMitra – the team is arranging help'],
   mechanic_assigned: ['FITTING_ASSIGNED', 'A mechanic has been assigned'],
   on_the_way: ['FITTING_ASSIGNED', 'The mechanic is on the way'],
@@ -554,8 +554,8 @@ async function createRequest(req, res, { type, category, categoryId, priority, d
     await addRequestEvent(db, id, 'pending', received, 'customer', u.id);
     await notifyApp(db, 'driver', u.id, 'REQUEST', notice[0], notice[1].replace('{id}', id), id);
     track('driver_app', u.id, 'service_request_created', { request_type: type, category, priority });
-    // Tyre requests are not offered to mechanics; staff assign those.
-    if (type !== 'TYRE') await pushNewRequestToMechanics(db, { id, lat: loc.lat, lng: loc.lng, city: loc.city }, BREAKDOWN_CATEGORIES[category]?.label ?? 'Breakdown');
+    // Tyre requests are offered to nearby mechanics just like breakdown SOS; staff can still assign one.
+    await pushNewRequestToMechanics(db, { id, lat: loc.lat, lng: loc.lng, city: loc.city }, type === 'TYRE' ? 'Tyre burst / replacement' : BREAKDOWN_CATEGORIES[category]?.label ?? 'Breakdown');
     return requestOf(db, await loadRequest(db, u.id, id));
   });
   res.json(out);
@@ -598,7 +598,7 @@ router.post('/requests/tyre', auth, async (req, res) => {
   await createRequest(req, res, {
     type: 'TYRE', category: 'TYRE', categoryId: 'flat_tyre', priority: 'high', description: lines.filter(Boolean).join(' '), tyre,
     received: 'Tyre request raised from the driver app',
-    notice: ['Tyre request received', 'Your tyre request {id} was received by SaarthiMitra. Tyre shops are not connected yet, so the team will assign help.'],
+    notice: ['Tyre request received', 'Your tyre request {id} was received and sent to available mechanics nearby. Tyre shops are not connected yet.'],
   });
 });
 

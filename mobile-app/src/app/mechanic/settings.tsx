@@ -13,7 +13,7 @@ const FAQ: [string, string][] = [
   ["When can I start receiving requests?", "After our team approves your documents. Then switch to Available on your dashboard."],
   ["Why can't I see any requests?", "Check that you are Available, and that your maximum travel distance covers the area. Requests beyond that distance are hidden."],
   ["When do I get paid?", "The driver pays after you mark the repair as completed. Completion and payment are tracked separately, so you can see which jobs are still awaiting payment in Job History."],
-  ["What about tyre burst calls?", "Tyre burst calls go through the separate Tyre Burst service with its own tyre-shop process."],
+  ["What about tyre burst calls?", "Tyre requests from drivers near you appear with your other requests. The details show the tyre size, how many are needed and whether fitting help is wanted."],
   ["I made a mistake in my profile", "Open My Profile and edit any section. If your verification was rejected, use Update my details on the status page."],
 ];
 

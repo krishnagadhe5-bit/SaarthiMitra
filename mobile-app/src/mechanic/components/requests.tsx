@@ -28,18 +28,6 @@ export function FeedSummary({ count, maxKm }: { count: number; maxKm: number }) 
   );
 }
 
-/** The Tyre Burst scope note, kept as a quiet inline line rather than a banner. */
-export function TyreBurstNote() {
-  return (
-    <View style={{ flexDirection: "row", gap: space.sm, alignItems: "flex-start", backgroundColor: colors.blueSoft, borderRadius: radius.md, padding: space.md }}>
-      <Ionicons name="information-circle" size={18} color={colors.blueDark} style={{ marginTop: 1 }} />
-      <Text style={{ flex: 1, fontSize: font.sm - 1, lineHeight: 19, color: colors.blueDark }}>
-        Tyre burst calls are handled by the separate Tyre Burst service and do not appear here.
-      </Text>
-    </View>
-  );
-}
-
 function MetaLine({ icon, children }: { icon: IconName; children: string }) {
   return (
     <View style={{ flexDirection: "row", gap: 6, alignItems: "flex-start" }}>
