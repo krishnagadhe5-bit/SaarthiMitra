@@ -1,12 +1,129 @@
 import React, { useEffect } from 'react';
-import { Linking } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/T';
-import { colors, spacing } from '../../constants/theme';
+import { colors, font, radius, spacing } from '../../constants/theme';
 import { Button, Card, Notice, Screen, SectionHeader } from '../../components/ui';
 import { EMERGENCY_HELPLINE } from '../../config/env';
 import type { MainScreen } from '../../navigation/types';
 
 const P = ({ children }: { children: React.ReactNode }) => <Text style={{ fontSize: 15, color: colors.text, lineHeight: 22, marginBottom: spacing.sm }}>{children}</Text>;
+
+/** A policy section: a titled card. Text starting with "• " is shown as a bullet with a hanging indent. */
+interface Section { title: string; lines: string[] }
+
+function PolicySection({ section }: { section: Section }) {
+  return (
+    <Card style={st.section}>
+      <Text style={st.title}>{section.title}</Text>
+      {section.lines.map((line, i) => {
+        const bullet = line.startsWith('• ');
+        return (
+          <View key={i} style={[st.row, i === section.lines.length - 1 && { marginBottom: 0 }]}>
+            {bullet ? <Text style={st.dot}>•</Text> : null}
+            <Text style={st.text}>{bullet ? line.slice(2) : line}</Text>
+          </View>
+        );
+      })}
+    </Card>
+  );
+}
+
+const PRIVACY: Section[] = [
+  {
+    title: 'What we collect and why',
+    lines: [
+      '• Account details: your name, mobile number, optional email, address, city, state and emergency contact. We use them to run your account, log you in with an OTP and contact you about your requests.',
+      '• Licence and truck details and the documents you upload (licence photos, RC, truck photo, profile photo), for verification by SaarthiMitra reviewers.',
+      '• Service requests: the problem, photos you attach, your truck details and your location, so a mechanic can find and help you.',
+      '• Location: collected only when you use location features, raise a request or turn on live location sharing. You can switch sharing off in Settings.',
+      '• Fuel, journey and FASTag entries you type are kept on your phone. We do not read your real FASTag balance.',
+      "• Technical data: your phone's notification token and when you were last active.",
+    ],
+  },
+  {
+    title: 'Who can see your data',
+    lines: [
+      '• The mechanic handling your request sees your name, phone number, truck and location for that request only. Other drivers never see your data.',
+      '• Authorised SaarthiMitra staff see your profile, documents and requests to verify accounts, give support and resolve complaints.',
+      '• Service providers that help us run the app may process data for us: hosting and file storage, push notifications (Firebase), map and place data (such as OpenStreetMap), usage analytics and, once connected, an SMS provider. They may use it only to provide those services.',
+      '• We do not sell your personal data. We share it with authorities only where the law requires.',
+    ],
+  },
+  {
+    title: 'Mechanic and provider data',
+    lines: [
+      'Mechanics give us their name, phone, identity proof, garage details, photos and location. These are used for verification and to show the mechanic to drivers who need help nearby. They are handled under the same protections described here.',
+    ],
+  },
+  {
+    title: 'Your rights and Delete Account',
+    lines: [
+      'You can see and correct your details in Profile, and withdraw location consent in Settings.',
+      'To delete your account go to Profile → Settings → Account Management → Delete Account. You confirm with an OTP sent to your number. Deletion is immediate and cannot be undone.',
+      '• Deleted: your profile, licence and documents, trucks, photo, notifications, saved notification tokens and all logins.',
+      '• Removed or anonymised: your name, phone and other personal details on past records. The same number can register again later.',
+      "• Kept without your personal details: completed service requests, payments, support cases and audit entries, because other users' records and our legal and accounting duties depend on them. They are kept only as long as the law and our business records require.",
+      'You cannot delete your account while a service request is in progress or a support case is open. Finish or resolve it first.',
+      'You can also ask us to correct or delete data, or complain about how it is handled, through Help & support → Report a problem.',
+    ],
+  },
+  {
+    title: 'Security, children and changes',
+    lines: [
+      '• Security: OTP login, protected login tokens, private file storage and access checks on every request. If a breach affects your data we will tell you and the authorities as the law requires.',
+      '• Children: SaarthiMitra is for adults who hold a valid driving licence. It is not meant for children.',
+      '• Changes: we may update this policy. The date above shows the latest version, and we will tell you in the app about important changes.',
+      '• Contact and grievances: use Help & support → Report a problem in the app.',
+    ],
+  },
+];
+
+const TERMS: Section[] = [
+  {
+    title: 'About SaarthiMitra',
+    lines: [
+      'SaarthiMitra is a platform that connects truck drivers with independent mechanics, tyre shops and food places. Providers are independent businesses. SaarthiMitra does not guarantee their availability, price, speed or the quality of their work, and is not responsible for repairs, delays or damage.',
+      'You must be an adult with a valid driving licence to use the driver app.',
+    ],
+  },
+  {
+    title: 'Your account',
+    lines: [
+      '• Give correct information and keep it up to date. Use one account per person.',
+      '• Keep your OTP private. You are responsible for what happens through your account.',
+      '• We may suspend or block accounts that give false information, misuse the app or harm others.',
+      '• You can delete your account at any time from Profile → Settings → Account Management. The Privacy policy explains what is deleted and what is kept.',
+    ],
+  },
+  {
+    title: 'Requests, payments and cancellation',
+    lines: [
+      '• Payments in this version are DEMO only. No money is collected through the app. You pay the mechanic directly, and the mechanic is responsible for the price, the invoice and any tax.',
+      '• You can cancel a request until the assigned mechanic is within 1 km or has arrived. After that it can no longer be cancelled in the app. If the mechanic has not come, or asks you to cancel and pay outside SaarthiMitra, use Report a problem.',
+      '• Agreeing a price or payment outside the app to avoid SaarthiMitra is not allowed.',
+      '• Providers marked “Demo data” are test data and not real businesses.',
+    ],
+  },
+  {
+    title: 'Safety',
+    lines: [
+      'Do not use the app while driving. Stop safely first.',
+      `SaarthiMitra is not an emergency medical or police service. In danger to life, call ${EMERGENCY_HELPLINE}.`,
+    ],
+  },
+  {
+    title: 'Your content and conduct',
+    lines: ['Photos, reports and reviews you send must be true and your own, and must not be abusive or unlawful. We may remove content and act on accounts that break these rules.'],
+  },
+  {
+    title: 'Liability, changes and disputes',
+    lines: [
+      '• Liability: to the extent the law allows, SaarthiMitra is not liable for loss caused by providers, by delays, or by the app being unavailable. Nothing here limits rights you have under law.',
+      '• Changes: we may change these terms and will tell you in the app about important changes. Using the app after a change means you accept it.',
+      '• Disputes: these terms are governed by the laws of India. For help or a dispute, first use Help & support → Report a problem.',
+    ],
+  },
+];
 
 export function InfoScreen({ route, navigation }: MainScreen<'Info'>) {
   const { kind } = route.params;
@@ -32,30 +149,22 @@ export function InfoScreen({ route, navigation }: MainScreen<'Info'>) {
       </Screen>
     );
   }
-  if (kind === 'privacy') {
-    return (
-      <Screen edges={['left', 'right', 'bottom']}>
-        <Notice tone="warning" text="Draft policy for the pilot. To be reviewed by a legal advisor before public launch." />
-        <Card>
-          <P>We collect: your name, mobile number, optional email, address, emergency contact, licence and truck details, documents you upload, and your location when you use location features or raise a request.</P>
-          <P>Location: shared only with the mechanic or tyre shop handling your request, and only for that request. It is never shown to other drivers.</P>
-          <P>Documents: stored privately on our server and only visible to you and authorised SaarthiMitra reviewers.</P>
-          <P>Security: OTP login, encrypted token storage on your phone, access checks on every request.</P>
-          <P>You can ask us to correct or delete your data by using Report a problem.</P>
-        </Card>
-      </Screen>
-    );
-  }
+
+  const isPrivacy = kind === 'privacy';
   return (
-    <Screen edges={['left', 'right', 'bottom']}>
-      <Notice tone="warning" text="Draft terms for the pilot. To be reviewed by a legal advisor before public launch." />
-      <Card>
-        <P>SaarthiMitra connects truck drivers with independent mechanics, tyre shops and food places. Providers are independent; SaarthiMitra does not guarantee their availability, price or work quality.</P>
-        <P>Do not use the app while driving. Stop safely first.</P>
-        <P>Providers marked “Demo data” are test data and not real businesses.</P>
-        <P>Payments in this version are DEMO only. No money is collected through the app.</P>
-        <P>SaarthiMitra is not an emergency medical or police service. In danger to life, call {EMERGENCY_HELPLINE}.</P>
-      </Card>
+    <Screen edges={['left', 'right', 'bottom']} contentStyle={{ paddingBottom: spacing.xl }}>
+      <Notice tone="warning" text={`Draft ${isPrivacy ? 'policy' : 'terms'} for the pilot. To be reviewed by a legal advisor before public launch.`} />
+      <Text style={st.updated}>Last updated: 10 December 2026</Text>
+      {(isPrivacy ? PRIVACY : TERMS).map((s) => <PolicySection key={s.title} section={s} />)}
     </Screen>
   );
 }
+
+const st = StyleSheet.create({
+  updated: { fontSize: font.small, color: colors.textMuted, marginBottom: spacing.md },
+  section: { marginBottom: spacing.md },
+  title: { fontSize: font.body, fontWeight: '800', color: colors.primary, marginBottom: spacing.sm, paddingBottom: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
+  row: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: spacing.sm },
+  dot: { width: 16, fontSize: font.body, lineHeight: 22, color: colors.secondary, fontWeight: '800' },
+  text: { flex: 1, fontSize: font.body, lineHeight: 22, color: colors.text },
+});
