@@ -10,6 +10,7 @@ import { pushConfigured } from '../../lib/push.js';
 import { track } from '../../lib/analytics.js';
 import { randomToken } from '../../lib/security.js';
 import { throttle } from '../../lib/throttle.js';
+import { DELETE_PURPOSE, deletionBlocker, deleteDriverAccount } from '../../lib/accountDeletion.js';
 import { livePosition, bestDistance } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
@@ -133,7 +134,7 @@ router.post('/auth/logout', async (req, res) => {
 
 const auth = [appAuth('driver'), async (req, _res, next) => {
   const u = await getDb().prepare('SELECT * FROM users WHERE id = ?').get(req.actorId);
-  if (!u) return next(new AppError(401, 'Your session has expired. Please log in again.', 'SESSION_EXPIRED'));
+  if (!u || u.deleted_at) return next(new AppError(401, 'Your session has expired. Please log in again.', 'SESSION_EXPIRED'));
   if (u.blocked) return next(new AppError(403, 'This account is blocked. Contact SaarthiMitra support.', 'ACCOUNT_BLOCKED'));
   req.user = u;
   next();
@@ -203,6 +204,36 @@ router.put('/drivers/me', auth, async (req, res) => {
     return profileOf(db, id);
   });
   res.json(out);
+});
+
+/* ---------------- delete account ---------------- */
+// Three steps, all on the signed-in driver's own account (the id comes from the session, never the request):
+//   1. POST /drivers/me/deletion/otp      fresh OTP to the account's own number (also reports anything blocking deletion)
+//   2. POST /drivers/me/deletion/verify   checks that OTP
+//   3. POST /drivers/me/deletion/confirm  { confirm: true } deletes (anonymises) the account and ends every session
+
+router.post('/drivers/me/deletion/otp', auth, async (req, res) => {
+  throttle(req, 10);
+  const blocker = await deletionBlocker(getDb(), req.user.id);
+  if (blocker) throw new AppError(409, blocker.message, blocker.code);
+  res.json(await createOtp('driver', phoneDigits(req.user.phone), DELETE_PURPOSE));
+});
+
+router.post('/drivers/me/deletion/verify', auth, async (req, res) => {
+  throttle(req, 30);
+  const phone = phoneDigits(req.user.phone);
+  if (!/^\d{6}$/.test(str(req.body?.otp))) throw invalid('OTP must be 6 digits');
+  const pending = await getDb().prepare("SELECT purpose FROM app_otps WHERE actor_type = 'driver' AND phone = ?").get(phone);
+  if (pending?.purpose !== DELETE_PURPOSE) throw new AppError(400, 'Please request a new OTP.', 'OTP_MISSING');
+  await verifyOtp('driver', phone, req.body.otp);
+  res.json({ verified: true, validForSeconds: 600 });
+});
+
+router.post('/drivers/me/deletion/confirm', auth, async (req, res) => {
+  throttle(req, 10);
+  if (req.body?.confirm !== true) throw invalid('Please confirm that you want to delete your account.');
+  const out = await deleteDriverAccount(req.user.id, phoneDigits(req.user.phone));
+  res.json({ status: 'DELETED', processed: true, alreadyDeleted: !!out.already });
 });
 
 /** Stores one uploaded image as a private file of this driver and returns its id. */

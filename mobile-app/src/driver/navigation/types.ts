@@ -32,6 +32,7 @@ export type MainStackParams = {
   Trucks: undefined;
   TruckForm: { id?: string; fromSetup?: boolean } | undefined;
   Settings: undefined;
+  DeleteAccount: undefined;
   Payments: undefined;
   Journey: undefined;
   JourneyMap: undefined;

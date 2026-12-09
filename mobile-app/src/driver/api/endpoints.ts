@@ -69,6 +69,11 @@ export const api = {
     apiRequest<AuthTokens & { isNewUser: boolean; userId: string }>('/auth/verify-otp', { method: 'POST', body: { countryCode, phone, otp, purpose }, auth: false }),
   logout: () => apiRequest<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
+  // Delete account: fresh OTP, check it, then confirm. The server decides which account from the session.
+  deletionSendOtp: () => apiRequest<OtpResponse>('/drivers/me/deletion/otp', { method: 'POST' }),
+  deletionVerifyOtp: (otp: string) => apiRequest<{ verified: boolean; validForSeconds: number }>('/drivers/me/deletion/verify', { method: 'POST', body: { otp } }),
+  deletionConfirm: () => apiRequest<{ status: 'DELETED'; processed: boolean; alreadyDeleted: boolean }>('/drivers/me/deletion/confirm', { method: 'POST', body: { confirm: true } }),
+
   // Driver
   me: () => apiRequest<DriverProfile>('/drivers/me'),
   updateMe: (b: Record<string, unknown>) => apiRequest<DriverProfile>('/drivers/me', { method: 'PUT', body: b }),

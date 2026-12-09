@@ -1,8 +1,11 @@
 import React from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { MainStackParams } from '../../navigation/types';
 import { Alert, Text } from '../../components/T';
 import { colors, spacing } from '../../constants/theme';
-import { Badge, Button, Card, confirmDialog, Screen, SectionHeader, Toggle } from '../../components/ui';
+import { Badge, Button, Card, confirmDialog, Icon, Screen, SectionHeader, Toggle } from '../../components/ui';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { runOrQueue, flushQueue, removeAction } from '../../services/offlineQueue';
@@ -20,6 +23,7 @@ const PERMISSION_LABEL: Record<PermissionState, string> = { granted: 'Allowed', 
 export function SettingsScreen() {
   const { t, locationPermission, refreshLocation, queue, serverConfig, isOnline } = useApp();
   const { profile, setProfile, signOut } = useAuth();
+  const navigation = useNavigation<NativeStackNavigationProp<MainStackParams>>();
   if (!profile) return null;
 
   const update = async (body: Record<string, unknown>, label: string) => {
@@ -82,6 +86,25 @@ export function SettingsScreen() {
         ))}
         {queue.length ? <Button small title="Sync now" icon="refresh" disabled={!isOnline} onPress={() => flushQueue()} style={{ marginTop: spacing.sm }} /> : null}
       </Card>
+
+      {!LOCAL_MODE ? (
+        <>
+          <SectionHeader title="Account Management" />
+          <Card>
+            <Pressable onPress={() => navigation.navigate('DeleteAccount')} accessibilityRole="button" accessibilityLabel="Delete Account"
+              style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center' }, pressed && { opacity: 0.6 }]}>
+              <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.dangerSoft, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="trash-can-outline" size={22} color={colors.danger} />
+              </View>
+              <View style={{ flex: 1, marginHorizontal: spacing.md }}>
+                <Text style={{ fontSize: 16, fontWeight: '800', color: colors.danger }}>Delete Account</Text>
+                <Text style={{ fontSize: 13, color: colors.textMuted, marginTop: 2 }}>Deleting your account will permanently remove your account and associated personal information, subject to applicable legal and record-retention requirements.</Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={colors.textMuted} />
+            </Pressable>
+          </Card>
+        </>
+      ) : null}
 
       <SectionHeader title="About this build" />
       <Card>

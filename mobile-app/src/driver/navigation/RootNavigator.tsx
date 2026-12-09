@@ -45,6 +45,7 @@ import { TrucksScreen } from '../screens/truck/TrucksScreen';
 import { TruckFormScreen } from '../screens/truck/TruckFormScreen';
 import { SettingsScreen } from '../screens/settings/SettingsScreen';
 import { InfoScreen } from '../screens/settings/InfoScreen';
+import { DeleteAccountScreen } from '../screens/settings/DeleteAccountScreen';
 import { JourneyScreen } from '../screens/logs/JourneyScreen';
 import { ShareLocationScreen } from '../screens/logs/ShareLocationScreen';
 import { JourneyMapScreen } from '../screens/logs/JourneyMapScreen';
@@ -136,6 +137,7 @@ function Main() {
       <MainStack.Screen name="Trucks" component={TrucksScreen} options={{ title: t('myTrucks') }} />
       <MainStack.Screen name="TruckForm" component={TruckFormScreen} options={{ title: tx('Truck') }} />
       <MainStack.Screen name="Settings" component={SettingsScreen} options={{ title: tx('Settings') }} />
+      <MainStack.Screen name="DeleteAccount" component={DeleteAccountScreen} options={{ title: tx('Delete Account') }} />
       <MainStack.Screen name="Journey" component={JourneyScreen} options={{ title: tx('Ongoing Journey') }} />
       <MainStack.Screen name="JourneyMap" component={JourneyMapScreen} options={{ title: tx('Journey map') }} />
       <MainStack.Screen name="ShareLocation" component={ShareLocationScreen} options={{ title: tx('Share Live Location') }} />

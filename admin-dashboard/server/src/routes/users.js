@@ -21,9 +21,10 @@ router.get('/', requirePermission('users.view'), async (req, res) => {
     const t = likeTerm(q);
     params.push(t, t, t, t, q);
   }
-  const status = oneOf(req.query.status, 'Status', ['active', 'inactive', 'blocked']);
-  if (status === 'blocked') where.push('u.blocked = 1');
-  else if (status) { where.push('u.status = ? AND u.blocked = 0'); params.push(status); }
+  const status = oneOf(req.query.status, 'Status', ['active', 'inactive', 'blocked', 'deleted']);
+  if (status === 'deleted') where.push('u.deleted_at IS NOT NULL');
+  else if (status === 'blocked') where.push('u.blocked = 1');
+  else if (status) { where.push('u.status = ? AND u.blocked = 0 AND u.deleted_at IS NULL'); params.push(status); }
   const city = str(req.query.city, 'City', { max: 80 });
   if (city) { where.push('u.city = ?'); params.push(city); }
 
@@ -39,7 +40,7 @@ router.get('/', requirePermission('users.view'), async (req, res) => {
   const total = (await db.prepare(`SELECT COUNT(*) AS n FROM users u ${whereSql}`).get(...params)).n;
   const rows = await db.prepare(`
     SELECT u.id, u.name, u.email, u.phone, u.city, u.vehicle_type, u.status, u.blocked,
-           u.registered_at, u.last_active_at, u.is_demo,
+           u.registered_at, u.last_active_at, u.is_demo, u.deleted_at,
            (SELECT COUNT(*) FROM requests r WHERE r.user_id = u.id) AS request_count
     FROM users u ${whereSql}
     ORDER BY ${order}
@@ -94,8 +95,9 @@ router.post('/:id/status', requirePermission('users.manage'), async (req, res) =
   const reason = str(req.body?.reason, 'Reason', { required: status === 'inactive', min: 5, max: 500 });
 
   const result = await tx(async (db) => {
-    const user = await db.prepare('SELECT id, name, status FROM users WHERE id = ?').get(id);
+    const user = await db.prepare('SELECT id, name, status, deleted_at FROM users WHERE id = ?').get(id);
     if (!user) throw notFound('Customer');
+    if (user.deleted_at) throw conflict('This account was deleted by the driver and cannot be changed.');
     if (user.status === status) throw conflict(`Account is already ${status}.`);
     await db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, id);
     await audit(req, status === 'active' ? 'user.activate' : 'user.deactivate', {
@@ -116,8 +118,9 @@ router.post('/:id/block', requirePermission('users.block'), async (req, res) => 
   const reason = str(req.body?.reason, 'Reason', { required: true, min: 5, max: 500 });
 
   await tx(async (db) => {
-    const user = await db.prepare('SELECT id, name, blocked FROM users WHERE id = ?').get(id);
+    const user = await db.prepare('SELECT id, name, blocked, deleted_at FROM users WHERE id = ?').get(id);
     if (!user) throw notFound('Customer');
+    if (user.deleted_at) throw conflict('This account was deleted by the driver and cannot be changed.');
     if (!!user.blocked === blocked) throw conflict(`Account is already ${blocked ? 'blocked' : 'unblocked'}.`);
     await db.prepare('UPDATE users SET blocked = ?, block_reason = ? WHERE id = ?').run(blocked ? 1 : 0, blocked ? reason : null, id);
     await audit(req, blocked ? 'user.block' : 'user.unblock', {
