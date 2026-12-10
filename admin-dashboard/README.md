@@ -57,6 +57,9 @@ One Node web service runs everything: the API, the mobile app API and the built 
 | `SM_TRUST_PROXY` | `1` | the host's HTTPS proxy is in front |
 | `DATABASE_URL` | your PostgreSQL address | where all records are stored |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | from your Supabase project | where uploaded photos and documents are stored |
+| `SM_SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | from your MSG91 account (DLT-approved OTP template) | **required in production**: login codes for the driver and mechanic apps are sent by SMS; without them the server refuses to start |
+| `SM_ALLOW_START_WITHOUT_SMS` | `1`, only until MSG91 is set up | starts without SMS: login by phone code (mechanics) is switched off, driver email login works |
+| `SM_FILE_LINK_SECRET` | any long random text | signs the short-lived links the mechanic app uses for its own photos and documents |
 | `FIREBASE_SERVICE_ACCOUNT` | the Firebase service-account key (JSON content or its base64 form) | optional: turns on push notifications to the driver and mechanic apps |
 | `GA_MEASUREMENT_ID`, `GA_API_SECRET` | from your Google Analytics 4 data stream | optional: usage events, sent from the server without personal data |
 | `SM_ADMIN_EMAIL`, `SM_ADMIN_PASSWORD`, `SM_ADMIN_NAME` | your first login | creates that Super Admin on startup if it does not exist; an existing account is never changed |

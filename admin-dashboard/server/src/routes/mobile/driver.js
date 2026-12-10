@@ -7,6 +7,7 @@ import { getDb, tx, nowIso } from '../../db/index.js';
 import { ACTIVE_STATUSES } from '../../lib/constants.js';
 import { sendStoredFile } from '../../lib/storage.js';
 import { pushConfigured } from '../../lib/push.js';
+import { devCodesAllowed } from '../../lib/sms.js';
 import { track } from '../../lib/analytics.js';
 import { randomToken } from '../../lib/security.js';
 import { throttle } from '../../lib/throttle.js';
@@ -37,7 +38,7 @@ const MAX_SERVICE_RADIUS_KM = 50;
 router.get('/auth/config', (_req, res) => {
   res.json({
     emailLogin: emailConfigured() || demoCodes(),
-    otpMode: smsConnected() ? 'sms' : 'dev (no SMS provider connected)',
+    otpMode: smsConnected() ? 'sms' : devCodesAllowed() ? 'dev (no SMS provider connected)' : 'unavailable',
     devSimulatorEnabled: false,
     serviceRadiusKm: SERVICE_RADIUS_KM, maxServiceRadiusKm: MAX_SERVICE_RADIUS_KM,
     payments: { mode: 'DEMO', upiEnabled: false },

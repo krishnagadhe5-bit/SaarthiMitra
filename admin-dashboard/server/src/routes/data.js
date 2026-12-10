@@ -292,7 +292,8 @@ async function deleteMechanic(db, mechanicId) {
   await db.prepare("DELETE FROM notification_recipients WHERE recipient_type = 'mechanic' AND recipient_id = ?").run(mechanicId);
   const acc = await db.prepare('SELECT id FROM mechanic_accounts WHERE mechanic_id = ?').get(mechanicId);
   if (acc) {
-    for (const t of ['app_notifications', 'app_sessions', 'app_devices']) await db.prepare(`DELETE FROM ${t} WHERE actor_type = 'mechanic' AND actor_id = ?`).run(acc.id);
+    files.push(...await filesOf(db, "SELECT file_path FROM app_files WHERE actor_type = 'mechanic' AND actor_id = ?", acc.id));
+    for (const t of ['app_notifications', 'app_sessions', 'app_devices', 'app_files']) await db.prepare(`DELETE FROM ${t} WHERE actor_type = 'mechanic' AND actor_id = ?`).run(acc.id);
     await db.prepare('DELETE FROM mechanic_accounts WHERE id = ?').run(acc.id);
   }
   await db.prepare("DELETE FROM app_otps WHERE actor_type = 'mechanic' AND phone = ?").run(phoneDigits(m.phone));

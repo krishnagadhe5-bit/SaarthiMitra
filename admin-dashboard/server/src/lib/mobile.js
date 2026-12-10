@@ -1,12 +1,13 @@
 // Shared pieces of the mobile app API (/api/v1): phone numbers, one-time passwords,
 // app sessions, in-app notifications, stored photos and request numbering.
-import { randomInt } from 'node:crypto';
+import { randomInt, timingSafeEqual } from 'node:crypto';
 import { getDb, nowIso, afterCommit } from '../db/index.js';
 import { HttpError } from './http.js';
 import { distanceKm, livePosition } from './location.js';
 import { pushTo, saveDevice, removeDevice, validPushToken, pushConfigured, CHANNEL } from './push.js';
 import { randomToken, sha256 } from './security.js';
 import { storage } from './storage.js';
+import { smsConnected, smsSender, devCodesAllowed, appLoginDisabled } from './sms.js';
 
 /** Error in the shape both apps read: { error: { message, code, details } }. */
 export class AppError extends HttpError {
@@ -27,34 +28,64 @@ export const storedPhone = (digits) => `+91 ${digits.slice(0, 5)} ${digits.slice
 export const phoneDigits = (stored) => String(stored ?? '').replace(/\D/g, '').slice(-10);
 
 /* ---------------- one-time passwords ---------------- */
-// No SMS provider is connected yet (SM_SMS_PROVIDER is unset), so the code cannot be delivered.
-// Until one is, the code is returned to the app, which shows it with a clear "no SMS sent" notice.
-// That makes a phone number an identifier, not proof of ownership.
+// Codes are sent by SMS (lib/sms.js). Only in local development without a provider is the code returned,
+// so the app can show it; in production that never happens and the server will not start without SMS.
+// Only a hash of the code is stored. Limits per phone number, which resending a code does NOT reset:
+//   - a code works for 5 minutes and allows 5 tries;
+//   - at most 5 codes and 10 wrong tries per hour, after which the number is locked until the hour is over.
 
 const OTP_MINUTES = 5;
 const OTP_RESEND_SECONDS = 20;
 const OTP_MAX_ATTEMPTS = 5;
-export const smsConnected = () => !!process.env.SM_SMS_PROVIDER;
+const OTP_WINDOW_MINUTES = 60;
+const OTP_SENDS_PER_WINDOW = 5;
+const OTP_FAILS_PER_WINDOW = 10;
+export { smsConnected };
 
-/** Creates (or replaces) the code for this phone. Returns the fields of the app's OtpResponse. */
+const codeHash = (phone, code) => sha256(`${phone}:${code}`);
+const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const windowOpen = (row) => !!row?.window_started_at && Date.now() - Date.parse(row.window_started_at) < OTP_WINDOW_MINUTES * 60000;
+const lockedMessage = () => new AppError(429, 'Too many attempts for this number. Please try again in an hour.', 'OTP_LOCKED');
+
+/** Creates (or replaces) the code for this phone and sends it. Returns the fields of the app's OtpResponse. */
 export async function createOtp(actorType, phone, purpose, payload = null) {
+  if (appLoginDisabled()) throw new AppError(503, 'Login by SMS is not available at the moment. Please try again later.', 'SMS_UNAVAILABLE');
   const db = getDb();
-  const prev = await db.prepare('SELECT sent_at, payload FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
-  if (prev && Date.now() - Date.parse(prev.sent_at) < OTP_RESEND_SECONDS * 1000 && payload === null) {
+  const prev = await db.prepare('SELECT * FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
+  if (prev && Date.now() - Date.parse(prev.sent_at) < OTP_RESEND_SECONDS * 1000) {
     throw new AppError(429, 'Please wait a few seconds before asking for a new code.', 'OTP_TOO_SOON');
   }
+  const inWindow = windowOpen(prev);
+  if (inWindow && (prev.sends_in_window >= OTP_SENDS_PER_WINDOW || prev.fails_in_window >= OTP_FAILS_PER_WINDOW)) throw lockedMessage();
+
   const code = String(randomInt(0, 1000000)).padStart(6, '0');
   const now = Date.now();
-  await db.prepare(`INSERT INTO app_otps (actor_type, phone, purpose, code_hash, payload, attempts, sent_at, expires_at, verified_at)
-              VALUES (?,?,?,?,?,0,?,?,NULL)
+  const iso = new Date(now).toISOString();
+  await db.prepare(`INSERT INTO app_otps (actor_type, phone, purpose, code_hash, payload, attempts, sent_at, expires_at, verified_at,
+                window_started_at, sends_in_window, fails_in_window)
+              VALUES (?,?,?,?,?,0,?,?,NULL,?,1,0)
               ON CONFLICT (actor_type, phone) DO UPDATE SET purpose = excluded.purpose, code_hash = excluded.code_hash,
                 payload = COALESCE(excluded.payload, app_otps.payload), attempts = 0, sent_at = excluded.sent_at,
-                expires_at = excluded.expires_at, verified_at = NULL`)
-    .run(actorType, phone, purpose, sha256(`${phone}:${code}`), payload ? JSON.stringify(payload) : null,
-      new Date(now).toISOString(), new Date(now + OTP_MINUTES * 60000).toISOString());
+                expires_at = excluded.expires_at, verified_at = NULL,
+                window_started_at = ?, sends_in_window = ?, fails_in_window = ?`)
+    .run(actorType, phone, purpose, codeHash(phone, code), payload ? JSON.stringify(payload) : null,
+      iso, new Date(now + OTP_MINUTES * 60000).toISOString(), iso,
+      inWindow ? prev.window_started_at : iso, inWindow ? prev.sends_in_window + 1 : 1, inWindow ? prev.fails_in_window : 0);
+
+  const send = smsSender();
+  if (send) {
+    try {
+      await send(phone, code);
+    } catch (err) {
+      // The code itself is never logged; the stored one is withdrawn so it cannot be used.
+      console.error(`[sms] could not send a login code to ••••${phone.slice(-4)}: ${err.message}`);
+      await db.prepare('UPDATE app_otps SET code_hash = ?, expires_at = ? WHERE actor_type = ? AND phone = ?').run('withdrawn', iso, actorType, phone);
+      throw new AppError(502, 'We could not send the SMS right now. Please try again in a minute.', 'SMS_FAILED');
+    }
+  }
   return {
-    sent: false, smsDelivered: false, expiresInSeconds: OTP_MINUTES * 60, resendAfterSeconds: OTP_RESEND_SECONDS,
-    ...(smsConnected() ? {} : { devOtp: code }),
+    sent: !!send, smsDelivered: !!send, expiresInSeconds: OTP_MINUTES * 60, resendAfterSeconds: OTP_RESEND_SECONDS,
+    ...(devCodesAllowed() ? { devOtp: code } : {}),
   };
 }
 
@@ -63,11 +94,15 @@ export async function verifyOtp(actorType, phone, code) {
   const db = getDb();
   const row = await db.prepare('SELECT * FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
   if (!row || row.verified_at) throw new AppError(400, 'Please request a new OTP.', 'OTP_MISSING');
-  if (Date.parse(row.expires_at) < Date.now()) throw new AppError(400, 'This OTP has expired. Request a new one.', 'OTP_EXPIRED');
-  if (row.attempts >= OTP_MAX_ATTEMPTS) throw new AppError(429, 'Too many wrong attempts. Request a new OTP.', 'OTP_LOCKED');
-  if (row.code_hash !== sha256(`${phone}:${String(code ?? '').trim()}`)) {
-    await db.prepare('UPDATE app_otps SET attempts = attempts + 1 WHERE id = ?').run(row.id);
-    throw new AppError(400, 'That OTP is not correct.', 'OTP_INVALID', { attemptsLeft: OTP_MAX_ATTEMPTS - row.attempts - 1 });
+  if (windowOpen(row) && row.fails_in_window >= OTP_FAILS_PER_WINDOW) throw lockedMessage();
+  if (Date.parse(row.expires_at) <= Date.now()) throw new AppError(400, 'This OTP has expired. Request a new one.', 'OTP_EXPIRED');
+  // The try is counted before the code is compared, in one statement, so parallel guesses cannot exceed the limit.
+  const counted = await db.prepare(`UPDATE app_otps SET attempts = attempts + 1 WHERE id = ? AND attempts < ? AND verified_at IS NULL RETURNING attempts`)
+    .get(row.id, OTP_MAX_ATTEMPTS);
+  if (!counted) throw new AppError(429, 'Too many wrong attempts. Request a new OTP.', 'OTP_LOCKED');
+  if (!sameHash(row.code_hash, codeHash(phone, String(code ?? '').trim()))) {
+    await db.prepare('UPDATE app_otps SET fails_in_window = fails_in_window + 1 WHERE id = ?').run(row.id);
+    throw new AppError(400, 'That OTP is not correct.', 'OTP_INVALID', { attemptsLeft: OTP_MAX_ATTEMPTS - counted.attempts });
   }
   await db.prepare('UPDATE app_otps SET verified_at = ? WHERE id = ?').run(nowIso(), row.id);
   return { ...row, payload: row.payload ? JSON.parse(row.payload) : null };
