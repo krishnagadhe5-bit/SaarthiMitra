@@ -112,7 +112,8 @@ export const api = {
   nearbyTyreShops: (p: GeoPoint & { radiusKm?: number; tyreSize?: string }) =>
     apiRequest<{ radiusKm: number; items: Provider[] }>(`/tyre-shops/nearby?${qs({ ...p })}`),
   /** source: 'GOOGLE' (default) or 'OSM'. q = name search, category = Google category (see places/googlePlaces.ts). */
-  nearbyFood: (p: GeoPoint & { radiusKm?: number; cuisine?: string; source?: 'GOOGLE' | 'OSM'; q?: string; category?: string }) => apiRequest<{ radiusKm: number; items: FoodPlace[] }>(`/food/nearby?${qs({ ...p })}`),
+  /** OpenStreetMap places. category: ALL | RESTAURANT | DHABA | HOTEL | CAFE | FAST_FOOD; q = name search; fresh = Refresh. */
+  nearbyFood: (p: GeoPoint & { radiusKm?: number; q?: string; category?: string; fresh?: boolean }) => apiRequest<{ radiusKm: number; items: FoodPlace[]; truncated?: boolean }>(`/food/nearby?${qs({ ...p, fresh: p.fresh ? 1 : undefined })}`),
   tyreShop: (id: string) => apiRequest<Provider>(`/tyre-shops/${id}`),
   foodPlace: (id: string) => apiRequest<FoodPlace>(`/food/${id}`),
   routeSuggestions: (points: GeoPoint[], corridorKm = 5) =>

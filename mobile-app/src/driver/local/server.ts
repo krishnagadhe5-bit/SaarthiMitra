@@ -15,7 +15,7 @@ import { checkDimensions } from '../utils/truckProfile';
 import { LOCAL_MODE, DUMMY_OTP } from './config';
 import { haversineKm, round1 } from './geo';
 import { placesAlong, placesNear } from './places';
-import { foodPlaceFromSession, searchFood, type FoodCategory } from '../places/googlePlaces';
+import { foodPlaceFromSession, searchFood, type FoodCategory } from '../places/osmFood';
 import { type Account, type LocalDb, getDb, newId, nowIso, rememberPlaces, saveDb } from './store';
 
 const RADIUS_KM = 10;
@@ -436,29 +436,17 @@ route('GET', '/tyre-shops/:id', ({ db, params }) => {
   if (!p || p.type !== 'TYRE_SHOP') throw err(404, 'This place is not in the saved list any more. Go back and refresh the list.', 'NOT_FOUND');
   return { ...p, reviews: [] };
 });
-route('GET', '/food/nearby', async ({ db, query }) => {
+// Food Nearby: OpenStreetMap through the free Overpass API (places/osmFood.ts). Category and name are
+// filtered on the phone, so changing them sends no new request.
+route('GET', '/food/nearby', async ({ query }) => {
   const center = centerFromQuery(query);
   const radius = radiusOf(query);
-  if (query.source !== 'OSM') {
-    // Google Places (default). Nothing is stored on the phone: see places/googlePlaces.ts.
-    const items = await searchFood({ center, radiusKm: radius, category: (query.category as FoodCategory) || 'ALL', query: query.q || '' }, query.fresh === '1');
-    return { radiusKm: radius, items };
-  }
-  let items = (await placesNear('FOOD', center, radius)) as FoodPlace[];
-  rememberPlaces(db, items);
-  saveDb();
-  if (query.cuisine && query.cuisine !== 'ALL') {
-    const c = query.cuisine.toUpperCase();
-    items = items.filter((f) => f.cuisines.includes(c) || (c === 'OTHER' && f.cuisines.length === 0));
-  }
-  return { radiusKm: radius, items };
+  const r = await searchFood({ center, radiusKm: radius, category: (query.category as FoodCategory) || 'ALL', query: query.q || '' }, query.fresh === '1');
+  return { radiusKm: radius, items: r.items, truncated: r.truncated };
 });
 route('GET', '/food/:id', ({ db, params }) => {
-  if (params.id.startsWith('g-')) {
-    const g = foodPlaceFromSession(params.id);
-    if (!g) throw err(404, 'This place is not in the current results any more. Go back and refresh the list.', 'NOT_FOUND');
-    return g;
-  }
+  const fromResults = foodPlaceFromSession(params.id);
+  if (fromResults) return fromResults;
   const f = db.places[params.id] as FoodPlace | undefined;
   if (!f || !('cuisines' in f)) throw err(404, 'This place is not in the saved list any more. Go back and refresh the list.', 'NOT_FOUND');
   return f;
