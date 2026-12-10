@@ -157,7 +157,7 @@ function Auth() {
     <AuthStack.Navigator screenOptions={headerOptions}>
       <AuthStack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
       <AuthStack.Screen name="Register" component={RegisterScreen} options={{ title: t('register') }} />
-      <AuthStack.Screen name="Otp" component={OtpScreen} options={{ title: tx('Verify OTP') }} />
+      <AuthStack.Screen name="Otp" component={OtpScreen} options={{ title: tx('Verify email') }} />
     </AuthStack.Navigator>
   );
 }

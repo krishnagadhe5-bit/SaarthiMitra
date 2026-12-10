@@ -32,7 +32,7 @@ const PRIVACY: Section[] = [
   {
     title: 'What we collect and why',
     lines: [
-      '• Account details: your name, mobile number, optional email, address, city, state and emergency contact. We use them to run your account, log you in with an OTP and contact you about your requests.',
+      '• Account details: your name, mobile number, email address, address, city, state and emergency contact. We use them to run your account, log you in with a code sent to your email and contact you about your requests.',
       '• Licence and truck details and the documents you upload (licence photos, RC, truck photo, profile photo), for verification by SaarthiMitra reviewers.',
       '• Service requests: the problem, photos you attach, your truck details and your location, so a mechanic can find and help you.',
       '• Location: collected only when you use location features, raise a request or turn on live location sharing. You can switch sharing off in Settings.',
@@ -45,7 +45,7 @@ const PRIVACY: Section[] = [
     lines: [
       '• The mechanic handling your request sees your name, phone number, truck and location for that request only. Other drivers never see your data.',
       '• Authorised SaarthiMitra staff see your profile, documents and requests to verify accounts, give support and resolve complaints.',
-      '• Service providers that help us run the app may process data for us: hosting and file storage, push notifications (Firebase), map and place data (such as OpenStreetMap), usage analytics and, once connected, an SMS provider. They may use it only to provide those services.',
+      '• Service providers that help us run the app may process data for us: hosting and file storage, push notifications (Firebase), map and place data (such as OpenStreetMap), usage analytics, an email delivery service (for verification codes) and, once connected, an SMS provider. They may use it only to provide those services.',
       '• We do not sell your personal data. We share it with authorities only where the law requires.',
     ],
   },
@@ -59,7 +59,7 @@ const PRIVACY: Section[] = [
     title: 'Your rights and Delete Account',
     lines: [
       'You can see and correct your details in Profile, and withdraw location consent in Settings.',
-      'To delete your account go to Profile → Settings → Account Management → Delete Account. You confirm with an OTP sent to your number. Deletion is immediate and cannot be undone.',
+      'To delete your account go to Profile → Settings → Account Management → Delete Account. You confirm with a code sent to your email. Deletion is immediate and cannot be undone.',
       '• Deleted: your profile, licence and documents, trucks, photo, notifications, saved notification tokens and all logins.',
       '• Removed or anonymised: your name, phone and other personal details on past records. The same number can register again later.',
       "• Kept without your personal details: completed service requests, payments, support cases and audit entries, because other users' records and our legal and accounting duties depend on them. They are kept only as long as the law and our business records require.",
@@ -70,7 +70,7 @@ const PRIVACY: Section[] = [
   {
     title: 'Security, children and changes',
     lines: [
-      '• Security: OTP login, protected login tokens, private file storage and access checks on every request. If a breach affects your data we will tell you and the authorities as the law requires.',
+      '• Security: email code login, protected login tokens, private file storage and access checks on every request. If a breach affects your data we will tell you and the authorities as the law requires.',
       '• Children: SaarthiMitra is for adults who hold a valid driving licence. It is not meant for children.',
       '• Changes: we may update this policy. The date above shows the latest version, and we will tell you in the app about important changes.',
       '• Contact and grievances: use Help & support → Report a problem in the app.',
@@ -90,7 +90,7 @@ const TERMS: Section[] = [
     title: 'Your account',
     lines: [
       '• Give correct information and keep it up to date. Use one account per person.',
-      '• Keep your OTP private. You are responsible for what happens through your account.',
+      '• Keep your verification codes private. You are responsible for what happens through your account.',
       '• We may suspend or block accounts that give false information, misuse the app or harm others.',
       '• You can delete your account at any time from Profile → Settings → Account Management. The Privacy policy explains what is deleted and what is kept.',
     ],

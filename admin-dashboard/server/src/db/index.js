@@ -131,6 +131,7 @@ const handle = {
 const ADDED_COLUMNS = [
   ['request_app', 'cancel_locked_at', 'TEXT'],
   ['users', 'deleted_at', 'TEXT'], // set when the driver deleted their account (the row is then anonymised)
+  ['users', 'email_verified_at', 'TEXT'], // set once a code sent to users.email was entered
 ];
 
 /** Opens the database, creates missing tables and the built-in service categories. Safe to call again. */

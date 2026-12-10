@@ -3,39 +3,40 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 're
 import { Text, Alert } from '../../components/T';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, font, spacing } from '../../constants/theme';
-import { Button, Icon, OfflineBanner } from '../../components/ui';
+import { Button, Icon, Input, OfflineBanner } from '../../components/ui';
 import { Logo } from '../../components/cards';
 import { LanguageSelector } from '../../components/LanguageSelector';
-import { COUNTRY_CODE, PhoneField, validateIndianMobile } from '../../components/PhoneField';
 import { api } from '../../api/endpoints';
 import { ApiError, errorMessage } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import { LOCAL_MODE } from '../../local/config';
+import { isValidEmail } from '../../utils/format';
 import type { AuthScreen } from '../../navigation/types';
 
 export function LoginScreen({ navigation }: AuthScreen<'Login'>) {
   const { t } = useApp();
-  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const submit = async () => {
-    const v = validateIndianMobile(phone);
+    const address = email.trim().toLowerCase();
+    const v = isValidEmail(address) ? null : 'Enter a valid email address';
     setError(v);
     if (v) return;
     setLoading(true);
     try {
-      const r = await api.sendOtp(COUNTRY_CODE, phone, 'LOGIN');
-      navigation.navigate('Otp', { countryCode: COUNTRY_CODE, phone, purpose: 'LOGIN', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds });
+      const r = await api.sendEmailCode(address, 'LOGIN');
+      navigation.navigate('Otp', { email: address, purpose: 'LOGIN', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'USER_NOT_FOUND') {
-        Alert.alert('New to SaarthiMitra?', 'No account was found for this number. Please register first.', [
+        Alert.alert('New to SaarthiMitra?', 'No account uses this email. New drivers can register. If you already have an account, contact SaarthiMitra support to add your email.', [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Register', onPress: () => navigation.navigate('Register') },
         ]);
       } else if (e instanceof ApiError && e.code === 'OTP_COOLDOWN') {
         const wait = (e.details as { retryAfter?: number })?.retryAfter ?? 30;
-        navigation.navigate('Otp', { countryCode: COUNTRY_CODE, phone, purpose: 'LOGIN', resendAfter: wait });
+        navigation.navigate('Otp', { email: address, purpose: 'LOGIN', resendAfter: wait });
       } else setError(errorMessage(e));
     } finally {
       setLoading(false);
@@ -57,18 +58,19 @@ export function LoginScreen({ navigation }: AuthScreen<'Login'>) {
           </View>
 
           <Text style={st.title}>Log in</Text>
-          <Text style={st.subtitle}>Welcome back! Enter your mobile number to continue.</Text>
+          <Text style={st.subtitle}>Welcome back! Enter your email address to continue.</Text>
 
-          <PhoneField label="Mobile Number" value={phone} onChange={(v) => { setPhone(v); if (error) setError(null); }} error={error} onSubmit={submit} />
+          <Input label="Email Address" placeholder="Enter your email address" value={email} onChangeText={(v) => { setEmail(v); if (error) setError(null); }} error={error}
+            keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" returnKeyType="done" onSubmitEditing={submit} />
 
           {LOCAL_MODE ? (
             <View style={st.note}>
               <Icon name="information-outline" size={18} color={colors.textMuted} />
-              <Text style={st.noteText}>SMS OTP is not connected yet. A dummy OTP will be used, so this is not real verification.</Text>
+              <Text style={st.noteText}>Email is not connected in local mode. A dummy code will be used, so this is not real verification.</Text>
             </View>
           ) : null}
 
-          <Button title={t('continue')} icon="arrow-right" onPress={submit} loading={loading} disabled={phone.length < 10} />
+          <Button title={t('continue')} icon="arrow-right" onPress={submit} loading={loading} disabled={!email.trim()} />
 
           <View style={st.register}>
             <Text style={st.registerText}>New to SaarthiMitra?</Text>

@@ -46,7 +46,7 @@ export function RegisterScreen({ navigation }: AuthScreen<'Register'>) {
     const e: Errors = {};
     if (f.fullName.trim().length < 2) e.fullName = 'Enter your full name';
     e.phone = validateIndianMobile(f.phone);
-    if (f.email && !isValidEmail(f.email.trim())) e.email = 'Enter a valid email or leave it empty';
+    if (!isValidEmail(f.email.trim())) e.email = 'Enter a valid email address';
     if (f.address.trim().length < 3) e.address = 'Enter your address';
     if (!f.state.trim()) e.state = 'Choose your state';
     else if (!stateValid) e.state = 'Choose a state from the list';
@@ -59,8 +59,9 @@ export function RegisterScreen({ navigation }: AuthScreen<'Register'>) {
     if (!validate()) return;
     setLoading(true);
     try {
-      const r = await api.register({ ...f, countryCode: COUNTRY_CODE, preferredLanguage: lang, fullName: f.fullName.trim(), email: f.email.trim() || undefined, address: f.address.trim(), state: f.state.trim(), city: f.city.trim() });
-      navigation.navigate('Otp', { countryCode: COUNTRY_CODE, phone: f.phone, purpose: 'REGISTER', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds });
+      const email = f.email.trim().toLowerCase();
+      const r = await api.register({ ...f, countryCode: COUNTRY_CODE, preferredLanguage: lang, fullName: f.fullName.trim(), email, address: f.address.trim(), state: f.state.trim(), city: f.city.trim() });
+      navigation.navigate('Otp', { email, purpose: 'REGISTER', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'ALREADY_REGISTERED') {
         Alert.alert('Already registered', e.message, [{ text: 'Log in', onPress: () => navigation.navigate('Login') }]);
@@ -82,7 +83,7 @@ export function RegisterScreen({ navigation }: AuthScreen<'Register'>) {
           <View style={{ alignItems: 'center', marginBottom: spacing.md }}><Logo size={44} /></View>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md }}>
             <Text style={{ color: colors.textMuted, fontSize: 15, flex: 1, marginRight: spacing.md }}>
-              Create your driver account. You can add your licence and truck details after verifying your number.
+              Create your driver account. You can add your licence and truck details after verifying your email.
             </Text>
             <LanguageSelector />
           </View>
@@ -94,7 +95,7 @@ export function RegisterScreen({ navigation }: AuthScreen<'Register'>) {
             <PhoneField label={t('mobileNumber')} required value={f.phone} onChange={set('phone')} error={errors.phone} />
           </View>
           <View {...field('email').wrapper}>
-            <Input label="Email (optional)" value={f.email} onChangeText={set('email')} keyboardType="email-address" autoCapitalize="none" error={errors.email} onFocus={field('email').onFocus} />
+            <Input label="Email Address" required placeholder="Enter your email address" value={f.email} onChangeText={set('email')} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" error={errors.email} onFocus={field('email').onFocus} />
           </View>
           <View {...field('address').wrapper}>
             <Input label="Address" required value={f.address} onChangeText={set('address')} error={errors.address} multiline onFocus={field('address').onFocus} />
@@ -107,8 +108,8 @@ export function RegisterScreen({ navigation }: AuthScreen<'Register'>) {
               placeholder={stateValid ? 'Search city or type your town' : 'Choose a state first'} disabled={!stateValid} disabledHint="Choose your state first" onFocus={field('city').onFocus} />
           </View>
 
-          {LOCAL_MODE ? <Notice tone="warning" text="SMS OTP is not connected yet. A dummy OTP will be used, so this is not real verification." /> : null}
-          <Button title="Register & get OTP" icon="arrow-right" onPress={submit} loading={loading} />
+          {LOCAL_MODE ? <Notice tone="warning" text="Email is not connected in local mode. A dummy code will be used, so this is not real verification." /> : null}
+          <Button title="Register & send code" icon="arrow-right" onPress={submit} loading={loading} />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

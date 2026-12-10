@@ -11,7 +11,7 @@ import type { MainScreen } from '../../navigation/types';
 type Step = 'warn' | 'otp' | 'final';
 
 const LOSSES = [
-  'You will lose access to your account and cannot log in with this number again unless you register anew.',
+  'You will lose access to your account and cannot log in to it again unless you register anew.',
   'Your personal information (name, email, address, photo, licence, trucks and documents) is deleted or anonymised.',
   'A service request in progress or an open support case must be finished first.',
   'Some records, such as completed service requests, payments and audit entries, are kept without your personal details where the law or our business records require it.',
@@ -23,6 +23,7 @@ export function DeleteAccountScreen({ navigation }: MainScreen<'DeleteAccount'>)
   const [step, setStep] = useState<Step>('warn');
   const [otp, setOtp] = useState('');
   const [devOtp, setDevOtp] = useState<string | undefined>();
+  const [byEmail, setByEmail] = useState(false);
   const [wait, setWait] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +41,7 @@ export function DeleteAccountScreen({ navigation }: MainScreen<'DeleteAccount'>)
     try {
       const r = await api.deletionSendOtp();
       setDevOtp(r.devOtp);
+      setByEmail(r.channel === 'email');
       setWait(r.resendAfterSeconds);
       setOtp('');
       setStep('otp');
@@ -112,9 +114,9 @@ export function DeleteAccountScreen({ navigation }: MainScreen<'DeleteAccount'>)
 
       {step === 'otp' ? (
         <>
-          <Text style={st.body}>We sent a 6-digit code to +91 {profile?.phone}. Enter it to prove this account is yours. The code is valid for 5 minutes.</Text>
+          <Text style={st.body}>{byEmail ? `We sent a 6-digit code to ${profile?.email}.` : `We sent a 6-digit code to +91 ${profile?.phone}.`} Enter it to prove this account is yours. The code is valid for {byEmail ? 10 : 5} minutes.</Text>
           {devOtp ? <Notice tone="warning" title="No SMS was sent" text={`SMS is not connected yet, so your code is ${devOtp}.`} /> : null}
-          <Input label="OTP" value={otp} onChangeText={(s) => { setOtp(s.replace(/\D/g, '').slice(0, 6)); setError(null); }} keyboardType="number-pad" maxLength={6} error={error ?? undefined} />
+          <Input label="Verification code" value={otp} onChangeText={(s) => { setOtp(s.replace(/\D/g, '').slice(0, 6)); setError(null); }} keyboardType="number-pad" maxLength={6} error={error ?? undefined} />
           <Button title="Verify" loading={busy} onPress={verify} />
           <Button title={wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'} variant="ghost" disabled={wait > 0 || busy} onPress={sendCode} style={{ marginTop: spacing.sm }} />
           <Button title="Cancel" variant="ghost" onPress={() => navigation.goBack()} />

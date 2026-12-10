@@ -13,7 +13,7 @@ import type { AuthScreen } from '../../navigation/types';
 const LEN = 6;
 
 export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
-  const { countryCode, phone, purpose } = route.params;
+  const { email, purpose } = route.params;
   const { t } = useApp();
   const { signIn } = useAuth();
   const [otp, setOtp] = useState('');
@@ -38,7 +38,7 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
     setLoading(true);
     setError(null);
     try {
-      const r = await api.verifyOtp(countryCode, phone, code, purpose);
+      const r = await api.verifyEmailCode(email, code, purpose);
       await signIn({ accessToken: r.accessToken, refreshToken: r.refreshToken }, r.isNewUser);
     } catch (e) {
       setOtp('');
@@ -53,7 +53,7 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
     setResending(true);
     setError(null);
     try {
-      const r = await api.sendOtp(countryCode, phone, purpose);
+      const r = await api.sendEmailCode(email, purpose);
       setDevOtp(r.devOtp);
       setLeft(r.resendAfterSeconds);
       setOtp('');
@@ -67,16 +67,16 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
 
   return (
     <Screen edges={['left', 'right', 'bottom']}>
-      <Text style={st.info}>OTP for {countryCode} {phone}</Text>
+      <Text style={st.info}>We sent a 6-digit code to {email}. It is valid for 10 minutes. Check your spam folder too.</Text>
       {devOtp ? (
         <>
-          <Notice tone="warning" icon="information-outline" title={LOCAL_MODE ? 'Dummy OTP – not real verification' : 'DEV MODE – no SMS sent'}
-            text={LOCAL_MODE ? `SMS OTP is not connected yet, so no SMS was sent. Use the dummy OTP ${devOtp}.` : `SMS provider is not connected yet. Test OTP: ${devOtp}`} />
-          {LOCAL_MODE ? <Button small title="Fill dummy OTP" variant="secondary" onPress={() => { setOtp(devOtp); verify(devOtp); }} style={{ marginBottom: spacing.md }} /> : null}
+          <Notice tone="warning" icon="information-outline" title="Dummy code – not real verification"
+            text={`Local mode sends no email. Use the dummy code ${devOtp}.`} />
+          {LOCAL_MODE ? <Button small title="Fill dummy code" variant="secondary" onPress={() => { setOtp(devOtp); verify(devOtp); }} style={{ marginBottom: spacing.md }} /> : null}
         </>
       ) : null}
-      <Text style={st.label}>{t('enterOtp')}</Text>
-      <Pressable onPress={() => inputRef.current?.focus()} style={st.boxes} accessibilityLabel="OTP input">
+      <Text style={st.label}>{t('enterCode')}</Text>
+      <Pressable onPress={() => inputRef.current?.focus()} style={st.boxes} accessibilityLabel="Verification code input">
         {Array.from({ length: LEN }).map((_, i) => (
           <View key={i} style={[st.box, otp.length === i && st.boxActive, !!error && { borderColor: colors.danger }]}>
             <Text style={st.digit}>{otp[i] ?? ''}</Text>
@@ -93,7 +93,7 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
         }}
         keyboardType="number-pad"
         textContentType="oneTimeCode"
-        autoComplete="sms-otp"
+        autoComplete="one-time-code"
         maxLength={LEN}
         autoFocus
         style={st.hidden}
@@ -101,14 +101,14 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
       {error ? <Text style={st.error}>{error}</Text> : null}
       <Button title={t('verify')} icon="check-circle" onPress={() => verify()} loading={loading} style={{ marginTop: spacing.lg }} />
       <Button
-        title={left > 0 ? `${t('resendOtp')} in ${left}s` : t('resendOtp')}
+        title={left > 0 ? `${t('resendCode')} in ${left}s` : t('resendCode')}
         variant="ghost"
         disabled={left > 0}
         loading={resending}
         onPress={resend}
         style={{ marginTop: spacing.sm }}
       />
-      <Button title="Change number" variant="ghost" onPress={() => navigation.goBack()} />
+      <Button title="Change email" variant="ghost" onPress={() => navigation.goBack()} />
     </Screen>
   );
 }

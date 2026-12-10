@@ -62,11 +62,11 @@ export interface TyreInput {
 export const api = {
   // Auth
   config: () => apiRequest<ServerConfig>('/auth/config', { auth: false }),
-  register: (b: RegisterInput) => apiRequest<OtpResponse>('/auth/register', { method: 'POST', body: b, auth: false }),
-  sendOtp: (countryCode: string, phone: string, purpose: 'LOGIN' | 'REGISTER') =>
-    apiRequest<OtpResponse>('/auth/send-otp', { method: 'POST', body: { countryCode, phone, purpose }, auth: false }),
-  verifyOtp: (countryCode: string, phone: string, otp: string, purpose: 'LOGIN' | 'REGISTER') =>
-    apiRequest<AuthTokens & { isNewUser: boolean; userId: string }>('/auth/verify-otp', { method: 'POST', body: { countryCode, phone, otp, purpose }, auth: false }),
+  register: (b: RegisterInput) => apiRequest<OtpResponse>('/auth/email/register', { method: 'POST', body: b, auth: false }),
+  sendEmailCode: (email: string, purpose: 'LOGIN' | 'REGISTER') =>
+    apiRequest<OtpResponse>('/auth/email/send-code', { method: 'POST', body: { email, purpose }, auth: false }),
+  verifyEmailCode: (email: string, code: string, purpose: 'LOGIN' | 'REGISTER') =>
+    apiRequest<AuthTokens & { isNewUser: boolean; userId: string }>('/auth/email/verify', { method: 'POST', body: { email, code, purpose }, auth: false }),
   logout: () => apiRequest<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
   // Delete account: fresh OTP, check it, then confirm. The server decides which account from the session.

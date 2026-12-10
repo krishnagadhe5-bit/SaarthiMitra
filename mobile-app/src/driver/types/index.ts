@@ -16,7 +16,10 @@ export interface OtpResponse {
   sent: boolean;
   expiresInSeconds: number;
   resendAfterSeconds: number;
-  smsDelivered: boolean;
+  smsDelivered?: boolean;
+  /** Set when the code went by email. */
+  channel?: 'email';
+  /** Only in local mode or the older phone flow: a code to show on screen. Never sent for email codes. */
   devOtp?: string;
 }
 

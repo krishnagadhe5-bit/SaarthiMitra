@@ -66,6 +66,8 @@ const en = {
   enterOtp: 'Enter the 6-digit OTP',
   verify: 'Verify',
   resendOtp: 'Resend OTP',
+  enterCode: 'Enter the 6-digit code',
+  resendCode: 'Resend code',
 };
 
 type Dict = Record<keyof typeof en, string>;
@@ -132,6 +134,8 @@ const hi: Partial<Dict> = {
   enterOtp: '6 अंकों का OTP डालें',
   verify: 'सत्यापित करें',
   resendOtp: 'OTP दोबारा भेजें',
+  enterCode: '6 अंकों का कोड डालें',
+  resendCode: 'कोड दोबारा भेजें',
 };
 
 const mr: Partial<Dict> = {
@@ -195,6 +199,8 @@ const mr: Partial<Dict> = {
   enterOtp: '6 अंकी OTP टाका',
   verify: 'पडताळा',
   resendOtp: 'OTP पुन्हा पाठवा',
+  enterCode: '6 अंकी कोड टाका',
+  resendCode: 'कोड पुन्हा पाठवा',
 };
 
 const dicts: Record<Lang, Partial<Dict>> = { en, hi, mr };

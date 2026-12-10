@@ -93,6 +93,20 @@ function route(method: string, pattern: string, handler: Handler) {
 
 const findAccount = (db: LocalDb, cc: string, phone: string) => db.accounts.find((a) => a.profile.countryCode === cc && a.profile.phone === phone);
 
+function createAccount(db: LocalDb, phone: string, f: Body) {
+  const id = newId('drv');
+  const profile: DriverProfile = {
+    id, countryCode: '+91', phone, memberSince: nowIso(), fullName: str(f.fullName), email: optStr(f.email), address: optStr(f.address), city: optStr(f.city), state: optStr(f.state),
+    emergencyContact: null, preferredLanguage: f.preferredLanguage === 'hi' || f.preferredLanguage === 'mr' ? f.preferredLanguage : 'en', photoUrl: null,
+    licence: { number: null, type: null, issuingState: null, expiryDate: null }, kyc: { status: 'NOT_SUBMITTED', remarks: null }, documents: [],
+    locationSharingConsent: false, notificationPrefs: { service: true, announcements: true }, truckCount: 0,
+  };
+  const acc = { id, profile, trucks: [], notifications: [], reports: [] };
+  db.accounts.push(acc);
+  db.pendingReg = null;
+  return acc;
+}
+
 // ---- Auth (dummy OTP) ----
 route('GET', '/auth/config', () => ({
   otpMode: 'dummy', devSimulatorEnabled: false, serviceRadiusKm: RADIUS_KM, maxServiceRadiusKm: MAX_RADIUS_KM,
@@ -138,19 +152,55 @@ route('POST', '/auth/verify-otp', ({ db, body }) => {
     if (acc) throw err(409, 'This mobile number is already registered. Please log in.', 'ALREADY_REGISTERED');
     const p = db.pendingReg;
     if (!p || p.phone !== phone) throw err(400, 'Registration data missing. Please register again.', 'REGISTRATION_MISSING');
-    const f = p.fields;
-    const id = newId('drv');
-    const profile: DriverProfile = {
-      id, countryCode: '+91', phone, memberSince: nowIso(), fullName: str(f.fullName), email: optStr(f.email), address: optStr(f.address), city: optStr(f.city), state: optStr(f.state),
-      emergencyContact: null, preferredLanguage: f.preferredLanguage === 'hi' || f.preferredLanguage === 'mr' ? f.preferredLanguage : 'en', photoUrl: null,
-      licence: { number: null, type: null, issuingState: null, expiryDate: null }, kyc: { status: 'NOT_SUBMITTED', remarks: null }, documents: [],
-      locationSharingConsent: false, notificationPrefs: { service: true, announcements: true }, truckCount: 0,
-    };
-    acc = { id, profile, trucks: [], notifications: [], reports: [] };
-    db.accounts.push(acc);
-    db.pendingReg = null;
+    acc = createAccount(db, phone, p.fields);
     isNewUser = true;
   } else if (!acc) throw err(404, 'No account found for this number. Please register first.', 'USER_NOT_FOUND');
+  db.currentId = acc.id;
+  return { accessToken: `local-${acc.id}`, refreshToken: `local-refresh-${acc.id}`, isNewUser, userId: acc.id };
+});
+
+const byEmail = (db: LocalDb, email: string) => db.accounts.find((a) => (a.profile.email ?? '').trim().toLowerCase() === email);
+const emailTaken = () => err(409, 'This email address already has an account. Please log in.', 'ALREADY_REGISTERED');
+const noEmailAccount = () => err(404, 'No account uses this email. Please register first.', 'USER_NOT_FOUND');
+
+route('POST', '/auth/email/register', ({ db, body }) => {
+  const email = str(body.email).toLowerCase();
+  const phone = str(body.phone);
+  if (str(body.fullName).length < 2) throw validation('Enter your full name');
+  if (!isIndianMobile(phone)) throw validation('Enter a valid 10-digit mobile number');
+  if (!isEmail(email)) throw validation('Enter a valid email address');
+  if (str(body.address).length < 3) throw validation('Enter your address');
+  if (str(body.state).length < 2) throw validation('Choose your state');
+  if (str(body.city).length < 2) throw validation('Choose your city');
+  if (findAccount(db, '+91', phone)) throw err(409, 'This mobile number is already registered. Please log in.', 'ALREADY_REGISTERED');
+  if (byEmail(db, email)) throw emailTaken();
+  db.pendingReg = { fields: { ...body, email }, phone, countryCode: '+91' };
+  return otpResponse();
+});
+
+route('POST', '/auth/email/send-code', ({ db, body }) => {
+  const email = str(body.email).toLowerCase();
+  if (!isEmail(email)) throw validation('Enter a valid email address');
+  if (body.purpose === 'REGISTER') {
+    if (byEmail(db, email)) throw emailTaken();
+    if (db.pendingReg?.fields.email !== email) throw err(400, 'Please fill the registration form again.', 'REGISTRATION_MISSING');
+  } else if (!byEmail(db, email)) throw noEmailAccount();
+  return otpResponse();
+});
+
+route('POST', '/auth/email/verify', ({ db, body }) => {
+  const email = str(body.email).toLowerCase();
+  if (!/^\d{6}$/.test(str(body.code))) throw validation('The code must be 6 digits');
+  if (str(body.code) !== DUMMY_OTP) throw err(400, 'Wrong code. Email is not connected in local mode; use the dummy code shown on screen.', 'OTP_INVALID', { attemptsLeft: 4 });
+  let acc = byEmail(db, email);
+  let isNewUser = false;
+  if (body.purpose === 'REGISTER') {
+    if (acc) throw emailTaken();
+    const p = db.pendingReg;
+    if (!p || p.fields.email !== email) throw err(400, 'Registration data missing. Please register again.', 'REGISTRATION_MISSING');
+    acc = createAccount(db, p.phone, p.fields);
+    isNewUser = true;
+  } else if (!acc) throw noEmailAccount();
   db.currentId = acc.id;
   return { accessToken: `local-${acc.id}`, refreshToken: `local-refresh-${acc.id}`, isNewUser, userId: acc.id };
 });

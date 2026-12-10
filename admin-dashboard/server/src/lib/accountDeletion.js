@@ -24,6 +24,12 @@ export async function hasVerifiedDeletionOtp(db, phone) {
   return !!row && row.purpose === DELETE_PURPOSE && !!row.verified_at && Date.now() - Date.parse(row.verified_at) <= VERIFIED_WINDOW_MS;
 }
 
+/** The same check for a driver whose code went to their verified email. */
+export async function hasVerifiedDeletionEmail(db, email) {
+  const row = await db.prepare('SELECT purpose, verified_at FROM app_email_codes WHERE email = ?').get(email);
+  return !!row && row.purpose === DELETE_PURPOSE && !!row.verified_at && Date.now() - Date.parse(row.verified_at) <= VERIFIED_WINDOW_MS;
+}
+
 /**
  * Deletes (anonymises) the driver's account in one transaction. The caller is already signed in as this
  * user and has passed the deletion OTP. Safe to call again: a deleted account answers `already`.
@@ -31,10 +37,12 @@ export async function hasVerifiedDeletionOtp(db, phone) {
 export async function deleteDriverAccount(userId, phone) {
   let filePaths = [];
   const out = await tx(async (db) => {
-    const user = await db.prepare('SELECT id, deleted_at FROM users WHERE id = ?').get(userId);
+    const user = await db.prepare('SELECT id, deleted_at, email, email_verified_at FROM users WHERE id = ?').get(userId);
     if (!user) throw new AppError(404, 'Account not found.', 'NOT_FOUND');
     if (user.deleted_at) return { already: true };
-    if (!(await hasVerifiedDeletionOtp(db, phone))) throw new AppError(403, 'Please verify the OTP again to delete your account.', 'VERIFICATION_REQUIRED');
+    const email = String(user.email ?? '').trim().toLowerCase();
+    const verified = user.email_verified_at ? await hasVerifiedDeletionEmail(db, email) : await hasVerifiedDeletionOtp(db, phone);
+    if (!verified) throw new AppError(403, 'Please verify the OTP again to delete your account.', 'VERIFICATION_REQUIRED');
     const blocker = await deletionBlocker(db, userId);
     if (blocker) throw new AppError(409, blocker.message, blocker.code);
 
@@ -47,6 +55,7 @@ export async function deleteDriverAccount(userId, phone) {
     await db.prepare("DELETE FROM app_devices WHERE actor_type = 'driver' AND actor_id = ?").run(userId);
     await db.prepare("DELETE FROM app_notifications WHERE actor_type = 'driver' AND actor_id = ?").run(userId);
     await db.prepare("DELETE FROM app_otps WHERE actor_type = 'driver' AND phone = ?").run(phone);
+    if (email) await db.prepare('DELETE FROM app_email_codes WHERE email = ?').run(email);
     await db.prepare('DELETE FROM driver_profiles WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM driver_trucks WHERE user_id = ?').run(userId);
     await db.prepare('UPDATE driver_verification_history SET truck_reg = NULL WHERE user_id = ?').run(userId);
@@ -57,7 +66,7 @@ export async function deleteDriverAccount(userId, phone) {
     await db.prepare('UPDATE request_app SET truck = NULL, location = NULL WHERE user_id = ?').run(userId);
 
     // The account row itself: anonymised, closed, and its phone number freed.
-    await db.prepare(`UPDATE users SET name = 'Deleted account', email = NULL, phone = ?, city = NULL, vehicle_type = NULL, vehicle_number = NULL,
+    await db.prepare(`UPDATE users SET name = 'Deleted account', email = NULL, email_verified_at = NULL, phone = ?, city = NULL, vehicle_type = NULL, vehicle_number = NULL,
       vehicle_model = NULL, status = 'inactive', blocked = 0, block_reason = NULL, last_active_at = NULL, deleted_at = ? WHERE id = ?`)
       .run(`deleted-${userId}`, now, userId);
 

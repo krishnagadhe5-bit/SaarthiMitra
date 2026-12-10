@@ -87,7 +87,7 @@ export function ProfileScreen() {
       </Group>
 
       <Card>
-        <Row icon="logout" label={t('logout')} danger onPress={() => confirmDialog('Log out?', 'You will need an OTP to log in again. Unsent offline data on this phone will be removed.', 'Log out', signOut, true)} />
+        <Row icon="logout" label={t('logout')} danger onPress={() => confirmDialog('Log out?', 'You will need a verification code to log in again. Unsent offline data on this phone will be removed.', 'Log out', signOut, true)} />
       </Card>
       <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
         <Logo size={44} />

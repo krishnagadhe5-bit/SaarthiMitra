@@ -11,6 +11,8 @@ import { track } from '../../lib/analytics.js';
 import { randomToken } from '../../lib/security.js';
 import { throttle } from '../../lib/throttle.js';
 import { DELETE_PURPOSE, deletionBlocker, deleteDriverAccount } from '../../lib/accountDeletion.js';
+import { emailConfigured } from '../../lib/email.js';
+import { createEmailCode, verifyEmailCode, normalizeEmail } from '../../lib/emailCodes.js';
 import { livePosition, bestDistance } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
@@ -34,6 +36,7 @@ const MAX_SERVICE_RADIUS_KM = 50;
 
 router.get('/auth/config', (_req, res) => {
   res.json({
+    emailLogin: emailConfigured(),
     otpMode: smsConnected() ? 'sms' : 'dev (no SMS provider connected)',
     devSimulatorEnabled: false,
     serviceRadiusKm: SERVICE_RADIUS_KM, maxServiceRadiusKm: MAX_SERVICE_RADIUS_KM,
@@ -46,24 +49,34 @@ router.get('/auth/config', (_req, res) => {
 const findUser = async (db, phone) => await db.prepare('SELECT * FROM users WHERE phone = ? AND is_demo = 0').get(storedPhone(phone));
 const ALREADY = () => new AppError(409, 'This mobile number is already registered. Please log in.', 'ALREADY_REGISTERED');
 
-router.post('/auth/register', async (req, res) => {
-  throttle(req, 30);
-  const b = req.body ?? {};
-  const fields = {
-    fullName: str(b.fullName).slice(0, 100), phone: str(b.phone), email: str(b.email).slice(0, 160), address: str(b.address).slice(0, 300),
-    state: str(b.state).slice(0, 80), city: str(b.city).slice(0, 80), preferredLanguage: LANGS.includes(b.preferredLanguage) ? b.preferredLanguage : 'en',
-  };
+// The older phone login shows its code on screen, so it proves nothing. Once email codes work, set
+// SM_DRIVER_PHONE_LOGIN=off: otherwise it remains a way in that skips email verification.
+const phoneLogin = (_req, _res, next) => (process.env.SM_DRIVER_PHONE_LOGIN === 'off'
+  ? next(new AppError(403, 'Please update the app and log in with your email address.', 'PHONE_LOGIN_DISABLED'))
+  : next());
+
+const registrationFields = (b) => ({
+  fullName: str(b.fullName).slice(0, 100), phone: str(b.phone), email: str(b.email).slice(0, 160), address: str(b.address).slice(0, 300),
+  state: str(b.state).slice(0, 80), city: str(b.city).slice(0, 80), preferredLanguage: LANGS.includes(b.preferredLanguage) ? b.preferredLanguage : 'en',
+});
+function checkRegistration(fields) {
   if (fields.fullName.length < 2) throw invalid('Enter your full name');
   if (!isIndianMobile(fields.phone)) throw invalid('Enter a valid 10-digit mobile number');
   if (fields.email && !isEmail(fields.email)) throw invalid('Enter a valid email or leave it empty');
   if (fields.address.length < 3) throw invalid('Enter your address');
   if (fields.state.length < 2) throw invalid('Choose your state');
   if (fields.city.length < 2) throw invalid('Choose your city');
+}
+
+router.post('/auth/register', phoneLogin, async (req, res) => {
+  throttle(req, 30);
+  const fields = registrationFields(req.body ?? {});
+  checkRegistration(fields);
   if (await findUser(getDb(), fields.phone)) throw ALREADY();
   res.json(await createOtp('driver', fields.phone, 'REGISTER', fields));
 });
 
-router.post('/auth/send-otp', async (req, res) => {
+router.post('/auth/send-otp', phoneLogin, async (req, res) => {
   throttle(req, 30);
   const phone = str(req.body?.phone);
   const purpose = req.body?.purpose === 'REGISTER' ? 'REGISTER' : 'LOGIN';
@@ -87,7 +100,7 @@ const defaultProfile = (f = {}) => ({
   notificationPrefs: { service: true, announcements: true },
 });
 
-router.post('/auth/verify-otp', async (req, res) => {
+router.post('/auth/verify-otp', phoneLogin, async (req, res) => {
   throttle(req, 60);
   const phone = str(req.body?.phone);
   const purpose = req.body?.purpose === 'REGISTER' ? 'REGISTER' : 'LOGIN';
@@ -115,6 +128,91 @@ router.post('/auth/verify-otp', async (req, res) => {
     if (user.blocked) throw new AppError(403, 'This account is blocked. Contact SaarthiMitra support.', 'ACCOUNT_BLOCKED');
     await db.prepare("DELETE FROM app_otps WHERE actor_type = 'driver' AND phone = ?").run(phone);
     track('driver_app', user.id, isNewUser ? 'sign_up' : 'login', { method: 'otp' });
+    return { ...await issueSession('driver', user.id), isNewUser, userId: String(user.id) };
+  });
+  res.json(out);
+});
+
+/* ---------------- email verification codes ---------------- */
+
+const accountsByEmail = (db, email) =>
+  db.prepare('SELECT * FROM users WHERE lower(trim(email)) = ? AND is_demo = 0 AND deleted_at IS NULL').all(email);
+const EMAIL_TAKEN = () => new AppError(409, 'This email address already has an account. Please log in.', 'ALREADY_REGISTERED');
+const PHONE_TAKEN = () => new AppError(409, 'This mobile number already has an account. If you cannot log in with your email, contact SaarthiMitra support to add it.', 'ALREADY_REGISTERED');
+
+/** The account this address signs in to: the one that verified it, else the only one that saved it. */
+async function loginAccount(db, email) {
+  const rows = await accountsByEmail(db, email);
+  const verified = rows.find((u) => u.email_verified_at);
+  if (verified) return verified;
+  if (rows.length > 1) throw new AppError(409, 'This email is saved on more than one account. Please contact SaarthiMitra support.', 'EMAIL_SHARED');
+  if (!rows.length) {
+    throw new AppError(404, 'No account uses this email. New drivers can register. If you already have an account, contact SaarthiMitra support to add your email.', 'USER_NOT_FOUND');
+  }
+  return rows[0];
+}
+
+const emailOf = (req) => {
+  const email = normalizeEmail(req.body?.email);
+  if (email.length > 160 || !isEmail(email)) throw invalid('Enter a valid email address');
+  return email;
+};
+
+router.post('/auth/email/register', async (req, res) => {
+  throttle(req, 30);
+  const fields = registrationFields(req.body ?? {});
+  fields.email = normalizeEmail(fields.email);
+  if (!isEmail(fields.email)) throw invalid('Enter a valid email address');
+  checkRegistration(fields);
+  const db = getDb();
+  if (await findUser(db, fields.phone)) throw PHONE_TAKEN();
+  if ((await accountsByEmail(db, fields.email)).length) throw EMAIL_TAKEN();
+  res.json(await createEmailCode(fields.email, 'REGISTER', fields));
+});
+
+router.post('/auth/email/send-code', async (req, res) => {
+  throttle(req, 30);
+  const email = emailOf(req);
+  const purpose = req.body?.purpose === 'REGISTER' ? 'REGISTER' : 'LOGIN';
+  const db = getDb();
+  if (purpose === 'LOGIN') await loginAccount(db, email);
+  else {
+    if ((await accountsByEmail(db, email)).length) throw EMAIL_TAKEN();
+    const pending = await db.prepare("SELECT payload FROM app_email_codes WHERE email = ? AND purpose = 'REGISTER'").get(email);
+    if (!pending?.payload) throw new AppError(400, 'Please fill the registration form again.', 'REGISTRATION_MISSING');
+  }
+  res.json(await createEmailCode(email, purpose));
+});
+
+router.post('/auth/email/verify', async (req, res) => {
+  throttle(req, 60);
+  const email = emailOf(req);
+  const purpose = req.body?.purpose === 'REGISTER' ? 'REGISTER' : 'LOGIN';
+  if (!/^\d{6}$/.test(str(req.body?.code))) throw invalid('The code must be 6 digits');
+
+  // Outside the transaction, so a wrong attempt is counted even though the request fails.
+  const checked = await verifyEmailCode(email, purpose, req.body.code);
+  const out = await tx(async (db) => {
+    let user;
+    let isNewUser = false;
+    if (purpose === 'REGISTER') {
+      const f = checked.payload;
+      if (!f) throw new AppError(400, 'Registration data missing. Please register again.', 'REGISTRATION_MISSING');
+      if (await findUser(db, f.phone)) throw PHONE_TAKEN();
+      if ((await accountsByEmail(db, email)).length) throw EMAIL_TAKEN();
+      const now = nowIso();
+      const id = Number((await db.prepare('INSERT INTO users (name, email, email_verified_at, phone, city, registered_at, last_active_at) VALUES (?,?,?,?,?,?,?) RETURNING id')
+        .run(f.fullName, email, now, storedPhone(f.phone), f.city, now, now)).lastInsertRowid);
+      await db.prepare('INSERT INTO driver_profiles (user_id, data) VALUES (?,?)').run(id, JSON.stringify(defaultProfile(f)));
+      await db.prepare('UPDATE app_email_codes SET payload = NULL WHERE email = ?').run(email);
+      user = { id, blocked: 0 };
+      isNewUser = true;
+    } else {
+      user = await loginAccount(db, email);
+      if (user.blocked) throw new AppError(403, 'This account is blocked. Contact SaarthiMitra support.', 'ACCOUNT_BLOCKED');
+      await db.prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(nowIso(), user.id);
+    }
+    track('driver_app', user.id, isNewUser ? 'sign_up' : 'login', { method: 'email_code' });
     return { ...await issueSession('driver', user.id), isNewUser, userId: String(user.id) };
   });
   res.json(out);
@@ -178,6 +276,12 @@ router.put('/drivers/me', auth, async (req, res) => {
     const id = req.user.id;
     const d = await loadData(db, id);
     const pick = (v, cur, max) => (v === undefined ? cur : optStr(v, max));
+    // The email is what the driver logs in with, so a verified one cannot be swapped for an unproven one.
+    const newEmail = b.email === undefined ? null : normalizeEmail(b.email);
+    if (newEmail !== null && newEmail !== normalizeEmail(req.user.email)) {
+      if (req.user.email_verified_at) throw invalid('This email is used to log in and cannot be changed here. Contact SaarthiMitra support.');
+      if (newEmail && (await accountsByEmail(db, newEmail)).some((u) => u.id !== id)) throw invalid('This email is already used by another account.');
+    }
     await db.prepare('UPDATE users SET name = ?, email = ?, city = ? WHERE id = ?').run(
       b.fullName !== undefined ? str(b.fullName).slice(0, 100) : req.user.name,
       pick(b.email, req.user.email, 160), pick(b.city, req.user.city, 80), id);
@@ -208,7 +312,7 @@ router.put('/drivers/me', auth, async (req, res) => {
 
 /* ---------------- delete account ---------------- */
 // Three steps, all on the signed-in driver's own account (the id comes from the session, never the request):
-//   1. POST /drivers/me/deletion/otp      fresh OTP to the account's own number (also reports anything blocking deletion)
+//   1. POST /drivers/me/deletion/otp      fresh code to the verified email, else the number (also reports anything blocking deletion)
 //   2. POST /drivers/me/deletion/verify   checks that OTP
 //   3. POST /drivers/me/deletion/confirm  { confirm: true } deletes (anonymises) the account and ends every session
 
@@ -216,13 +320,19 @@ router.post('/drivers/me/deletion/otp', auth, async (req, res) => {
   throttle(req, 10);
   const blocker = await deletionBlocker(getDb(), req.user.id);
   if (blocker) throw new AppError(409, blocker.message, blocker.code);
-  res.json(await createOtp('driver', phoneDigits(req.user.phone), DELETE_PURPOSE));
+  res.json(req.user.email_verified_at
+    ? await createEmailCode(normalizeEmail(req.user.email), DELETE_PURPOSE)
+    : await createOtp('driver', phoneDigits(req.user.phone), DELETE_PURPOSE));
 });
 
 router.post('/drivers/me/deletion/verify', auth, async (req, res) => {
   throttle(req, 30);
   const phone = phoneDigits(req.user.phone);
   if (!/^\d{6}$/.test(str(req.body?.otp))) throw invalid('OTP must be 6 digits');
+  if (req.user.email_verified_at) {
+    await verifyEmailCode(normalizeEmail(req.user.email), DELETE_PURPOSE, req.body.otp);
+    return res.json({ verified: true, validForSeconds: 600 });
+  }
   const pending = await getDb().prepare("SELECT purpose FROM app_otps WHERE actor_type = 'driver' AND phone = ?").get(phone);
   if (pending?.purpose !== DELETE_PURPOSE) throw new AppError(400, 'Please request a new OTP.', 'OTP_MISSING');
   await verifyOtp('driver', phone, req.body.otp);

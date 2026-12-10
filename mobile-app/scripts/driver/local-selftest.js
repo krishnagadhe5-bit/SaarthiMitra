@@ -151,6 +151,16 @@ const loc = { lat: LAT, lng: LNG, source: 'GPS', address: 'Test spot' };
     assert.equal(r.isNewUser, false);
     assert.equal((await call('GET', '/drivers/me')).fullName, 'Test Driver');
   });
+  await step('email code login works for the same account (dummy code, no email sent)', async () => {
+    await call('PUT', '/drivers/me', { email: 'driver@example.test' });
+    await call('POST', '/auth/logout');
+    await fails(() => call('POST', '/auth/email/send-code', { email: 'nobody@example.test', purpose: 'LOGIN' }), 'USER_NOT_FOUND');
+    await call('POST', '/auth/email/send-code', { email: 'Driver@example.test', purpose: 'LOGIN' });
+    await fails(() => call('POST', '/auth/email/verify', { email: 'driver@example.test', code: '000000', purpose: 'LOGIN' }), 'OTP_INVALID');
+    const r = await call('POST', '/auth/email/verify', { email: 'driver@example.test', code: DUMMY_OTP, purpose: 'LOGIN' });
+    assert.equal(r.isNewUser, false);
+    assert.equal((await call('GET', '/drivers/me')).fullName, 'Test Driver');
+  });
 
   console.log('\nProfile, licence, truck');
   let truckId;
