@@ -15,10 +15,17 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const DATABASE_URL = process.env.DATABASE_URL;
-const LOCAL_PATH = process.env.SM_DB_PATH || resolve(here, '../../data/pg');
+// Read when the database is opened, not when this file is first imported: a test (or script) that imports
+// a module using the database before it sets SM_DB_PATH must still get its own throwaway database, never
+// the developer's real one.
+let DATABASE_URL;
+let LOCAL_PATH;
+const readTarget = () => {
+  DATABASE_URL = process.env.DATABASE_URL;
+  LOCAL_PATH = process.env.SM_DB_PATH || resolve(here, '../../data/pg');
+};
 /** Where the data lives, for the startup log. Never includes credentials. */
-export const DB_TARGET = DATABASE_URL ? `PostgreSQL at ${new URL(DATABASE_URL).host}` : `embedded PostgreSQL in ${LOCAL_PATH}`;
+export const dbTarget = () => { readTarget(); return DATABASE_URL ? `PostgreSQL at ${new URL(DATABASE_URL).host}` : `embedded PostgreSQL in ${LOCAL_PATH}`; };
 
 // bigint (COUNT, SUM) and numeric (AVG, ROUND) arrive as text by default; the values used here are small.
 const INT8 = 20;
@@ -137,6 +144,7 @@ const ADDED_COLUMNS = [
 /** Opens the database, creates missing tables and the built-in service categories. Safe to call again. */
 export async function initDb() {
   if (engine) return handle;
+  readTarget();
   engine = await (DATABASE_URL ? openPostgres() : openEmbedded());
   const schema = readFileSync(resolve(here, 'schema.sql'), 'utf8');
   await handle.exec(schema);

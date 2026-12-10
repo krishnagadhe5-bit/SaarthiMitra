@@ -1,5 +1,5 @@
 import { createApp } from './app.js';
-import { initDb, DB_TARGET } from './db/index.js';
+import { initDb, dbTarget } from './db/index.js';
 import { ensureAdminFromEnv } from './lib/bootstrapAdmin.js';
 import { initPush } from './lib/push.js';
 import { initAnalytics } from './lib/analytics.js';
@@ -16,6 +16,6 @@ const push = await initPush();
 const analytics = initAnalytics();
 
 app.listen(port, host, () => {
-  console.log(`SaarthiMitra Admin API listening on http://${host}:${port}  (db: ${DB_TARGET})`);
+  console.log(`SaarthiMitra Admin API listening on http://${host}:${port}  (db: ${dbTarget()})`);
   console.log(`  files: ${storage.describe}\n  push:  ${push}\n  analytics: ${analytics}`);
 });
