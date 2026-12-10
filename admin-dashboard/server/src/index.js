@@ -5,6 +5,7 @@ import { initPush } from './lib/push.js';
 import { initAnalytics } from './lib/analytics.js';
 import { storage } from './lib/storage.js';
 import { assertSmsReady } from './lib/sms.js';
+import { demoLoginStatus } from './lib/demoLogin.js';
 import { runMigrations } from './db/migrations.js';
 import { migrateMechanicMedia } from './lib/mechanicMedia.js';
 
@@ -27,5 +28,5 @@ const analytics = initAnalytics();
 
 app.listen(port, host, () => {
   console.log(`SaarthiMitra Admin API listening on http://${host}:${port}  (db: ${dbTarget()})`);
-  console.log(`  files: ${storage.describe}\n  push:  ${push}\n  analytics: ${analytics}\n  sms:   ${sms}`);
+  console.log(`  files: ${storage.describe}\n  push:  ${push}\n  analytics: ${analytics}\n  sms:   ${sms}\n  demo login: ${demoLoginStatus()}`);
 });

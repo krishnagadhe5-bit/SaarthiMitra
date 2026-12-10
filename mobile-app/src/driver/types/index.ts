@@ -17,8 +17,8 @@ export interface OtpResponse {
   expiresInSeconds: number;
   resendAfterSeconds: number;
   smsDelivered?: boolean;
-  /** Set when the code went by email. */
-  channel?: 'email';
+  /** "email" when the code went by email; "demo" when the server asks for its demo password instead. */
+  channel?: 'email' | 'demo';
   /** Only in local mode or the older phone flow: a code to show on screen. Never sent for email codes. */
   devOtp?: string;
 }

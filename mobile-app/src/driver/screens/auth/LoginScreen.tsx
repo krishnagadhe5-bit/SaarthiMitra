@@ -27,7 +27,7 @@ export function LoginScreen({ navigation }: AuthScreen<'Login'>) {
     setLoading(true);
     try {
       const r = await api.sendEmailCode(address, 'LOGIN');
-      navigation.navigate('Otp', { email: address, purpose: 'LOGIN', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds });
+      navigation.navigate('Otp', { email: address, purpose: 'LOGIN', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds, demo: r.channel === 'demo' });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'USER_NOT_FOUND') {
         Alert.alert('New to SaarthiMitra?', 'No account uses this email. New drivers can register. If you already have an account, contact SaarthiMitra support to add your email.', [

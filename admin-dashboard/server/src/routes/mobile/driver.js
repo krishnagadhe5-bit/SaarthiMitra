@@ -14,6 +14,7 @@ import { throttle } from '../../lib/throttle.js';
 import { DELETE_PURPOSE, deletionBlocker, deleteDriverAccount } from '../../lib/accountDeletion.js';
 import { emailConfigured } from '../../lib/email.js';
 import { createEmailCode, verifyEmailCode, normalizeEmail, demoCodes } from '../../lib/emailCodes.js';
+import { demoLoginFor, startDemoLogin, isDemoAttempt, verifyDemoPassword } from '../../lib/demoLogin.js';
 import { livePosition, bestDistance } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
@@ -168,7 +169,8 @@ router.post('/auth/email/register', async (req, res) => {
   const db = getDb();
   if (await findUser(db, fields.phone)) throw PHONE_TAKEN();
   if ((await accountsByEmail(db, fields.email)).length) throw EMAIL_TAKEN();
-  res.json(await createEmailCode(fields.email, 'REGISTER', fields));
+  // Listed demo emails get the demo password step instead of an emailed code (lib/demoLogin.js).
+  res.json(demoLoginFor(fields.email) ? await startDemoLogin(fields.email, 'REGISTER', fields) : await createEmailCode(fields.email, 'REGISTER', fields));
 });
 
 router.post('/auth/email/send-code', async (req, res) => {
@@ -182,17 +184,20 @@ router.post('/auth/email/send-code', async (req, res) => {
     const pending = await db.prepare("SELECT payload FROM app_email_codes WHERE email = ? AND purpose = 'REGISTER'").get(email);
     if (!pending?.payload) throw new AppError(400, 'Please fill the registration form again.', 'REGISTRATION_MISSING');
   }
-  res.json(await createEmailCode(email, purpose));
+  res.json(demoLoginFor(email) ? await startDemoLogin(email, purpose) : await createEmailCode(email, purpose));
 });
 
 router.post('/auth/email/verify', async (req, res) => {
   throttle(req, 60);
   const email = emailOf(req);
   const purpose = req.body?.purpose === 'REGISTER' ? 'REGISTER' : 'LOGIN';
-  if (!/^\d{6}$/.test(str(req.body?.code))) throw invalid('The code must be 6 digits');
+  const demo = await isDemoAttempt(email);
+  if (demo ? !str(req.body?.code) || str(req.body.code).length > 100 : !/^\d{6}$/.test(str(req.body?.code))) {
+    throw invalid(demo ? 'Enter the demo password' : 'The code must be 6 digits');
+  }
 
   // Outside the transaction, so a wrong attempt is counted even though the request fails.
-  const checked = await verifyEmailCode(email, purpose, req.body.code);
+  const checked = demo ? await verifyDemoPassword(email, purpose, req.body.code) : await verifyEmailCode(email, purpose, req.body.code);
   const out = await tx(async (db) => {
     let user;
     let isNewUser = false;
@@ -213,7 +218,7 @@ router.post('/auth/email/verify', async (req, res) => {
       if (user.blocked) throw new AppError(403, 'This account is blocked. Contact SaarthiMitra support.', 'ACCOUNT_BLOCKED');
       await db.prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(nowIso(), user.id);
     }
-    track('driver_app', user.id, isNewUser ? 'sign_up' : 'login', { method: 'email_code' });
+    track('driver_app', user.id, isNewUser ? 'sign_up' : 'login', { method: demo ? 'demo_password' : 'email_code' });
     return { ...await issueSession('driver', user.id), isNewUser, userId: String(user.id) };
   });
   res.json(out);

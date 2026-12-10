@@ -61,7 +61,7 @@ export function RegisterScreen({ navigation }: AuthScreen<'Register'>) {
     try {
       const email = f.email.trim().toLowerCase();
       const r = await api.register({ ...f, countryCode: COUNTRY_CODE, preferredLanguage: lang, fullName: f.fullName.trim(), email, address: f.address.trim(), state: f.state.trim(), city: f.city.trim() });
-      navigation.navigate('Otp', { email, purpose: 'REGISTER', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds });
+      navigation.navigate('Otp', { email, purpose: 'REGISTER', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds, demo: r.channel === 'demo' });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'ALREADY_REGISTERED') {
         Alert.alert('Already registered', e.message, [{ text: 'Log in', onPress: () => navigation.navigate('Login') }]);
