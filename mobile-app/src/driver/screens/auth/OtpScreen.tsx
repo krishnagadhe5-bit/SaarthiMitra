@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Text } from '../../components/T';
 import { colors, font, radius, spacing } from '../../constants/theme';
 import { Button, Input, Notice, Screen } from '../../components/ui';
-import { api } from '../../api/endpoints';
+import { resendCode, verifyCode } from '../../auth/emailCode';
 import { ApiError, errorMessage } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
@@ -13,7 +13,8 @@ import type { AuthScreen } from '../../navigation/types';
 const LEN = 6;
 
 export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
-  const { email, purpose, demo } = route.params;
+  const { email, purpose, demo, supabase } = route.params;
+  const channel = supabase ? 'supabase' : undefined;
   const { t } = useApp();
   const { signIn } = useAuth();
   const [otp, setOtp] = useState('');
@@ -38,7 +39,7 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
     setLoading(true);
     setError(null);
     try {
-      const r = await api.verifyEmailCode(email, code, purpose);
+      const r = await verifyCode(email, code, purpose, channel);
       await signIn({ accessToken: r.accessToken, refreshToken: r.refreshToken }, r.isNewUser);
     } catch (e) {
       setOtp('');
@@ -53,7 +54,7 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
     setResending(true);
     setError(null);
     try {
-      const r = await api.sendEmailCode(email, purpose);
+      const r = await resendCode(email, purpose, channel);
       setDevOtp(r.devOtp);
       setLeft(r.resendAfterSeconds);
       setOtp('');

@@ -15,6 +15,7 @@ import { DELETE_PURPOSE, deletionBlocker, deleteDriverAccount } from '../../lib/
 import { emailConfigured } from '../../lib/email.js';
 import { createEmailCode, verifyEmailCode, normalizeEmail, demoCodes } from '../../lib/emailCodes.js';
 import { demoLoginFor, startDemoLogin, isDemoAttempt, verifyDemoPassword } from '../../lib/demoLogin.js';
+import { startSupabaseEmail, confirmedEmailOf, pendingRegistration, finishSupabaseEmail } from '../../lib/supabaseEmail.js';
 import { livePosition, bestDistance } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
@@ -187,6 +188,33 @@ router.post('/auth/email/send-code', async (req, res) => {
   res.json(demoLoginFor(email) ? await startDemoLogin(email, purpose) : await createEmailCode(email, purpose));
 });
 
+/**
+ * After an email was proven (emailed code, demo password or Supabase code): creates the account for a
+ * registration, or finds it for a login, and starts the app session. Run inside a transaction.
+ */
+async function completeEmailAuth(db, email, purpose, f, method) {
+  let user;
+  let isNewUser = false;
+  if (purpose === 'REGISTER') {
+    if (!f) throw new AppError(400, 'Registration data missing. Please register again.', 'REGISTRATION_MISSING');
+    if (await findUser(db, f.phone)) throw PHONE_TAKEN();
+    if ((await accountsByEmail(db, email)).length) throw EMAIL_TAKEN();
+    const now = nowIso();
+    const id = Number((await db.prepare('INSERT INTO users (name, email, email_verified_at, phone, city, registered_at, last_active_at) VALUES (?,?,?,?,?,?,?) RETURNING id')
+      .run(f.fullName, email, now, storedPhone(f.phone), f.city, now, now)).lastInsertRowid);
+    await db.prepare('INSERT INTO driver_profiles (user_id, data) VALUES (?,?)').run(id, JSON.stringify(defaultProfile(f)));
+    await db.prepare('UPDATE app_email_codes SET payload = NULL WHERE email = ?').run(email);
+    user = { id, blocked: 0 };
+    isNewUser = true;
+  } else {
+    user = await loginAccount(db, email);
+    if (user.blocked) throw new AppError(403, 'This account is blocked. Contact SaarthiMitra support.', 'ACCOUNT_BLOCKED');
+    await db.prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(nowIso(), user.id);
+  }
+  track('driver_app', user.id, isNewUser ? 'sign_up' : 'login', { method });
+  return { ...await issueSession('driver', user.id), isNewUser, userId: String(user.id) };
+}
+
 router.post('/auth/email/verify', async (req, res) => {
   throttle(req, 60);
   const email = emailOf(req);
@@ -198,28 +226,40 @@ router.post('/auth/email/verify', async (req, res) => {
 
   // Outside the transaction, so a wrong attempt is counted even though the request fails.
   const checked = demo ? await verifyDemoPassword(email, purpose, req.body.code) : await verifyEmailCode(email, purpose, req.body.code);
+  const out = await tx((db) => completeEmailAuth(db, email, purpose, checked.payload, demo ? 'demo_password' : 'email_code'));
+  res.json(out);
+});
+
+// Email codes sent and checked by Supabase Auth (lib/supabaseEmail.js). /start checks the form (and keeps a
+// registration) before the app asks Supabase for a code; /finish takes the Supabase access token, confirms the
+// email with Supabase, then logs in or creates the account exactly like the emailed-code route above.
+router.post('/auth/email/supabase/start', async (req, res) => {
+  throttle(req, 30);
+  const purpose = req.body?.purpose === 'REGISTER' ? 'REGISTER' : 'LOGIN';
+  const db = getDb();
+  if (purpose === 'REGISTER') {
+    const fields = registrationFields(req.body ?? {});
+    fields.email = normalizeEmail(fields.email);
+    if (!isEmail(fields.email)) throw invalid('Enter a valid email address');
+    checkRegistration(fields);
+    if (await findUser(db, fields.phone)) throw PHONE_TAKEN();
+    if ((await accountsByEmail(db, fields.email)).length) throw EMAIL_TAKEN();
+    return res.json(demoLoginFor(fields.email) ? await startDemoLogin(fields.email, 'REGISTER', fields) : await startSupabaseEmail(fields.email, 'REGISTER', fields));
+  }
+  const email = emailOf(req);
+  await loginAccount(db, email); // a clear "no account uses this email" before any email is sent
+  res.json(demoLoginFor(email) ? await startDemoLogin(email, 'LOGIN') : await startSupabaseEmail(email, 'LOGIN'));
+});
+
+router.post('/auth/email/supabase/finish', async (req, res) => {
+  throttle(req, 60);
+  const purpose = req.body?.purpose === 'REGISTER' ? 'REGISTER' : 'LOGIN';
+  const email = await confirmedEmailOf(req.body?.accessToken);
+  const f = purpose === 'REGISTER' ? await pendingRegistration(email) : null;
   const out = await tx(async (db) => {
-    let user;
-    let isNewUser = false;
-    if (purpose === 'REGISTER') {
-      const f = checked.payload;
-      if (!f) throw new AppError(400, 'Registration data missing. Please register again.', 'REGISTRATION_MISSING');
-      if (await findUser(db, f.phone)) throw PHONE_TAKEN();
-      if ((await accountsByEmail(db, email)).length) throw EMAIL_TAKEN();
-      const now = nowIso();
-      const id = Number((await db.prepare('INSERT INTO users (name, email, email_verified_at, phone, city, registered_at, last_active_at) VALUES (?,?,?,?,?,?,?) RETURNING id')
-        .run(f.fullName, email, now, storedPhone(f.phone), f.city, now, now)).lastInsertRowid);
-      await db.prepare('INSERT INTO driver_profiles (user_id, data) VALUES (?,?)').run(id, JSON.stringify(defaultProfile(f)));
-      await db.prepare('UPDATE app_email_codes SET payload = NULL WHERE email = ?').run(email);
-      user = { id, blocked: 0 };
-      isNewUser = true;
-    } else {
-      user = await loginAccount(db, email);
-      if (user.blocked) throw new AppError(403, 'This account is blocked. Contact SaarthiMitra support.', 'ACCOUNT_BLOCKED');
-      await db.prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(nowIso(), user.id);
-    }
-    track('driver_app', user.id, isNewUser ? 'sign_up' : 'login', { method: demo ? 'demo_password' : 'email_code' });
-    return { ...await issueSession('driver', user.id), isNewUser, userId: String(user.id) };
+    const result = await completeEmailAuth(db, email, purpose, f, 'supabase_email');
+    await finishSupabaseEmail(db, email);
+    return result;
   });
   res.json(out);
 });

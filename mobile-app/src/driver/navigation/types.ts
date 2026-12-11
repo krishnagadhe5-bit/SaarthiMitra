@@ -4,7 +4,7 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 export type AuthStackParams = {
   Login: undefined;
   Register: undefined;
-  Otp: { email: string; purpose: 'LOGIN' | 'REGISTER'; devOtp?: string; resendAfter: number; demo?: boolean };
+  Otp: { email: string; purpose: 'LOGIN' | 'REGISTER'; devOtp?: string; resendAfter: number; demo?: boolean; supabase?: boolean };
 };
 
 export type MainStackParams = {

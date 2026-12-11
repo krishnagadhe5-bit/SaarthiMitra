@@ -67,6 +67,11 @@ export const api = {
     apiRequest<OtpResponse>('/auth/email/send-code', { method: 'POST', body: { email, purpose }, auth: false }),
   verifyEmailCode: (email: string, code: string, purpose: 'LOGIN' | 'REGISTER') =>
     apiRequest<AuthTokens & { isNewUser: boolean; userId: string }>('/auth/email/verify', { method: 'POST', body: { email, code, purpose }, auth: false }),
+  /** Supabase email codes (see auth/emailCode.ts): the server checks the form first, then takes Supabase's token. */
+  supabaseEmailStart: (b: { purpose: 'LOGIN' | 'REGISTER'; email?: string } & Partial<RegisterInput>) =>
+    apiRequest<OtpResponse>('/auth/email/supabase/start', { method: 'POST', body: b, auth: false }),
+  supabaseEmailFinish: (accessToken: string, purpose: 'LOGIN' | 'REGISTER') =>
+    apiRequest<AuthTokens & { isNewUser: boolean; userId: string }>('/auth/email/supabase/finish', { method: 'POST', body: { accessToken, purpose }, auth: false }),
   logout: () => apiRequest<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
   // Delete account: fresh OTP, check it, then confirm. The server decides which account from the session.
