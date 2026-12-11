@@ -6,7 +6,8 @@ import {
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
 import { ACTIVE_STATUSES } from '../lib/constants.js';
-import { sendStoredFile } from '../lib/storage.js';
+import { sendStoredFile, removeStoredFiles } from '../lib/storage.js';
+import { applyPending, revertPending } from '../lib/profileChange.js';
 import { notifyMechanic } from '../lib/mobile.js';
 
 const router = Router();
@@ -57,6 +58,7 @@ router.get('/', requirePermission('mechanics.view'), async (req, res) => {
     where.push(`m.verification_status IN (${statusList.map(() => '?').join(',')})`);
     params.push(...statusList);
   }
+  if (req.query.profileChange === '1') where.push('m.pending_change IS NOT NULL');
   const availability = oneOf(req.query.availability, 'Availability', ['online', 'offline']);
   if (availability) { where.push('m.availability = ?'); params.push(availability); }
   const city = str(req.query.city, 'City', { max: 80 });
@@ -80,7 +82,7 @@ router.get('/', requirePermission('mechanics.view'), async (req, res) => {
   const total = (await db.prepare(`SELECT COUNT(*) AS n FROM mechanics m ${whereSql}`).get(...params)).n;
   const rows = await db.prepare(`
     SELECT m.id, m.name, m.business_name, m.phone, m.email, m.city, m.area, m.verification_status,
-           m.availability, m.applied_at, m.verified_at, m.experience_years, m.is_demo,
+           m.availability, (m.pending_change IS NOT NULL) AS profile_change_pending, m.applied_at, m.verified_at, m.experience_years, m.is_demo,
            (SELECT ROUND(AVG(rating), 2) FROM reviews rv WHERE rv.mechanic_id = m.id AND rv.flagged = 0) AS rating_avg,
            (SELECT COUNT(*) FROM reviews rv WHERE rv.mechanic_id = m.id AND rv.flagged = 0) AS rating_count,
            (SELECT COUNT(*) FROM requests r WHERE r.mechanic_id = m.id AND r.status = 'completed') AS completed_jobs,
@@ -140,7 +142,8 @@ router.get('/:id', requirePermission('mechanics.view'), async (req, res) => {
     WHERE r.mechanic_id = ? ORDER BY r.created_at DESC LIMIT 50`).all(id);
 
   res.json({
-    mechanic: { ...mech, location_sharing: !!mech.location_sharing },
+    mechanic: { ...mech, location_sharing: !!mech.location_sharing, pending_change: undefined },
+    pendingChange: mech.pending_change ? { ...JSON.parse(mech.pending_change), at: mech.pending_change_at } : null,
     categories, documents, history, reviews,
     rating: {
       avg: rating.avg, count: rating.count,
@@ -204,6 +207,41 @@ router.post('/:id/verification', (req, res, next) => {
     return { status: t.to };
   });
   res.json({ ok: true, ...out });
+});
+
+// Name, garage, city or ID changed in the app after approval: staff apply it (the verified details change) or
+// turn it down (the app's details go back to the verified ones). Either way the mechanic is told.
+router.post('/:id/profile-change', requirePermission('mechanics.verify'), async (req, res) => {
+  const id = intParam(req.params.id, 'mechanic id');
+  const action = oneOf(req.body?.action, 'Action', ['approve', 'reject'], { required: true });
+  const out = await tx(async (db) => {
+    const m = await db.prepare('SELECT * FROM mechanics WHERE id = ?').get(id);
+    if (!m) throw notFound('Mechanic');
+    const acc = await db.prepare('SELECT * FROM mechanic_accounts WHERE mechanic_id = ?').get(id);
+    if (!m.pending_change || !acc) throw conflict('This mechanic has no profile change waiting.');
+    const data = JSON.parse(acc.data);
+    const done = action === 'approve' ? await applyPending(db, acc, data, m) : await revertPending(db, acc, data, m);
+    await notifyMechanic(db, id, 'account', action === 'approve'
+      ? 'Your profile changes were approved. They are now shown to drivers.'
+      : 'Your profile changes were not approved. Your verified details stay as they were.');
+    await audit(req, `mechanic.profile_change_${action}`, {
+      entityType: 'mechanic', entityId: id, summary: `${action === 'approve' ? 'Approved' : 'Turned down'} profile change of mechanic ${m.name}`,
+      details: done.applied ?? done.reverted,
+    });
+    return done.gone;
+  });
+  await removeStoredFiles(out); // only after the change is committed
+  res.json({ ok: true });
+});
+
+// The new ID the mechanic sent, for staff to look at before approving a change.
+router.get('/:id/pending-id-file', requirePermission('mechanics.verify'), async (req, res) => {
+  const id = intParam(req.params.id, 'mechanic id');
+  const acc = await getDb().prepare('SELECT a.data FROM mechanic_accounts a JOIN mechanics m ON m.id = a.mechanic_id WHERE m.id = ? AND m.pending_change IS NOT NULL').get(id);
+  const ref = acc ? JSON.parse(acc.data).documents?.idProof?.file : null;
+  const f = typeof ref === 'string' ? await getDb().prepare("SELECT file_path, mime_type FROM app_files WHERE id = ? AND actor_type = 'mechanic'").get(ref.replace(/^file:/, '')) : null;
+  if (!f || !(await sendStoredFile(res, f.file_path, f.mime_type, 'private, no-store'))) throw notFound('Pending ID');
+  await audit(req, 'mechanic.document_view', { entityType: 'mechanic', entityId: id, summary: 'Viewed a new ID waiting for approval', details: {} });
 });
 
 // Serve a submitted document. Only rows with a stored file can be opened;

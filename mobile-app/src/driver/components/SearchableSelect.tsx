@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './T';
 import { colors, font, radius, spacing } from '../constants/theme';
@@ -28,27 +28,39 @@ export function SearchableSelect({ label, value, onChange, options, error, requi
   onFocus?: () => void;
 }) {
   const { tx } = useApp();
-  const [focused, setFocused] = useState(false);
+  // `open` (not just focus) drives the list: it opens on focus AND on typing, so the suggestions still
+  // appear when a browser reports focus late or not at all, and it only closes when a choice is made or
+  // the field is left. A tap on a suggestion blurs the input first; `pressing` stops that blur from
+  // removing the list before the tap is registered (the web bug: slow clicks lost the suggestion).
+  const [open, setOpen] = useState(false);
+  const pressing = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const choose = (v?: string) => {
+    pressing.current = false;
+    if (v !== undefined) onChange(v);
+    setOpen(false);
+  };
   const q = norm(value);
   const exact = options.some((o) => norm(o) === q);
 
   const matches = useMemo(() => {
-    if (!focused) return [];
+    if (!open) return [];
     if (!q) return options.slice(0, 8);
     if (exact) return [];
     const starts = options.filter((o) => norm(o).startsWith(q));
     const contains = options.filter((o) => !norm(o).startsWith(q) && norm(o).includes(q));
     return [...starts, ...contains].slice(0, 8);
-  }, [focused, q, exact, options]);
+  }, [open, q, exact, options]);
 
-  const showCustom = focused && allowCustom && q.length >= 2 && !exact;
+  const showCustom = open && allowCustom && q.length >= 2 && !exact;
 
   return (
     <View>
       <Input
         label={label}
         value={value}
-        onChangeText={onChange}
+        onChangeText={(v) => { setOpen(true); onChange(v); }}
         placeholder={placeholder}
         error={error}
         required={required}
@@ -56,18 +68,18 @@ export function SearchableSelect({ label, value, onChange, options, error, requi
         hint={disabled ? disabledHint : undefined}
         autoCapitalize="words"
         autoCorrect={false}
-        onFocus={() => { setFocused(true); onFocus?.(); }}
-        onBlur={() => setTimeout(() => setFocused(false), 150)}
+        onFocus={() => { setOpen(true); onFocus?.(); }}
+        onBlur={() => { timer.current = setTimeout(() => { if (!pressing.current) setOpen(false); }, 200); }}
       />
       {matches.length > 0 || showCustom ? (
         <View style={st.list} accessibilityRole="menu">
           {matches.map((o) => (
-            <Pressable key={o} onPress={() => { onChange(o); setFocused(false); }} style={({ pressed }) => [st.item, pressed && { backgroundColor: colors.background }]} accessibilityRole="menuitem">
+            <Pressable key={o} onPressIn={() => { pressing.current = true; }} onPress={() => choose(o)} style={({ pressed }) => [st.item, pressed && { backgroundColor: colors.background }]} accessibilityRole="menuitem">
               <Text style={st.itemText}>{o}</Text>
             </Pressable>
           ))}
           {showCustom ? (
-            <Pressable onPress={() => setFocused(false)} style={st.item} accessibilityRole="menuitem">
+            <Pressable onPressIn={() => { pressing.current = true; }} onPress={() => choose()} style={st.item} accessibilityRole="menuitem">
               <Text style={[st.itemText, { fontStyle: 'italic' }]}>{tx('Use')} “{value.trim()}”</Text>
             </Pressable>
           ) : null}

@@ -13,7 +13,7 @@ import { EmptyState, ErrorState, TableSkeleton } from '../../components/ui/State
 import { PriorityBadge, RequestStatusBadge } from '../../components/ui/StatusBadge';
 
 export type Group = 'all' | 'active' | 'completed' | 'cancelled';
-const KEYS = ['q', 'status', 'category', 'city', 'priority', 'from', 'to', 'unassigned', 'sort'] as const;
+const KEYS = ['q', 'status', 'category', 'city', 'priority', 'from', 'to', 'unassigned', 'waiting', 'sort'] as const;
 const GROUP_STATUSES: Record<Group, string[]> = {
   all: Object.keys(REQUEST_STATUS_LABEL),
   active: ['pending', 'accepted', 'mechanic_assigned', 'on_the_way', 'arrived', 'in_progress'],
@@ -38,7 +38,7 @@ const columns: Column<RequestRow>[] = [
   { key: 'customer', header: 'Customer', cell: (r) => <div className="min-w-0"><p className="truncate text-slate-900">{r.customer_name}</p><p className="truncate text-xs text-slate-500">{r.vehicle_type} · <span className="font-mono">{r.vehicle_number}</span></p></div> },
   { key: 'cat', header: 'Category', hideBelow: 'md', cell: (r) => <div className="flex flex-col items-start gap-1"><span className="text-slate-700">{r.category}</span>{r.priority !== 'normal' && <PriorityBadge priority={r.priority} />}</div> },
   { key: 'loc', header: 'Location', hideBelow: 'xl', cell: (r) => <p className="max-w-56 truncate text-xs text-slate-600" title={r.address ?? ''}>{r.address ?? r.city}</p> },
-  { key: 'mech', header: 'Mechanic', hideBelow: 'lg', cell: (r) => r.mechanic_name ? <span className="text-slate-700">{r.mechanic_name}</span> : <span className="text-xs text-slate-400">Unassigned</span> },
+  { key: 'mech', header: 'Mechanic', hideBelow: 'lg', cell: (r) => r.mechanic_name ? <span className="text-slate-700">{r.mechanic_name}</span> : r.waiting_long ? <span className="text-xs font-medium text-red-600">Unassigned, waiting long</span> : <span className="text-xs text-slate-400">Unassigned</span> },
   { key: 'status', header: 'Status', cell: (r) => <RequestStatusBadge status={r.status} /> },
 ];
 
@@ -95,6 +95,12 @@ export default function RequestsListPage({ group }: { group: Group }) {
             <label className="flex items-center gap-2 text-sm text-slate-600">
               <input type="checkbox" checked={values.unassigned === '1'} onChange={(e) => set({ unassigned: e.target.checked ? '1' : '' })}
                 className="size-4 rounded border-slate-300" /> Unassigned only
+            </label>
+          )}
+          {group !== 'completed' && group !== 'cancelled' && (
+            <label className="flex items-center gap-2 text-sm text-slate-600">
+              <input type="checkbox" checked={values.waiting === '1'} onChange={(e) => set({ waiting: e.target.checked ? '1' : '' })}
+                className="size-4 rounded border-slate-300" /> Waiting too long for a mechanic
             </label>
           )}
           {active && <Button variant="ghost" size="sm" onClick={clear}>Clear filters</Button>}

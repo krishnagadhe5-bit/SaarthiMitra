@@ -11,7 +11,7 @@ import { useNow } from '../../hooks/useNow';
 import { useJourneyRoute } from '../../hooks/useJourneyRoute';
 import { useLivePosition } from '../../hooks/useLivePosition';
 import { JourneyRouteInfo } from '../../components/JourneyRouteInfo';
-import { geocodePlace } from '../../services/location';
+import { geocodePlace, placeSearchMessage } from '../../services/location';
 import { stopSharing } from '../../sharing/liveShareRunner';
 import { api } from '../../api/endpoints';
 import { repositories } from '../../data';
@@ -28,8 +28,8 @@ async function findPlace(text: string, field: 'origin' | 'destination', setError
     const found = await geocodePlace(text.trim());
     if (found) return { lat: found.lat, lng: found.lng };
     setErrors({ [field]: 'This place could not be found. Try a nearby town or a well-known landmark.' });
-  } catch {
-    setErrors({ [field]: 'Place search needs internet. Check your connection and try again.' });
+  } catch (e) {
+    setErrors({ [field]: placeSearchMessage(e) });
   }
   return null;
 }

@@ -17,7 +17,7 @@ import {
 import type { Priority, RequestStatus, VerificationStatus } from '../lib/types';
 
 interface Summary {
-  stats: Record<'totalUsers' | 'activeUsers' | 'totalMechanics' | 'verifiedMechanics' | 'pendingVerification'
+  stats: Record<'totalUsers' | 'activeUsers' | 'totalMechanics' | 'verifiedMechanics' | 'pendingVerification' | 'pendingProfileChanges' | 'waitingRequests'
     | 'totalRequests' | 'activeRequests' | 'completedRequests' | 'cancelledRequests', number>;
   recentRequests?: { id: string; status: RequestStatus; priority: Priority; created_at: string; city: string; category: string; customer_name: string; mechanic_name: string | null }[];
   pendingDriverVerification?: number;
@@ -112,11 +112,13 @@ export default function DashboardPage() {
             <Stat label="Active users" value={s?.activeUsers} hint="Active in the last 30 days" icon={<CircleUserRound className="size-4" />} to={can('users.view') ? '/users?status=active' : undefined} />
             <Stat label="Total mechanics" value={s?.totalMechanics} icon={<Wrench className="size-4" />} to={can('mechanics.view') ? '/mechanics' : undefined} />
             <Stat label="Verified mechanics" value={s?.verifiedMechanics} hint={s ? `${pct(s.verifiedMechanics, s.totalMechanics)} of all mechanics` : undefined} icon={<ShieldCheck className="size-4" />} to={can('mechanics.view') ? '/mechanics?verification=verified' : undefined} />
+            <Stat label="Profile changes to review" value={s?.pendingProfileChanges} hint="Name, garage, city or ID changed by mechanics" icon={<ShieldQuestion className="size-4" />} to={can('mechanics.view') ? '/mechanics?profileChange=1' : undefined} />
             <Stat label="Pending verification" value={s?.pendingVerification} hint="Pending or under review" icon={<ShieldQuestion className="size-4" />} to={can('mechanics.view') ? '/mechanics/verification' : undefined} />
           </div>
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <Stat label="Assistance requests" value={s?.totalRequests} hint="All time" icon={<ClipboardList className="size-4" />} to={can('requests.view') ? '/requests' : undefined} />
             <Stat label="Active requests" value={s?.activeRequests} hint="Pending through in progress" icon={<Activity className="size-4" />} to={can('requests.view') ? '/requests/active' : undefined} />
+            <Stat label="Waiting too long" value={s?.waitingRequests} hint="No mechanic after a couple of hours" icon={<Activity className="size-4" />} to={can('requests.view') ? '/requests/active?waiting=1' : undefined} />
             <Stat label="Completed" value={s?.completedRequests} hint={s ? `${pct(s.completedRequests, s.totalRequests)} completion rate` : undefined} icon={<CheckCircle2 className="size-4" />} to={can('requests.view') ? '/requests/completed' : undefined} />
             <Stat label="Cancelled" value={s?.cancelledRequests} hint={s ? `${pct(s.cancelledRequests, s.totalRequests)} of all requests` : undefined} icon={<XCircle className="size-4" />} to={can('requests.view') ? '/requests/cancelled' : undefined} />
           </div>

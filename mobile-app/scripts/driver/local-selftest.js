@@ -295,5 +295,8 @@ const loc = { lat: LAT, lng: LNG, source: 'GPS', address: 'Test spot' };
   // Upcoming toll plaza tracking – scripts/tolls-selftest.ts
   await require('./tolls-selftest.ts').run(assert, (name, fn) => step(name, async () => { await fn(); }));
 
+  // Place-name lookup (OpenStreetMap Nominatim) – scripts/driver/place-selftest.ts
+  await require('./place-selftest.ts').run(assert, (name, fn) => step(name, async () => { await fn(); }));
+
   console.log(`\n${process.exitCode ? 'Some checks FAILED' : `All ${passed} local checks passed`}.`);
 })();

@@ -4,7 +4,7 @@ import { Alert, Text } from './T';
 import { colors, font, spacing } from '../constants/theme';
 import { Badge, Button, Card, Icon, Input, Notice } from './ui';
 import { useApp } from '../context/AppContext';
-import { geocodePlace, openSettings } from '../services/location';
+import { geocodePlace, openSettings, placeSearchMessage } from '../services/location';
 import type { LocationPayload } from '../types';
 import { timeAgo } from '../utils/format';
 
@@ -37,8 +37,8 @@ export function LocationSection({ value, onChange }: { value: LocationPayload | 
         onChange(r);
         setManual(false);
       }
-    } catch {
-      Alert.alert('Search failed', 'Place search needs internet. Use GPS instead.');
+    } catch (e) {
+      Alert.alert('Search failed', placeSearchMessage(e));
     } finally {
       setSearching(false);
     }

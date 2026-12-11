@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { Button, Card, Icon, Input, Screen } from './ui';
 import { colors, font, spacing } from '../constants/theme';
 import { useApp } from '../context/AppContext';
-import { geocodePlace, openSettings } from '../services/location';
+import { geocodePlace, openSettings, placeSearchMessage } from '../services/location';
 
 /**
  * Shown when a nearby-places screen needs a location and none is available.
@@ -25,8 +25,8 @@ export function NeedLocation() {
       const r = await geocodePlace(query.trim());
       if (!r) Alert.alert('Not found', 'Could not find that place. Try a nearby town or landmark name.');
       else setManualLocation(r);
-    } catch {
-      Alert.alert('Search failed', 'Place search needs internet. Use GPS instead.');
+    } catch (e) {
+      Alert.alert('Search failed', placeSearchMessage(e));
     } finally {
       setSearching(false);
     }

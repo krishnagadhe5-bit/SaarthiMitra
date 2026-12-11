@@ -298,6 +298,15 @@ export async function addRequestEvent(db, requestId, status, note, actorType, ac
               VALUES (?,?,?,?,?,?)`).run(requestId, status, note, actorType, actorId, nowIso());
 }
 
+/** Same as addRequestEvent, but does nothing when the latest event of the request already has this status
+ *  (a repeated or simultaneous "On the Way" / "Arrived" update must not appear twice in the timeline). */
+export async function addRequestEventOnce(db, requestId, status, note, actorType, actorId) {
+  const last = await db.prepare('SELECT status FROM request_events WHERE request_id = ? ORDER BY id DESC LIMIT 1').get(requestId);
+  if (last?.status === status) return false;
+  await addRequestEvent(db, requestId, status, note, actorType, actorId);
+  return true;
+}
+
 /** The driver app's breakdown categories: label shown to mechanics and the console category they map to. */
 export const BREAKDOWN_CATEGORIES = {
   ENGINE: { label: 'Engine Problem', categoryId: 'engine' },

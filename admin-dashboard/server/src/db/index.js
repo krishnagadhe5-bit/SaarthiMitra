@@ -139,6 +139,8 @@ const ADDED_COLUMNS = [
   ['request_app', 'cancel_locked_at', 'TEXT'],
   ['users', 'deleted_at', 'TEXT'], // set when the driver deleted their account (the row is then anonymised)
   ['users', 'email_verified_at', 'TEXT'], // set once a code sent to users.email was entered
+  ['mechanics', 'pending_change', 'TEXT'], // JSON: name/garage/city/ID changes an approved mechanic made in the app, waiting for staff
+  ['mechanics', 'pending_change_at', 'TEXT'],
   ['app_otps', 'window_started_at', 'TEXT'],
   ['app_otps', 'sends_in_window', 'INTEGER NOT NULL DEFAULT 0'],
   ['app_otps', 'fails_in_window', 'INTEGER NOT NULL DEFAULT 0'],

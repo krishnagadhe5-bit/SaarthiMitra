@@ -7,13 +7,14 @@ import { getDb, tx, nowIso } from '../../db/index.js';
 import { ACTIVE_STATUSES } from '../../lib/constants.js';
 import { removeStoredFiles, sendStoredFile } from '../../lib/storage.js';
 import { settleSection, publicData, dropReplacedFiles, unusedPaths, LINK_SCOPE } from '../../lib/mechanicMedia.js';
+import { syncPending } from '../../lib/profileChange.js';
 import { linkValid } from '../../lib/signedLinks.js';
 import { throttle } from '../../lib/throttle.js';
 import { track } from '../../lib/analytics.js';
 import { distanceKm, livePosition } from '../../lib/location.js';
 import {
   AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, issueSession, endSession,
-  appAuth, notifyApp, decodeDataUrl, addRequestMedia, mediaPath, addRequestEvent, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
+  appAuth, notifyApp, decodeDataUrl, addRequestMedia, mediaPath, addRequestEvent, addRequestEventOnce, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
   registerDevice, unregisterDevice,
 } from '../../lib/mobile.js';
 
@@ -124,6 +125,8 @@ async function viewOf(db, acc, req) {
   return {
     id: String(acc.id), mobile: acc.mobile, ...data, status,
     statusNote: m ? (m.verification_status === 'suspended' ? `Account suspended. ${m.status_reason ?? ''}`.trim() : m.status_reason ?? undefined) : undefined,
+    // Name, garage, city or ID changed after approval wait here for staff; drivers keep seeing the verified details meanwhile.
+    ...(m?.pending_change ? { profileChangePending: true } : {}),
     progress: acc.progress, createdAt: acc.created_at, submittedAt: acc.submitted_at ?? undefined,
   };
 }
@@ -231,7 +234,9 @@ router.patch('/mechanic/me', auth, async (req, res) => {
     const progress = step && !m ? Math.max(acc.progress, step) : acc.progress;
     await db.prepare('UPDATE mechanic_accounts SET data = ?, progress = ? WHERE id = ?').run(JSON.stringify(data), progress, acc.id);
     const replaced = await dropReplacedFiles(db, acc.id, data); // photos the mechanic removed or replaced
-    // What staff verified stays as verified; only the service radius follows the app.
+    // What staff verified stays as verified; only the service radius follows the app. A changed name, garage,
+    // city or ID goes to staff as a pending change (lib/profileChange.js).
+    if (m && ['verified', 'suspended'].includes(m.verification_status)) await syncPending(db, acc, data, m);
     if (m && data.availability.maxDistanceKm >= 1 && data.availability.maxDistanceKm <= 200) {
       await db.prepare('UPDATE mechanics SET service_radius_km = ? WHERE id = ?').run(data.availability.maxDistanceKm, m.id);
     }
@@ -504,7 +509,7 @@ async function moveJob(db, m, r, app, steps, by) {
   await db.prepare('UPDATE request_app SET job_status = ?, timeline = ? WHERE request_id = ?').run(last, JSON.stringify(timeline), r.id);
   await db.prepare('UPDATE requests SET status = ?, updated_at = ? WHERE id = ?').run(CONSOLE_STATUS[last], now, r.id);
   for (const s of steps) {
-    await addRequestEvent(db, r.id, CONSOLE_STATUS[s], `${STEP_NOTE[s]}${by === 'gps' ? " (from the phone's location)" : ''}`, 'mechanic', m.id);
+    await addRequestEventOnce(db, r.id, CONSOLE_STATUS[s], `${STEP_NOTE[s]}${by === 'gps' ? " (from the phone's location)" : ''}`, 'mechanic', m.id);
   }
   if (last === 'travelling') await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Mechanic on the way', `${m.name} is on the way for request ${r.id}.`, r.id);
   if (last === 'arrived') await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Mechanic arrived', `${m.name} has arrived for request ${r.id}.`, r.id);

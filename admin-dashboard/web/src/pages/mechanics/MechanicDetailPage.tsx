@@ -25,10 +25,11 @@ export default function MechanicDetailPage() {
   const toast = useToast();
   const { data, error, reload } = useApi<MechanicDetail>(`/mechanics/${id}`);
   const [action, setAction] = useState<Action | null>(null);
+  const [changeAction, setChangeAction] = useState<'approve' | 'reject' | null>(null);
 
   if (error) return <Card><ErrorState error={error} onRetry={reload} /></Card>;
   if (!data) return <PageLoading />;
-  const { mechanic: m, categories, documents, history, reviews, rating, stats, requests, requiredDocuments } = data;
+  const { mechanic: m, pendingChange, categories, documents, history, reviews, rating, stats, requests, requiredDocuments } = data;
   const status = m.verification_status;
   const haveDocs = new Set(documents.map((d) => d.doc_type));
   const missingDocs = requiredDocuments.filter((d) => !haveDocs.has(d));
@@ -82,6 +83,24 @@ export default function MechanicDetailPage() {
       {m.status_reason && (status === 'rejected' || status === 'suspended') && (
         <div className={`mb-4 rounded-lg px-4 py-3 text-sm ring-1 ${status === 'rejected' ? 'bg-red-50 text-red-800 ring-red-200' : 'bg-orange-50 text-orange-800 ring-orange-200'}`} role="note">
           <span className="font-medium">{VERIFICATION_LABEL[status]}:</span> {m.status_reason}
+        </div>
+      )}
+      {pendingChange && (
+        <div className="mb-4 rounded-lg bg-sky-50 px-4 py-3 text-sm text-sky-900 ring-1 ring-sky-200" role="note">
+          <p className="font-medium">The mechanic changed these details in the app{pendingChange.at ? ` (${fmtRelative(pendingChange.at)})` : ''}. Drivers still see the verified ones.</p>
+          <ul className="mt-1.5 list-disc pl-5">
+            {pendingChange.name && <li>Name: {m.name} to <span className="font-medium">{pendingChange.name}</span></li>}
+            {pendingChange.business_name !== undefined && <li>Garage: {m.business_name ?? 'Independent'} to <span className="font-medium">{pendingChange.business_name ?? 'Independent'}</span></li>}
+            {pendingChange.city && <li>City: {m.city} to <span className="font-medium">{pendingChange.city}</span></li>}
+            {pendingChange.id_name && <li>New ID: <span className="font-medium">{pendingChange.id_type} - {pendingChange.id_name}</span>{' '}
+              {verify && <a href={`/api/mechanics/${m.id}/pending-id-file`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-accent-600">View <ExternalLink className="size-3" /></a>}</li>}
+          </ul>
+          {verify && (
+            <div className="mt-2.5 flex gap-2">
+              <Button size="sm" variant="primary" onClick={() => setChangeAction('approve')}>Approve changes</Button>
+              <Button size="sm" variant="danger-soft" onClick={() => setChangeAction('reject')}>Turn down</Button>
+            </div>
+          )}
         </div>
       )}
       {(status === 'pending' || status === 'under_review') && missingDocs.length > 0 && (
@@ -222,6 +241,17 @@ export default function MechanicDetailPage() {
           </Card>
         </div>
       </div>
+
+      <ConfirmDialog open={!!changeAction} onClose={() => setChangeAction(null)}
+        onConfirm={async () => {
+          await api(`/mechanics/${m.id}/profile-change`, { method: 'POST', body: { action: changeAction } });
+          toast.success(changeAction === 'approve' ? 'Profile changes approved' : 'Profile changes turned down', m.name);
+          reload();
+        }}
+        title={changeAction === 'approve' ? 'Approve these changes?' : 'Turn down these changes?'}
+        description={changeAction === 'approve' ? 'Drivers and the console will show the new details. The new ID replaces the one you reviewed.'
+          : "The mechanic's app goes back to the verified details and they are told the change was not approved."}
+        confirmLabel={changeAction === 'approve' ? 'Approve' : 'Turn down'} tone={changeAction === 'approve' ? 'primary' : 'danger'} />
 
       {d && (
         <ConfirmDialog open={!!action} onClose={() => setAction(null)} onConfirm={run}

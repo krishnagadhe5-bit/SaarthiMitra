@@ -60,7 +60,13 @@ export interface MechanicRow {
   completed_jobs: number; active_jobs: number; document_count: number; categories: { id: string; name: string }[];
 }
 
+export interface PendingProfileChange {
+  name?: string; business_name?: string | null; city?: string; id_type?: string; id_name?: string; at: string | null;
+}
+
 export interface MechanicDetail {
+  /** Name, garage, city or ID changed in the app after approval, waiting for staff. */
+  pendingChange: PendingProfileChange | null;
   mechanic: Omit<MechanicRow, 'categories' | 'rating_avg' | 'rating_count' | 'completed_jobs' | 'active_jobs' | 'document_count'> & {
     service_radius_km: number; lat: number | null; lng: number | null; status_reason: string | null;
     location_sharing: boolean; location_updated_at: string | null;
@@ -81,6 +87,8 @@ export interface RequestRow {
   vehicle_type: string | null; vehicle_number: string | null; vehicle_model: string | null; is_demo: number;
   category_id: string; category: string; user_id: number; customer_name: string;
   mechanic_id: number | null; mechanic_name: string | null;
+  /** No mechanic after the alert time (server constant UNASSIGNED_ALERT_HOURS). */
+  waiting_long?: boolean;
 }
 
 export interface RequestDetail {

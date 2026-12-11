@@ -5,7 +5,7 @@ import {
   str, oneOf, pageParams, likeTerm, maskPhone, maskEmail, notFound, conflict, badRequest, intParam,
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
-import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { ACTIVE_STATUSES, UNASSIGNED_ALERT_HOURS } from '../lib/constants.js';
 import { sendStoredFile } from '../lib/storage.js';
 import { distanceKm, livePosition, bestDistance } from '../lib/location.js';
 import { notifyApp, notifyMechanic } from '../lib/mobile.js';
@@ -73,6 +73,9 @@ router.get('/', requirePermission('requests.view'), async (req, res) => {
   if (to) { where.push('r.created_at <= ?'); params.push(`${to}T23:59:59.999Z`); }
   const unassigned = req.query.unassigned === '1';
   if (unassigned) where.push('r.mechanic_id IS NULL');
+  // "Waiting too long": still no mechanic after UNASSIGNED_ALERT_HOURS.
+  const alertBefore = new Date(Date.now() - UNASSIGNED_ALERT_HOURS * 3600_000).toISOString();
+  if (req.query.waiting === '1') { where.push(`r.mechanic_id IS NULL AND r.status IN ('pending','accepted') AND r.created_at < ?`); params.push(alertBefore); }
 
   const sort = oneOf(req.query.sort, 'Sort', ['newest', 'oldest', 'updated']) ?? 'newest';
   const order = { newest: 'r.created_at DESC', oldest: 'r.created_at ASC', updated: 'r.updated_at DESC' }[sort];
@@ -81,24 +84,29 @@ router.get('/', requirePermission('requests.view'), async (req, res) => {
     JOIN service_categories c ON c.id = r.category_id
     LEFT JOIN mechanics m ON m.id = r.mechanic_id`;
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const total = (await db.prepare(`SELECT COUNT(*) AS n ${from_} ${whereSql}`).get(...params)).n;
-  const items = await db.prepare(`
+  // The four reads are independent: run them together (each used to wait for the one before it).
+  const [totalRow, rows, counts, cityRows] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) AS n ${from_} ${whereSql}`).get(...params),
+    db.prepare(`
     SELECT r.id, r.status, r.priority, r.created_at, r.updated_at, r.completed_at, r.cancelled_at,
            r.city, r.address, r.vehicle_type, r.vehicle_number, r.vehicle_model, r.is_demo,
            c.id AS category_id, c.name AS category,
            u.id AS user_id, u.name AS customer_name,
            m.id AS mechanic_id, m.name AS mechanic_name
-    ${from_} ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, pageSize, offset);
-
-  const counts = await db.prepare(`SELECT
+    ${from_} ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, pageSize, offset),
+    db.prepare(`SELECT
       COUNT(*) AS all_, COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES}) AS active,
-      COUNT(*) FILTER (WHERE status = 'completed') AS completed, COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled FROM requests`).get();
-  const cities = (await db.prepare('SELECT DISTINCT city FROM requests WHERE city IS NOT NULL ORDER BY city').all()).map((r) => r.city);
+      COUNT(*) FILTER (WHERE status = 'completed') AS completed, COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled FROM requests`).get(),
+    db.prepare('SELECT DISTINCT city FROM requests WHERE city IS NOT NULL ORDER BY city').all(),
+  ]);
+  const total = totalRow.n;
+  const items = rows.map((r) => ({ ...r, waiting_long: !r.mechanic_id && ['pending', 'accepted'].includes(r.status) && r.created_at < alertBefore }));
+  const cities = cityRows.map((r) => r.city);
 
   res.json({
     items, total, page, pageSize,
     counts: { all: counts.all_ ?? 0, active: counts.active ?? 0, completed: counts.completed ?? 0, cancelled: counts.cancelled ?? 0 },
-    filters: { cities },
+    filters: { cities }, unassignedAlertHours: UNASSIGNED_ALERT_HOURS,
   });
 });
 

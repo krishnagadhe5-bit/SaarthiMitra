@@ -43,6 +43,7 @@ export default function Profile() {
       const next = await api.updateMe({ [editing]: draft[editing] });
       setMe(next);
       if (was === "approved" && next.status !== "approved") toast.info("Details saved. Your ID changed, so our team will review it again before you can receive requests.");
+      else if (next.profileChangePending && (editing === "personal" || editing === "garage" || editing === "documents")) toast.info("Sent to staff for approval. Drivers keep seeing your verified details until it is approved.");
       else toast.ok("Profile updated");
       close();
     }

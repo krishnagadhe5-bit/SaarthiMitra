@@ -1,6 +1,7 @@
 import * as Location from 'expo-location';
 import { Linking, Platform } from 'react-native';
 import type { GeoPoint, LocationPayload } from '../types';
+import { searchPlace } from './placeSearch';
 
 export type PermissionState = 'unknown' | 'granted' | 'denied' | 'blocked';
 
@@ -71,12 +72,25 @@ export async function getCurrentLocation(askPermission = true): Promise<Location
 
 /** Manual correction: find coordinates for a typed place/landmark. */
 export async function geocodePlace(query: string): Promise<LocationPayload | null> {
-  const results = await Location.geocodeAsync(query);
-  const first = results[0];
-  if (!first) return null;
-  const geo = await reverseGeocode(first.latitude, first.longitude);
-  return { lat: first.latitude, lng: first.longitude, accuracy: null, ...geo, address: geo.address || query, source: 'MANUAL' };
+  // expo-location has no geocoder on web (it always throws), so web goes straight to OpenStreetMap.
+  // On a phone the device geocoder is tried first; if it fails or finds nothing, OpenStreetMap is the fallback.
+  if (Platform.OS !== 'web') {
+    try {
+      const first = (await Location.geocodeAsync(query))[0];
+      if (first) {
+        const geo = await reverseGeocode(first.latitude, first.longitude);
+        return { lat: first.latitude, lng: first.longitude, accuracy: null, ...geo, address: geo.address || query, source: 'MANUAL' };
+      }
+    } catch {
+      /* fall through to OpenStreetMap */
+    }
+  }
+  const found = await searchPlace(query, { headers: Platform.OS === 'web' ? undefined : { 'User-Agent': 'SaarthiMitra-DriverApp/1.0' } });
+  if (!found) return null;
+  return { lat: found.lat, lng: found.lng, accuracy: null, address: found.displayName || query, city: found.city, state: found.state, source: 'MANUAL' };
 }
+
+export { placeSearchMessage } from './placeSearch';
 
 export function openDirections(to: GeoPoint, label?: string) {
   const dest = `${to.lat},${to.lng}`;

@@ -448,3 +448,28 @@ test('mechanic profile edits: UPI ID is checked', async () => {
   assert.equal((await patch({ bank: { holder: 'Ramesh Pawar', upi: 'ramesh.pawar@okbank' } })).status, 200);
   assert.equal((await patch({ bank: { holder: '', upi: '' } })).status, 200, 'the UPI ID is optional');
 });
+// Approved straight in the database (staff logins are rate limited; approval through the console is covered above).
+async function approveInDb(mech) {
+  assert.equal((await app('PATCH', '/mechanic/me', { token: mech.token, body: { patch: mech.patch, completedStep: 5 } })).status, 200);
+  assert.equal((await app('POST', '/mechanic/submit', { token: mech.token })).status, 200);
+  const id = (await getDb().prepare('SELECT mechanic_id FROM mechanic_accounts WHERE id = ?').get(Number(mech.accountId))).mechanic_id;
+  await getDb().prepare("UPDATE mechanics SET verification_status = 'verified', availability = 'online' WHERE id = ?").run(id);
+  return id;
+}
+
+test('timeline: two simultaneous arrival updates write "On the Way" and "Arrived" once each', async () => {
+  const driver = await newDriver('9833300031', 'Race Driver');
+  const mech = await newMechanic('9833300032', 'Race Mechanic');
+  await approveInDb(mech);
+  const id = (await sos(driver.accessToken, 'client-ref-race1')).json.id;
+  assert.equal((await app('POST', `/mechanic/requests/${id}/accept`, { token: mech.token })).status, 200);
+  const ping = () => app('POST', `/mechanic/jobs/${id}/trip`, { token: mech.token, body: { to: 'arrived', by: 'gps', lat: 18.4501, lng: 73.8601 } });
+  const results = await Promise.all([ping(), ping(), ping()]);
+  assert.ok(results.every((r) => r.status === 200));
+  const kinds = (await getDb().prepare("SELECT status FROM request_events WHERE request_id = ? AND actor_type = 'mechanic' ORDER BY id").all(id)).map((e) => e.status);
+  assert.equal(kinds.filter((s) => s === 'on_the_way').length, 1);
+  assert.equal(kinds.filter((s) => s === 'arrived').length, 1);
+  // The insert itself is also idempotent: asking for the same latest event again adds nothing.
+  const { addRequestEventOnce } = await import('../src/lib/mobile.js');
+  assert.equal(await addRequestEventOnce(getDb(), id, 'arrived', 'again', 'mechanic', 1), false);
+});

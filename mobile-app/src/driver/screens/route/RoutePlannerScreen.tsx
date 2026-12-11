@@ -8,7 +8,8 @@ import { NeedLocation } from '../../components/NeedLocation';
 import { api } from '../../api/endpoints';
 import { errorMessage } from '../../api/client';
 import { useApp } from '../../context/AppContext';
-import { geocodePlace } from '../../services/location';
+import { geocodePlace, placeSearchMessage } from '../../services/location';
+import { PlaceSearchError } from '../../services/placeSearch';
 import type { LocationPayload, RouteSuggestions } from '../../types';
 import type { MainScreen } from '../../navigation/types';
 
@@ -38,7 +39,7 @@ export function RoutePlannerScreen({ navigation }: MainScreen<'RoutePlanner'>) {
       setDestLoc(d);
       setData(await api.routeSuggestions([{ lat: location.lat, lng: location.lng }, { lat: d.lat, lng: d.lng }], Number(corridor)));
     } catch (e) {
-      Alert.alert('Route search failed', errorMessage(e));
+      Alert.alert('Route search failed', e instanceof PlaceSearchError ? placeSearchMessage(e) : errorMessage(e));
     } finally {
       setBusy(false);
     }

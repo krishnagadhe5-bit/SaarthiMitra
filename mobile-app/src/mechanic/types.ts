@@ -93,6 +93,8 @@ export interface Mechanic {
   settings: Settings;
   status: VerificationStatus;
   statusNote?: string;
+  /** Name, garage, city or ID changed after approval: with staff for approval; drivers keep seeing the verified details meanwhile. */
+  profileChangePending?: boolean;
   /** furthest onboarding step fully saved (0-5); 6 steps total incl. review */
   progress: number;
   createdAt: string;

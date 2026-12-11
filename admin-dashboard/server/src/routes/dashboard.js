@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import { daysAgoIso } from '../lib/http.js';
-import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { ACTIVE_STATUSES, UNASSIGNED_ALERT_HOURS } from '../lib/constants.js';
 
 const router = Router();
 router.use(requirePermission('dashboard.view'));
@@ -35,18 +35,21 @@ router.get('/summary', async (req, res) => {
       COUNT(*) FILTER (WHERE status = 'active' AND blocked = 0 AND last_active_at >= ?) AS active FROM users`).get(daysAgoIso(30));
   const mech = await db.prepare(`SELECT COUNT(*) AS total,
       COUNT(*) FILTER (WHERE verification_status = 'verified') AS verified,
-      COUNT(*) FILTER (WHERE verification_status IN ('pending','under_review')) AS pending FROM mechanics`).get();
+      COUNT(*) FILTER (WHERE verification_status IN ('pending','under_review')) AS pending,
+      COUNT(*) FILTER (WHERE pending_change IS NOT NULL) AS profile_changes FROM mechanics`).get();
   const reqs = await db.prepare(`SELECT COUNT(*) AS total,
       COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES}) AS active,
       COUNT(*) FILTER (WHERE status = 'completed') AS completed,
-      COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled FROM requests`).get();
+      COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled,
+      COUNT(*) FILTER (WHERE mechanic_id IS NULL AND status IN ('pending','accepted') AND created_at < ?) AS waiting_long FROM requests`)
+    .get(new Date(Date.now() - UNASSIGNED_ALERT_HOURS * 3600_000).toISOString());
   const n = (v) => v ?? 0;
 
   const out = {
     stats: {
       totalUsers: n(users.total), activeUsers: n(users.active),
-      totalMechanics: n(mech.total), verifiedMechanics: n(mech.verified), pendingVerification: n(mech.pending),
-      totalRequests: n(reqs.total), activeRequests: n(reqs.active),
+      totalMechanics: n(mech.total), verifiedMechanics: n(mech.verified), pendingVerification: n(mech.pending), pendingProfileChanges: n(mech.profile_changes),
+      totalRequests: n(reqs.total), activeRequests: n(reqs.active), waitingRequests: n(reqs.waiting_long), unassignedAlertHours: UNASSIGNED_ALERT_HOURS,
       completedRequests: n(reqs.completed), cancelledRequests: n(reqs.cancelled),
     },
   };

@@ -12,7 +12,7 @@ import { EmptyState, ErrorState, TableSkeleton } from '../../components/ui/State
 import { AvailabilityDot, VerificationBadge } from '../../components/ui/StatusBadge';
 import { RatingInline } from './Stars';
 
-const KEYS = ['q', 'verification', 'availability', 'category', 'city', 'sort'] as const;
+const KEYS = ['q', 'verification', 'profileChange', 'availability', 'category', 'city', 'sort'] as const;
 
 export const mechanicColumns: Column<MechanicRow>[] = [
   {
