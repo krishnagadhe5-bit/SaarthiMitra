@@ -13,8 +13,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'sm-admin-test-'));
   process.env.SM_DB_PATH = join(dir, 'pg');
-  // The OTP dev escape hatches (off by default, never in production) so tests can read the codes.
-  process.env.SM_DEV_RETURN_OTP = 'on';
+  // Driver phone login is off by default; tests use it.
   process.env.SM_DRIVER_PHONE_LOGIN = 'on';
   execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/seed-demo.js'], {
     cwd: root, env: { ...process.env, SM_DEMO_PASSWORD: PASSWORD }, stdio: 'ignore',

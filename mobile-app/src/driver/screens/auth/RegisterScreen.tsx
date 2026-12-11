@@ -9,7 +9,7 @@ import { LanguageSelector } from '../../components/LanguageSelector';
 import { Logo } from '../../components/cards';
 import { COUNTRY_CODE, PhoneField, validateIndianMobile } from '../../components/PhoneField';
 import { SearchableSelect } from '../../components/SearchableSelect';
-import { api } from '../../api/endpoints';
+import { startRegistration } from '../../auth/emailCode';
 import { ApiError, errorMessage } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import { useFormScroll } from '../../hooks/useFormScroll';
@@ -60,8 +60,8 @@ export function RegisterScreen({ navigation }: AuthScreen<'Register'>) {
     setLoading(true);
     try {
       const email = f.email.trim().toLowerCase();
-      const r = await api.register({ ...f, countryCode: COUNTRY_CODE, preferredLanguage: lang, fullName: f.fullName.trim(), email, address: f.address.trim(), state: f.state.trim(), city: f.city.trim() });
-      navigation.navigate('Otp', { email, purpose: 'REGISTER', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds });
+      const r = await startRegistration({ ...f, countryCode: COUNTRY_CODE, preferredLanguage: lang, fullName: f.fullName.trim(), email, address: f.address.trim(), state: f.state.trim(), city: f.city.trim() });
+      navigation.navigate('Otp', { email, purpose: 'REGISTER', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds, demo: r.channel === 'demo', supabase: r.channel === 'supabase' });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'ALREADY_REGISTERED') {
         Alert.alert('Already registered', e.message, [{ text: 'Log in', onPress: () => navigation.navigate('Login') }]);

@@ -398,6 +398,9 @@ CREATE TABLE IF NOT EXISTS app_otps (
   sent_at    TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   verified_at TEXT,
+  window_started_at TEXT,                -- start of the hour the limits below count in
+  sends_in_window   INTEGER NOT NULL DEFAULT 0,
+  fails_in_window   INTEGER NOT NULL DEFAULT 0,
   UNIQUE (actor_type, phone)
 );
 

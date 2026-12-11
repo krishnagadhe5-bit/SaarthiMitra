@@ -6,7 +6,7 @@ import { colors, font, spacing } from '../../constants/theme';
 import { Button, Icon, Input, OfflineBanner } from '../../components/ui';
 import { Logo } from '../../components/cards';
 import { LanguageSelector } from '../../components/LanguageSelector';
-import { api } from '../../api/endpoints';
+import { startLogin } from '../../auth/emailCode';
 import { ApiError, errorMessage } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import { LOCAL_MODE } from '../../local/config';
@@ -26,8 +26,8 @@ export function LoginScreen({ navigation }: AuthScreen<'Login'>) {
     if (v) return;
     setLoading(true);
     try {
-      const r = await api.sendEmailCode(address, 'LOGIN');
-      navigation.navigate('Otp', { email: address, purpose: 'LOGIN', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds });
+      const r = await startLogin(address);
+      navigation.navigate('Otp', { email: address, purpose: 'LOGIN', devOtp: r.devOtp, resendAfter: r.resendAfterSeconds, demo: r.channel === 'demo', supabase: r.channel === 'supabase' });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'USER_NOT_FOUND') {
         Alert.alert('New to SaarthiMitra?', 'No account uses this email. New drivers can register. If you already have an account, contact SaarthiMitra support to add your email.', [

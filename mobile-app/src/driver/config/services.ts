@@ -4,11 +4,10 @@
  * KEYS AND SECURITY
  *  - Every EXPO_PUBLIC_* value is compiled into the app and can be extracted from it. Never put an
  *    unrestricted server-side key here.
- *  - Google Maps Platform key (Places): restrict it in Google Cloud to this Android app (package name + SHA-1)
- *    and to "Places API (New)" only, and set a daily quota / budget alert.
  *  - HERE key (truck routing): restrict it to this app in the HERE platform portal and set a usage limit.
- *  - For production, prefer a small backend proxy that holds the real key: set EXPO_PUBLIC_PLACES_PROXY_URL /
- *    EXPO_PUBLIC_ROUTING_PROXY_URL to it and leave the keys empty. The app then sends no key at all.
+ *  - For production, prefer a small backend proxy that holds the real key: set EXPO_PUBLIC_ROUTING_PROXY_URL
+ *    to it and leave the key empty. The app then sends no key at all.
+ *  - Nearby places (food, mechanics, tyre shops) come from OpenStreetMap through the free Overpass API: no key.
  *
  * Nothing falls back to fake data: when a service is not configured the app says exactly what is missing.
  *
@@ -33,14 +32,22 @@ const notConfigured = (message: string, devHint: string): string => {
   return message;
 };
 
-// ---- Google Places API (New): Food Nearby ----
-export const placesBaseUrl = (): string => trimSlash(process.env.EXPO_PUBLIC_PLACES_PROXY_URL || 'https://places.googleapis.com/v1');
-/** Key sent with Places requests. Empty when a proxy is used (the proxy adds its own key). */
-export const placesApiKey = (): string => (process.env.EXPO_PUBLIC_PLACES_PROXY_URL ? '' : process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY ?? '');
-export const placesStatus = (): ServiceStatus => ({
-  configured: !!(process.env.EXPO_PUBLIC_PLACES_PROXY_URL || process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY),
-  get missing() { return notConfigured('Nearby food search is not available right now. You can use the OpenStreetMap places instead.', 'Google Places is not configured. Set EXPO_PUBLIC_GOOGLE_PLACES_API_KEY (a Google Maps Platform key restricted to this app and to Places API (New)) or EXPO_PUBLIC_PLACES_PROXY_URL, then restart the app.'); },
-});
+// ---- OpenStreetMap Overpass API: nearby food, mechanics and tyre shops (free, no key) ----
+/**
+ * Public Overpass servers, tried in turn (see places/overpass.ts). They are free, run by volunteers and often
+ * busy; none promises availability. EXPO_PUBLIC_OVERPASS_URL (one address, or several separated by commas)
+ * replaces the list, e.g. with your own Overpass instance or a proxy later.
+ */
+const PUBLIC_OVERPASS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+];
+export const overpassEndpoints = (): string[] => {
+  const own = (process.env.EXPO_PUBLIC_OVERPASS_URL ?? '').split(',').map((u: string) => trimSlash(u.trim())).filter((u: string) => /^https?:\/\//.test(u));
+  return own.length ? own : PUBLIC_OVERPASS;
+};
 
 // ---- HERE Routing API v8: truck-specific routing ----
 export const hereRoutingBaseUrl = (): string => trimSlash(process.env.EXPO_PUBLIC_ROUTING_PROXY_URL || 'https://router.hereapi.com/v8');

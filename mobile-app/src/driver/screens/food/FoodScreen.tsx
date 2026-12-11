@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, View } from 'react-native';
 import { Text } from '../../components/T';
 import { colors, font, spacing } from '../../constants/theme';
@@ -16,8 +16,6 @@ import { formatKm } from '../../utils/format';
 import type { FoodPlace } from '../../types';
 import type { MainScreen } from '../../navigation/types';
 
-type FoodSource = 'GOOGLE' | 'OSM';
-
 const CATEGORIES: Option[] = [
   { value: 'ALL', label: 'All' },
   { value: 'RESTAURANT', label: 'Restaurant', icon: 'silverware-fork-knife' },
@@ -27,7 +25,7 @@ const CATEGORIES: Option[] = [
   { value: 'FAST_FOOD', label: 'Fast food', icon: 'hamburger' },
 ];
 
-/** "★ 4.3 (1,204)" – only when Google returned a rating. */
+/** "★ 4.3 (1,204)" – only when the source returned a rating (OpenStreetMap has none). */
 export const ratingText = (f: FoodPlace): string | null => (f.rating != null ? `★ ${f.rating.toFixed(1)}${f.ratingCount != null ? ` (${f.ratingCount.toLocaleString('en-IN')})` : ''}` : null);
 
 export function FoodPlaceCard({ f, onPress, actions }: { f: FoodPlace; onPress?: () => void; actions?: boolean }) {
@@ -67,41 +65,46 @@ export function FoodPlaceCard({ f, onPress, actions }: { f: FoodPlace; onPress?:
 }
 
 /**
- * Food Nearby. Places come from Google Maps (Places API) around the driver's real GPS position, with search by
- * name, a category filter, a distance filter and a map whose markers open the place. If Google Places is not
- * configured the screen says what is missing; it never shows made-up results.
+ * Food Nearby. Places come from OpenStreetMap (free Overpass API, no key) around the driver's real GPS position,
+ * with search by name, a category filter, a distance filter and a map whose markers open the place.
+ * Category and name are filtered on the phone from one fetched list, so switching them sends no new request.
+ * When the free service is busy or unreachable the screen says so and offers Retry; it never shows made-up results.
  */
 export function FoodScreen({ navigation }: MainScreen<'Food'>) {
-  const { location, tx } = useApp();
-  const [source, setSource] = useState<FoodSource>('GOOGLE');
+  const { location, isOnline, tx } = useApp();
   const [category, setCategory] = useState('ALL');
-  const [cuisine, setCuisine] = useState('ALL');
   const [radius, setRadius] = useState(DEFAULT_RADIUS);
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<FoodPlace[] | null>(null);
-  const [error, setError] = useState<{ message: string; notConfigured: boolean } | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
 
-  // Search by name: wait until the driver stops typing (saves Google requests and cost).
+  // Search by name: wait until the driver stops typing.
   useEffect(() => {
-    const t = setTimeout(() => setSearch(typed.trim().length >= 3 ? typed.trim() : ''), 600);
+    const t = setTimeout(() => setSearch(typed.trim().length >= 2 ? typed.trim() : ''), 500);
     return () => clearTimeout(t);
   }, [typed]);
 
-  const load = useCallback(async () => {
+  const fetchList = useCallback(async (fresh: boolean) => {
     if (!location) return;
+    const mine = ++latest.current; // only the newest search may update the screen
     setError(null);
     setItems(null);
     try {
-      const r = await api.nearbyFood({
-        lat: location.lat, lng: location.lng, radiusKm: radius, source,
-        ...(source === 'GOOGLE' ? { category, q: search } : { cuisine: cuisine === 'ALL' ? undefined : cuisine }),
-      });
+      const r = await api.nearbyFood({ lat: location.lat, lng: location.lng, radiusKm: radius, category, q: search, fresh });
+      if (mine !== latest.current) return;
       setItems(r.items);
+      setTruncated(!!r.truncated);
     } catch (e) {
-      setError({ message: errorMessage(e), notConfigured: e instanceof ApiError && e.code === 'PLACES_NOT_CONFIGURED' });
+      if (mine !== latest.current) return;
+      const offline = e instanceof ApiError && e.isNetworkError && !isOnline;
+      setError(offline ? 'You are offline. Connect to the internet to find food places near you.' : errorMessage(e));
     }
-  }, [location, radius, source, category, cuisine, search]);
+  }, [location, radius, category, search, isOnline]);
+  const load = useCallback(() => fetchList(false), [fetchList]);
+  const refresh = useCallback(() => fetchList(true), [fetchList]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- async data load: results are stored after the call finishes
@@ -112,36 +115,27 @@ export function FoodScreen({ navigation }: MainScreen<'Food'>) {
   const open = (id: string) => navigation.navigate('FoodDetail', { id });
 
   return (
-    <Screen edges={['left', 'right', 'bottom']} onRefresh={load}>
+    <Screen edges={['left', 'right', 'bottom']} onRefresh={refresh}>
       <NearbyControls radius={radius} onRadius={setRadius} />
-      {source === 'GOOGLE' ? (
-        <>
-          <SearchBar value={typed} onChangeText={setTyped} placeholder="Search by restaurant or place name" />
-          <ChipSelect label="Category" options={CATEGORIES} value={category} onChange={setCategory} />
-        </>
-      ) : <ChipSelect label="Cuisine" options={CUISINES} value={cuisine} onChange={setCuisine} />}
+      <SearchBar value={typed} onChangeText={setTyped} placeholder="Search by restaurant or place name" />
+      <ChipSelect label="Category" options={CATEGORIES} value={category} onChange={setCategory} />
 
-      {error ? (
-        error.notConfigured ? (
-          <>
-            <Notice tone="warning" icon="key-alert-outline" title="Nearby food search is not available" text={error.message} />
-            <Button title="Show OpenStreetMap places instead" icon="map-outline" variant="secondary" onPress={() => setSource('OSM')} />
-          </>
-        ) : <ErrorState text={error.message} onRetry={load} />
-      ) : !items ? <Loader />
+      {error ? <ErrorState text={error} onRetry={load} />
+        : !items ? <Loader text={tx('Searching OpenStreetMap. The free service can take up to a minute.')} />
         : items.length === 0 ? (
           <EmptyState icon="food-off" title="No food places found" text={search ? `No places named “${search}” were found within ${radius} km.` : `No matching food places were found within ${radius} km. Try a larger distance or another category.`}
             action={radius < 50 ? 'Search 50 km' : undefined} onAction={radius < 50 ? () => setRadius(50) : undefined} />
         ) : (
           <>
-            {source === 'OSM' ? <PlacesSourceNotice /> : <Text style={{ fontSize: font.tiny, color: colors.textMuted, marginBottom: spacing.sm }}>{tx('Places and ratings from')} Google Maps</Text>}
+            <PlacesSourceNotice />
             <ServiceMap center={location} onPinPress={open} pins={items.slice(0, 60).map((f) => ({ id: f.id, title: f.name, ...f.location, color: 'green' }))} />
             <Text style={{ color: colors.textMuted, marginBottom: spacing.sm }}>{items.length} places within {radius} km · nearest first</Text>
+            {truncated ? <Notice tone="info" text="This area has very many places, so only part of it could be checked. Choose a shorter distance for a complete list." /> : null}
             {items.map((f) => <FoodPlaceCard key={f.id} f={f} actions onPress={() => open(f.id)} />)}
-            <Button small title="Refresh list" icon="refresh" variant="ghost" onPress={load} />
+            <Button small title="Refresh list" icon="refresh" variant="ghost" onPress={refresh} />
           </>
         )}
-      {source === 'OSM' ? <Button small title="Use Google Maps places" icon="google-maps" variant="ghost" onPress={() => setSource('GOOGLE')} /> : null}
+      <Text style={{ fontSize: font.tiny, color: colors.textMuted, marginTop: spacing.sm, textAlign: 'center' }}>{tx('Map data © OpenStreetMap contributors')}</Text>
     </Screen>
   );
 }

@@ -5,13 +5,15 @@
 import express, { Router } from 'express';
 import { getDb, tx, nowIso } from '../../db/index.js';
 import { ACTIVE_STATUSES } from '../../lib/constants.js';
-import { removeStoredFiles } from '../../lib/storage.js';
+import { removeStoredFiles, sendStoredFile } from '../../lib/storage.js';
+import { settleSection, publicData, dropReplacedFiles, unusedPaths, LINK_SCOPE } from '../../lib/mechanicMedia.js';
+import { linkValid } from '../../lib/signedLinks.js';
 import { throttle } from '../../lib/throttle.js';
 import { track } from '../../lib/analytics.js';
 import { distanceKm, livePosition } from '../../lib/location.js';
 import {
-  AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, smsConnected, devOtpAllowed, issueSession, endSession,
-  appAuth, notifyApp, decodeDataUrl, storeFile, addRequestMedia, mediaPath, addRequestEvent, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
+  AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, issueSession, endSession,
+  appAuth, notifyApp, decodeDataUrl, addRequestMedia, mediaPath, addRequestEvent, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
   registerDevice, unregisterDevice,
 } from '../../lib/mobile.js';
 
@@ -42,11 +44,15 @@ const emptyData = (personal) => ({
   settings: { notifyPush: true, notifySms: true, notifyEmail: false, notifySound: true },
 });
 
-// A UPI ID (VPA) is name@handle: letters, digits, dot, dash or underscore, then the bank handle.
+// A photo or document is either a new upload (data URL) or the link the app received for a file it already
+// has. lib/mechanicMedia.js stores uploads as private files and keeps only references; links to files of
+// another account are dropped there.
+// A UPI ID (VPA) is name@handle.
 const UPI_ID = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
 
-const photo = (v) => (typeof v === 'string' && v.length < 1_500_000 && /^data:image\/(jpeg|png|webp);base64,/.test(v) ? v : undefined);
-const docFile = (v) => (v && typeof v === 'object' && typeof v.data === 'string' && v.data.length < 8_000_000 && /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(v.data)
+const photo = (v) => (typeof v === 'string' && v.length < 1_500_000 && (/^data:image\/(jpeg|png|webp);base64,/.test(v) || /^https?:\/\//.test(v)) ? v : undefined);
+const docFile = (v) => (v && typeof v === 'object' && typeof v.data === 'string' && v.data.length < 8_000_000
+  && (/^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(v.data) || /^https?:\/\//.test(v.data))
   ? { name: str(v.name, 120) || 'document', data: v.data } : undefined);
 const latLng = (v) => (v && typeof v.lat === 'number' && typeof v.lng === 'number' && Math.abs(v.lat) <= 90 && Math.abs(v.lng) <= 180 ? { lat: v.lat, lng: v.lng } : undefined);
 
@@ -104,9 +110,14 @@ function failingSteps(d) {
 
 const APP_STATUS = { pending: 'verification_pending', under_review: 'verification_pending', verified: 'approved', rejected: 'rejected', suspended: 'rejected' };
 
-/** The account as the app's MechanicView. */
-async function viewOf(db, acc) {
-  const data = JSON.parse(acc.data);
+const baseOf = (req) => `${req.protocol}://${req.get('host')}`;
+
+/**
+ * The account as the app's MechanicView. Photos and documents appear as signed links that expire after an
+ * hour (never as file content); the bank details are the mechanic's own and are shown so they can edit them.
+ */
+async function viewOf(db, acc, req) {
+  const data = publicData(JSON.parse(acc.data), baseOf(req));
   const m = acc.mechanic_id ? await db.prepare('SELECT * FROM mechanics WHERE id = ?').get(acc.mechanic_id) : null;
   const status = m ? APP_STATUS[m.verification_status] : 'profile_incomplete';
   data.availability.available = status === 'approved' && m.availability === 'online';
@@ -123,9 +134,8 @@ router.post('/mechanic/otp/send', small, async (req, res) => {
   throttle(req, 30);
   const mobile = str(req.body?.mobile, 10);
   if (!isIndianMobile(mobile)) throw invalid('Enter a valid 10-digit mobile number');
-  if (!smsConnected() && !devOtpAllowed()) throw new AppError(503, 'Mobile login codes cannot be sent right now (SMS is not set up). Please contact SaarthiMitra support.', 'SMS_UNAVAILABLE');
   const otp = await createOtp('mechanic', mobile, 'VERIFY');
-  // No SMS provider is connected: the code is returned only with the dev-only SM_DEV_RETURN_OTP flag (see lib/mobile.js).
+  // demoCode exists only in local development without SMS (lib/sms.js); production never returns a code.
   res.json(otp.devOtp ? { demoCode: otp.devOtp } : {});
 });
 
@@ -143,12 +153,15 @@ router.post('/mechanic/register', small, async (req, res) => {
   const out = await tx(async (db) => {
     if (await db.prepare('SELECT 1 FROM mechanic_accounts WHERE mobile = ?').get(mobile)) throw fail(409, 'This mobile number is already registered. Please log in.', 'ALREADY_REGISTERED');
     if (!await consumeVerifiedOtp('mechanic', mobile)) throw fail(400, 'Verify your mobile number with OTP first.', 'OTP_REQUIRED');
-    const data = emptyData(clean.personal(req.body.personal, mobile));
+    const personal = clean.personal(req.body.personal, mobile);
+    const data = emptyData({ ...personal, photo: undefined });
     const id = Number((await db.prepare('INSERT INTO mechanic_accounts (mobile, data, progress, created_at) VALUES (?,?,1,?) RETURNING id')
       .run(mobile, JSON.stringify(data), nowIso())).lastInsertRowid);
+    data.personal = await settleSection(db, id, 'personal', personal); // the photo is stored as a file of this account
+    await db.prepare('UPDATE mechanic_accounts SET data = ? WHERE id = ?').run(JSON.stringify(data), id);
     const acc = await db.prepare('SELECT * FROM mechanic_accounts WHERE id = ?').get(id);
     track('mechanic_app', id, 'sign_up', { method: 'otp' });
-    return { token: (await issueSession('mechanic', id)).accessToken, mechanic: await viewOf(db, acc) };
+    return { token: (await issueSession('mechanic', id)).accessToken, mechanic: await viewOf(db, acc, req) };
   });
   res.status(201).json(out);
 });
@@ -161,7 +174,7 @@ router.post('/mechanic/login', small, async (req, res) => {
     if (!acc) throw fail(404, 'No account uses this mobile number. Please register first.', 'USER_NOT_FOUND');
     if (!await consumeVerifiedOtp('mechanic', mobile)) throw fail(400, 'Verify your mobile number with the OTP first.', 'OTP_REQUIRED');
     track('mechanic_app', acc.id, 'login', { method: 'otp' });
-    return { token: (await issueSession('mechanic', acc.id)).accessToken, mechanic: await viewOf(db, acc) };
+    return { token: (await issueSession('mechanic', acc.id)).accessToken, mechanic: await viewOf(db, acc, req) };
   });
   res.json(out);
 });
@@ -190,7 +203,16 @@ async function approved(db, acc) {
   return m;
 }
 
-router.get('/mechanic/me', auth, async (req, res) => res.json(await viewOf(getDb(), req.acc)));
+router.get('/mechanic/me', auth, async (req, res) => res.json(await viewOf(getDb(), req.acc, req)));
+
+// A photo or document of a mechanic account, opened through the signed link in that mechanic's own profile.
+// The link names one file and expires; without a valid signature nothing is served.
+router.get('/mechanic/files/:id', async (req, res) => {
+  const id = str(req.params.id, 80);
+  if (!linkValid(LINK_SCOPE, id, req.query.e, req.query.s)) throw fail(403, 'This link has expired. Open the screen again.', 'LINK_EXPIRED');
+  const f = await getDb().prepare("SELECT file_path, mime_type FROM app_files WHERE id = ? AND actor_type = 'mechanic'").get(id);
+  if (!f || !(await sendStoredFile(res, f.file_path, f.mime_type, 'private, no-store'))) throw fail(404, 'File not found', 'NOT_FOUND');
+});
 
 router.patch('/mechanic/me', auth, async (req, res) => {
   let replaced = [];
@@ -202,45 +224,21 @@ router.patch('/mechanic/me', auth, async (req, res) => {
     const before = JSON.parse(acc.data);
     const m = await mechanicRow(db, acc);
     for (const key of ['garage', 'skills', 'availability', 'documents', 'bank', 'settings']) {
-      if (patch[key] && typeof patch[key] === 'object') data[key] = clean[key](patch[key]);
+      if (patch[key] && typeof patch[key] === 'object') data[key] = await settleSection(db, acc.id, key, clean[key](patch[key]));
     }
-    if (patch.personal && typeof patch.personal === 'object') data.personal = clean.personal(patch.personal, acc.mobile); // the mobile changes only through OTP
-    if (m && !data.documents.idProof) data.documents.idProof = before.documents?.idProof; // the old ID file is kept when the phone sends none
+    // the mobile changes only through OTP
+    if (patch.personal && typeof patch.personal === 'object') data.personal = await settleSection(db, acc.id, 'personal', clean.personal(patch.personal, acc.mobile));
     const progress = step && !m ? Math.max(acc.progress, step) : acc.progress;
     await db.prepare('UPDATE mechanic_accounts SET data = ?, progress = ? WHERE id = ?').run(JSON.stringify(data), progress, acc.id);
-    if (m && m.verification_status !== 'suspended') {
-      // A changed ID goes back to staff for review.
-      const idChanged = !!data.documents.idProof && (data.documents.idType !== before.documents?.idType || data.documents.idProof.data !== before.documents?.idProof?.data);
-      if (idChanged && m.verification_status === 'verified' && await db.prepare(`SELECT 1 FROM requests WHERE mechanic_id = ? AND status IN ${ACTIVE_STATUSES}`).get(m.id)) {
-        throw fail(409, 'Finish your current job before changing your ID. A changed ID is sent for review again.', 'BUSY');
-      }
-      const g = data.garage;
-      // Staff and drivers read these from the verified record, so edits made in the app follow it.
-      await db.prepare('UPDATE mechanics SET name = ?, email = ?, business_name = ?, city = ?, experience_years = ?, service_radius_km = ? WHERE id = ?')
-        .run(data.personal.fullName || m.name, data.personal.email || null, g.type === 'independent' ? null : g.name || m.business_name, g.city || m.city,
-          data.personal.experienceYears ? Number(data.personal.experienceYears) : m.experience_years,
-          data.availability.maxDistanceKm >= 1 && data.availability.maxDistanceKm <= 200 ? data.availability.maxDistanceKm : m.service_radius_km, m.id);
-      if (idChanged) {
-        const f = decodeDataUrl(data.documents.idProof.data, { allowPdf: true });
-        if (!f) throw invalid('The ID document could not be read. Please add it again.');
-        const now = nowIso();
-        const old = await db.prepare("SELECT file_path FROM mechanic_documents WHERE mechanic_id = ? AND doc_type = 'id_proof'").all(m.id);
-        await db.prepare("DELETE FROM mechanic_documents WHERE mechanic_id = ? AND doc_type = 'id_proof'").run(m.id);
-        await db.prepare('INSERT INTO mechanic_documents (mechanic_id, doc_type, file_name, file_path, mime_type, uploaded_at) VALUES (?,?,?,?,?,?)')
-          .run(m.id, 'id_proof', `${data.documents.idType} - ${data.documents.idProof.name}`.slice(0, 150), await storeFile(`mechanic-${m.id}`, f.bytes, f), f.mime, now);
-        replaced = old.map((o) => o.file_path);
-        if (m.verification_status === 'verified') {
-          await db.prepare("UPDATE mechanics SET verification_status = 'pending', status_reason = NULL, availability = 'offline', location_sharing = 0 WHERE id = ?").run(m.id);
-          await db.prepare("INSERT INTO mechanic_status_history (mechanic_id, from_status, to_status, reason, created_at) VALUES (?,?,'pending',?,?)")
-            .run(m.id, 'verified', 'ID changed from the mechanic app; review it again', now);
-          await notifyApp(db, 'mechanic', acc.id, 'account', 'SaarthiMitra', 'You changed your ID. Our team will review it again before you can receive requests.');
-        }
-      }
+    const replaced = await dropReplacedFiles(db, acc.id, data); // photos the mechanic removed or replaced
+    // What staff verified stays as verified; only the service radius follows the app.
+    if (m && data.availability.maxDistanceKm >= 1 && data.availability.maxDistanceKm <= 200) {
+      await db.prepare('UPDATE mechanics SET service_radius_km = ? WHERE id = ?').run(data.availability.maxDistanceKm, m.id);
     }
-    return viewOf(db, await reloadAcc(db, acc.id));
+    return { view: await viewOf(db, await reloadAcc(db, acc.id), req), replaced };
   });
-  await removeStoredFiles(replaced); // only after the new ID is committed
-  res.json(out);
+  await removeStoredFiles(out.replaced); // only after the change is committed
+  res.json(out.view);
 });
 
 function position(body) {
@@ -274,7 +272,7 @@ router.post('/mechanic/availability', auth, async (req, res) => {
     // Going offline ends location sharing: the last position is no longer shown as live. (A job in
     // progress keeps reporting from its own screen, which switches sharing back on.)
     else await db.prepare('UPDATE mechanics SET location_sharing = 0 WHERE id = ?').run(m.id);
-    return viewOf(db, req.acc);
+    return viewOf(db, req.acc, req);
   });
   res.json(out);
 });
@@ -327,22 +325,25 @@ router.post('/mechanic/submit', auth, async (req, res) => {
     // The documents staff review are stored as files; older copies from a previous submission are replaced.
     const old = await db.prepare('SELECT file_path FROM mechanic_documents WHERE mechanic_id = ?').all(mechanicId);
     await db.prepare('DELETE FROM mechanic_documents WHERE mechanic_id = ?').run(mechanicId);
-    const addDoc = async (docType, name, dataUrl) => {
-      const f = decodeDataUrl(dataUrl, { allowPdf: true });
+    // Staff review the files the mechanic already uploaded (the same stored files, nothing copied from the JSON).
+    const addDoc = async (docType, name, ref) => {
+      const f = typeof ref === 'string' && ref.startsWith('file:')
+        ? await db.prepare("SELECT file_path, mime_type FROM app_files WHERE id = ? AND actor_type = 'mechanic' AND actor_id = ?").get(ref.slice(5), acc.id)
+        : null;
       if (!f) throw invalid('One of the uploaded documents could not be read. Please add it again.');
       await db.prepare('INSERT INTO mechanic_documents (mechanic_id, doc_type, file_name, file_path, mime_type, uploaded_at) VALUES (?,?,?,?,?,?)')
-        .run(mechanicId, docType, name, await storeFile(`mechanic-${mechanicId}`, f.bytes, f), f.mime, now);
+        .run(mechanicId, docType, name, f.file_path, f.mime_type, now);
     };
-    await addDoc('id_proof', `${d.documents.idType} - ${d.documents.idProof.name}`.slice(0, 150), d.documents.idProof.data);
-    for (const c of d.documents.certificates) await addDoc('certification', c.name, c.data);
+    await addDoc('id_proof', `${d.documents.idType} - ${d.documents.idProof.name}`.slice(0, 150), d.documents.idProof.file);
+    for (const c of d.documents.certificates) await addDoc('certification', c.name, c.file);
     for (const [i, p] of g.photos.entries()) await addDoc('workshop_photo', `Garage photo ${i + 1}.jpg`, p);
 
     await db.prepare('UPDATE mechanic_accounts SET mechanic_id = ?, progress = 6, submitted_at = ? WHERE id = ?').run(mechanicId, now, acc.id);
     await notifyApp(db, 'mechanic', acc.id, 'account', 'SaarthiMitra', 'Your registration was submitted. Our team will review your documents.');
     track('mechanic_app', acc.id, 'mechanic_registration_submitted', { resubmitted: existing ? 'yes' : 'no' });
-    return { view: await viewOf(db, await reloadAcc(db, acc.id)), replaced: old.map((o) => o.file_path) };
+    return { view: await viewOf(db, await reloadAcc(db, acc.id), req), replaced: await unusedPaths(db, old.map((o) => o.file_path)) };
   });
-  await removeStoredFiles(out.replaced); // only after the new documents are committed
+  await removeStoredFiles(out.replaced); // only after the new documents are committed; files still in use are kept
   res.json(out.view);
 });
 

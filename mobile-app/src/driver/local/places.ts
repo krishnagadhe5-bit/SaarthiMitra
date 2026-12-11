@@ -9,13 +9,11 @@
  *
  * Privacy: the search area (the driver's coordinates) is sent to the Overpass service to run the query.
  */
-import { ApiError } from '../api/errors';
+import { overpassQuery, type OsmElement } from '../places/overpass';
 import type { FoodPlace, GeoPoint, Provider } from '../types';
 import { haversineKm, round1 } from './geo';
 
 export type PlaceKind = 'MECHANIC' | 'TYRE_SHOP' | 'FOOD';
-
-const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 
 const SELECTORS: Record<PlaceKind, string[]> = {
   MECHANIC: ['["shop"="car_repair"]', '["shop"="truck_repair"]', '["craft"="car_repair"]'],
@@ -23,49 +21,11 @@ const SELECTORS: Record<PlaceKind, string[]> = {
   FOOD: ['["amenity"~"^(restaurant|fast_food|food_court)$"]'],
 };
 
-interface OsmElement {
-  type: 'node' | 'way' | 'relation';
-  id: number;
-  lat?: number;
-  lon?: number;
-  center?: { lat: number; lon: number };
-  tags?: Record<string, string>;
-}
-
 const cache = new Map<string, { at: number; items: (Provider | FoodPlace)[] }>();
 const TTL_MS = 10 * 60 * 1000;
 
-const NETWORK_ERROR = () => new ApiError(
-  'Could not reach the place-search service (OpenStreetMap). Check your internet connection and try again.', 0, 'PLACES_UNREACHABLE', undefined, true,
-);
-
-async function runQuery(query: string): Promise<OsmElement[]> {
-  let lastError: unknown = null;
-  for (const url of ENDPOINTS) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        lastError = new Error(`HTTP ${res.status}`);
-        continue;
-      }
-      const json = (await res.json()) as { elements?: OsmElement[] };
-      return json.elements ?? [];
-    } catch (e) {
-      lastError = e;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  if (__DEV__) console.warn('[places] OpenStreetMap query failed:', lastError instanceof Error ? lastError.message : lastError);
-  throw NETWORK_ERROR();
-}
+// Shared with Food Nearby: several servers, JSON checks, time limits and back-off (places/overpass.ts).
+const runQuery = (query: string): Promise<OsmElement[]> => overpassQuery(query);
 
 const phoneOf = (t: Record<string, string>) => t.phone || t['contact:phone'] || t.mobile || t['contact:mobile'] || null;
 const firstPhone = (p: string | null) => (p ? p.split(';')[0].trim() : null);

@@ -1,7 +1,7 @@
 /**
  * Checks for the external-service integrations, all against canned responses (no network, no keys):
  *   - truck profile, HERE truck routing, route progress / ETA, flexible polyline;
- *   - Google Places food discovery;
+ *   - OpenStreetMap food discovery (category mapping, caching, server fallback and errors);
  *   - live location sharing (consent, start, update, stop);
  *   - Google Maps hand-off link.
  * Run with:  npm run test:local   (loaded by scripts/local-selftest.js).
@@ -13,7 +13,8 @@ import { activeTruckRouting } from '../../src/driver/routing/registry';
 import { googleMapsDirectionsUrl } from '../../src/driver/routing/externalMaps';
 import { distanceM, formatRemaining, polylineLengthM, progressOnRoute, sampleWaypoints } from '../../src/driver/routing/routeProgress';
 import { RoutingError, TRUCK_ROUTE_UNAVAILABLE, type RouteRequest, type TruckRoute } from '../../src/driver/routing/types';
-import { buildRequest, clearFoodCache, foodPlaceFromSession, parsePlaces, searchFood } from '../../src/driver/places/googlePlaces';
+import { buildFoodQuery, categoriesOf, clearFoodCache, foodPlaceFromSession, searchFood, validSearch } from '../../src/driver/places/osmFood';
+import { resetOverpassState } from '../../src/driver/places/overpass';
 import { LiveShareError, httpLiveShareProvider, type LivePoint, type LiveShareProvider, type LiveShareSession } from '../../src/driver/sharing/liveShare';
 import { getShareStatus, resumeSharing, setLiveShareProvider, startSharing, stopSharing } from '../../src/driver/sharing/liveShareRunner';
 import { checkDimensions, routingProfileOf } from '../../src/driver/utils/truckProfile';
@@ -218,94 +219,97 @@ export async function run(assert: AssertLike, step: Step): Promise<void> {
     assert.equal((url.match(/%7C/g) ?? []).length, 7, '8 waypoints');
   });
 
-  console.log('\nFood Nearby (Google Places)');
-  const place = (over: Record<string, unknown> = {}) => ({
-    id: 'ChIJ1', displayName: { text: 'Highway Dhaba' }, formattedAddress: 'NH48, Kini', location: { latitude: 16.72, longitude: 74.25 }, rating: 4.3, userRatingCount: 1204,
-    currentOpeningHours: { openNow: true, weekdayDescriptions: ['Monday: Open 24 hours'] }, nationalPhoneNumber: '098765 43210',
-    photos: [{ name: 'places/ChIJ1/photos/ref1', authorAttributions: [{ displayName: 'A. Driver' }] }], googleMapsUri: 'https://maps.google.com/?cid=1', primaryTypeDisplayName: { text: 'Dhaba' }, primaryType: 'restaurant', ...over,
+  console.log('\nFood Nearby (OpenStreetMap, offline checks of the logic; real-data checks: npm run test:food-live)');
+  const node = (id: number, tags: Record<string, string>, lat = 16.71, lon = 74.25) => ({ type: 'node', id, lat, lon, tags });
+  const osm = (elements: unknown[]): FakeResponse => reply(200, { elements });
+  const fresh = () => { clearFoodCache(); resetOverpassState(); };
+  await step('categories follow the OpenStreetMap tags; dhaba and hotel also need the name, not every restaurant', () => {
+    assert.deepEqual(categoriesOf({ amenity: 'restaurant', name: 'Sai Family Restaurant' }), ['RESTAURANT']);
+    assert.deepEqual(categoriesOf({ amenity: 'restaurant', name: 'Punjabi Dhaba' }).sort(), ['DHABA', 'RESTAURANT']);
+    assert.deepEqual(categoriesOf({ amenity: 'fast_food', name: 'Sher-e-Punjab Dhabha' }).sort(), ['DHABA', 'FAST_FOOD']);
+    assert.deepEqual(categoriesOf({ amenity: 'restaurant', name: 'Hotel Annapurna' }).sort(), ['HOTEL', 'RESTAURANT']);
+    assert.deepEqual(categoriesOf({ tourism: 'hotel', name: 'Hotel Pearl' }), ['HOTEL']);
+    assert.deepEqual(categoriesOf({ amenity: 'cafe', name: 'Chai Point' }), ['CAFE']);
+    assert.deepEqual(categoriesOf({ amenity: 'restaurant', name: 'Hotelier Bistro' }), ['RESTAURANT'], '"Hotel" only as a word');
+    assert.deepEqual(categoriesOf({ shop: 'bakery', name: 'Bakery' }), []);
   });
-  await step('request: nearby search for categories, text search for names / dhabas, radius capped at 50 km', () => {
-    const n = buildRequest({ center: KOLHAPUR, radiusKm: 10, category: 'ALL', query: '' });
-    assert.equal(n.path, 'places:searchNearby');
-    assert.deepEqual((n.body.locationRestriction as { circle: { radius: number } }).circle.radius, 10000);
-    assert.ok((n.body.includedTypes as string[]).includes('restaurant'));
-    assert.equal(buildRequest({ center: KOLHAPUR, radiusKm: 500, category: 'CAFE', query: '' }).body.locationRestriction instanceof Object, true);
-    assert.equal(((buildRequest({ center: KOLHAPUR, radiusKm: 500, category: 'CAFE', query: '' }).body.locationRestriction as { circle: { radius: number } }).circle.radius), 50000);
-    const byName = buildRequest({ center: KOLHAPUR, radiusKm: 10, category: 'ALL', query: 'Misal' });
-    assert.equal(byName.path, 'places:searchText');
-    assert.equal(byName.body.textQuery, 'Misal');
-    assert.equal(buildRequest({ center: KOLHAPUR, radiusKm: 10, category: 'DHABA', query: '' }).body.textQuery, 'dhaba');
+  await step('query and validation: one query for every kind, distance kept within 1-50 km, bad coordinates refused', () => {
+    const q = buildFoodQuery(KOLHAPUR, 10);
+    assert.ok(q.includes('[bbox:16.61517,74.14951,16.79483,74.33709]') && q.includes('"tourism"="hotel"') && q.includes('cafe') && q.includes('[timeout:25]'), q);
+    assert.equal(validSearch({ center: KOLHAPUR, radiusKm: 500, category: 'ALL', query: '' }).radiusKm, 50);
+    assert.equal(validSearch({ center: KOLHAPUR, radiusKm: 0, category: 'ALL', query: '' }).radiusKm, 1);
+    for (const center of [{ lat: 95, lng: 74 }, { lat: NaN, lng: 74 }, { lat: 0, lng: 0 }]) {
+      assert.ok((() => { try { validSearch({ center, radiusKm: 5, category: 'ALL', query: '' }); return false; } catch (e) { return (e as { code?: string }).code === 'VALIDATION_ERROR'; } })());
+    }
   });
-  await step('mapping: only what Google returned; closed-for-good and out-of-range places are dropped', () => {
-    const items = parsePlaces({ places: [
-      place(),
-      place({ id: 'ChIJ2', displayName: { text: 'Bare Place' }, rating: undefined, userRatingCount: undefined, currentOpeningHours: undefined, nationalPhoneNumber: undefined, photos: undefined, googleMapsUri: undefined, location: { latitude: 16.71, longitude: 74.25 } }),
-      place({ id: 'ChIJ3', businessStatus: 'CLOSED_PERMANENTLY' }),
-      place({ id: 'ChIJ4', location: { latitude: 19, longitude: 74 } }),
-      { id: 'ChIJ5' },
-    ] }, KOLHAPUR, 10);
-    assert.deepEqual(items.map((p) => p.id), ['g-ChIJ2', 'g-ChIJ1'], 'nearest first');
-    const bare = items[0];
-    assert.equal(bare.rating, null);
-    assert.equal(bare.ratingCount, null);
-    assert.equal(bare.openNow, null, 'unknown opening status is not guessed');
-    assert.equal(bare.phone, null);
-    assert.equal(bare.photoUrl, null);
-    assert.equal(bare.truckParking, false);
-    const full = items[1];
-    assert.equal(full.rating, 4.3);
-    assert.equal(full.ratingCount, 1204);
-    assert.equal(full.openNow, true);
-    assert.equal(full.kind, 'DHABA');
-    assert.equal(full.source, 'GOOGLE');
-    assert.equal(full.photoAttribution, 'A. Driver');
-    assert.deepEqual(full.weekdayHours, ['Monday: Open 24 hours']);
+  await step('one request answers every category and name search; nearest first; unnamed and out-of-range places dropped', async () => {
+    fresh();
+    let calls = 0;
+    const handler: FetchHandler = async () => { calls++; return osm([
+      node(1, { amenity: 'restaurant', name: 'Far Restaurant' }, 16.76, 74.25),
+      node(2, { amenity: 'restaurant', name: 'Highway Dhaba', phone: '+91 98765 43210;+91 1' }, 16.708, 74.244),
+      node(3, { amenity: 'cafe', name: 'Chai Point' }),
+      node(4, { tourism: 'hotel', name: 'Hotel Pearl' }),
+      node(5, { amenity: 'fast_food' }),
+      node(6, { amenity: 'restaurant', name: 'Out of range' }, 17.5, 74.25),
+      { type: 'way', id: 7, center: { lat: 16.712, lon: 74.246 }, tags: { amenity: 'fast_food', name: 'Vada Pav Centre' } },
+    ]); };
+    const all = await withFetch(handler, () => searchFood({ center: KOLHAPUR, radiusKm: 10, category: 'ALL', query: '' }));
+    assert.deepEqual(all.items.map((p) => p.name), ['Highway Dhaba', 'Vada Pav Centre', 'Chai Point', 'Hotel Pearl', 'Far Restaurant']);
+    const dhaba = all.items[0];
+    assert.deepEqual([dhaba.kind, dhaba.source, dhaba.phone, dhaba.rating ?? null, dhaba.openNow ?? null, dhaba.verificationStatus], ['DHABA', 'OSM', '+91 98765 43210', null, null, 'UNVERIFIED']);
+    assert.equal(all.items.find((p) => p.id === 'osm-w7')?.kind, 'FOOD_STALL');
+    const names = async (category: string, query = '', radiusKm = 10) => (await withFetch(handler, () => searchFood({ center: KOLHAPUR, radiusKm, category: category as never, query }))).items.map((p) => p.name);
+    assert.deepEqual(await names('DHABA'), ['Highway Dhaba']);
+    assert.deepEqual(await names('HOTEL'), ['Hotel Pearl']);
+    assert.deepEqual(await names('CAFE'), ['Chai Point']);
+    assert.deepEqual(await names('FAST_FOOD'), ['Vada Pav Centre']);
+    assert.deepEqual(await names('RESTAURANT'), ['Highway Dhaba', 'Far Restaurant']);
+    assert.deepEqual(await names('ALL', 'chai'), ['Chai Point']);
+    assert.deepEqual(await names('ALL', 'nothing like this'), []);
+    assert.deepEqual(await names('ALL', '', 5), ['Highway Dhaba', 'Vada Pav Centre', 'Chai Point', 'Hotel Pearl'], 'a smaller distance reuses the wider list');
+    assert.equal(calls, 1, 'switching category, name or to a smaller distance sends no new request');
+    assert.equal(foodPlaceFromSession('osm-n2')?.name, 'Highway Dhaba', 'the detail screen finds the place');
+    await withFetch(handler, () => searchFood({ center: KOLHAPUR, radiusKm: 10, category: 'ALL', query: '' }, true));
+    assert.equal(calls, 1, 'Refresh within a minute does not ask again');
+    await withFetch(handler, () => searchFood({ center: KOLHAPUR, radiusKm: 20, category: 'ALL', query: '' }));
+    assert.equal(calls, 2, 'a larger distance asks again');
   });
-  await step('search: not configured says what is missing and makes no request', async () => {
-    clearFoodCache();
-    await withEnv({ EXPO_PUBLIC_GOOGLE_PLACES_API_KEY: undefined, EXPO_PUBLIC_PLACES_PROXY_URL: undefined }, async () => {
-      let called = false;
-      await withFetch(async () => { called = true; return reply(200); }, async () => {
-        await failsWith(assert, () => searchFood({ center: KOLHAPUR, radiusKm: 10, category: 'ALL', query: '' }), (e) => (e as { code?: string }).code === 'PLACES_NOT_CONFIGURED' && !/EXPO_PUBLIC/.test((e as Error).message), 'not configured, no developer text');
-      });
-      assert.ok(!called);
+  await step('servers: an HTML error page with 200 is skipped, the next server answers and is tried first next time', async () => {
+    fresh();
+    const asked: string[] = [];
+    await withEnv({ EXPO_PUBLIC_OVERPASS_URL: 'https://a.test/api/interpreter,https://b.test/api/interpreter' }, async () => {
+      const handler: FetchHandler = async (url) => {
+        asked.push(url);
+        if (url.startsWith('https://a.test')) return { status: 200, ok: true, json: async () => { throw new SyntaxError('Unexpected token <'); } };
+        return osm([node(1, { amenity: 'cafe', name: 'Chai Point' })]);
+      };
+      const r = await withFetch(handler, () => searchFood({ center: KOLHAPUR, radiusKm: 5, category: 'ALL', query: '' }));
+      assert.equal(r.items.length, 1);
+      await withFetch(handler, () => searchFood({ center: PUNE, radiusKm: 5, category: 'ALL', query: '' }));
+    });
+    assert.deepEqual(asked.map((u) => u.slice(8, 9)), ['a', 'b', 'b']);
+  });
+  await step('busy servers: clear message, then the app waits (back-off) instead of sending more requests', async () => {
+    fresh();
+    let calls = 0;
+    await withEnv({ EXPO_PUBLIC_OVERPASS_URL: 'https://a.test/i,https://b.test/i' }, async () => {
+      const handler: FetchHandler = async () => { calls++; return reply(calls === 1 ? 429 : 504); };
+      await failsWith(assert, () => withFetch(handler, () => searchFood({ center: KOLHAPUR, radiusKm: 5, category: 'ALL', query: '' })),
+        (e) => (e as { code?: string }).code === 'PLACES_BUSY' && /try again in about 15 seconds/.test((e as Error).message), 'busy');
+      assert.equal(calls, 2, 'each server asked once');
+      await failsWith(assert, () => withFetch(handler, () => searchFood({ center: KOLHAPUR, radiusKm: 5, category: 'CAFE', query: '' })), (e) => (e as { code?: string }).code === 'PLACES_BUSY', 'still waiting');
+      assert.equal(calls, 2, 'no request during the back-off');
     });
   });
-  await step('search: sends key + field mask, caches for 10 minutes, keeps places for the detail screen (memory only)', async () => {
-    clearFoodCache();
-    await withEnv({ EXPO_PUBLIC_GOOGLE_PLACES_API_KEY: 'g-key', EXPO_PUBLIC_PLACES_PROXY_URL: undefined }, async () => {
-      let calls = 0;
-      let seen: { url: string; headers?: Record<string, string>; body?: string } | null = null;
-      const handler: FetchHandler = async (url, init) => { calls++; seen = { url, headers: init.headers, body: init.body }; return reply(200, { places: [place()] }); };
-      const search = { center: KOLHAPUR, radiusKm: 10, category: 'ALL' as const, query: '' };
-      const first = await withFetch(handler, () => searchFood(search));
-      assert.equal(first.length, 1);
-      const sent = seen as unknown as { url: string; headers: Record<string, string>; body: string };
-      assert.equal(sent.url, 'https://places.googleapis.com/v1/places:searchNearby');
-      assert.equal(sent.headers['X-Goog-Api-Key'], 'g-key');
-      assert.ok(sent.headers['X-Goog-FieldMask'].includes('places.rating') && sent.headers['X-Goog-FieldMask'].includes('places.currentOpeningHours'));
-      await withFetch(handler, () => searchFood(search));
-      assert.equal(calls, 1, 'second identical search comes from the cache');
-      await withFetch(handler, () => searchFood(search, true));
-      assert.equal(calls, 2, 'refresh asks Google again');
-      assert.equal(foodPlaceFromSession('g-ChIJ1')?.name, 'Highway Dhaba');
-      assert.ok(first[0].photoUrl?.includes('places/ChIJ1/photos/ref1/media') && first[0].photoUrl.includes('key=g-key'));
-    });
-    await withEnv({ EXPO_PUBLIC_GOOGLE_PLACES_API_KEY: 'unused', EXPO_PUBLIC_PLACES_PROXY_URL: 'https://proxy.test/places' }, async () => {
-      clearFoodCache();
-      let headers: Record<string, string> = {};
-      await withFetch(async (_u, init) => { headers = init.headers ?? {}; return reply(200, { places: [] }); }, () => searchFood({ center: KOLHAPUR, radiusKm: 5, category: 'CAFE', query: '' }));
-      assert.ok(!('X-Goog-Api-Key' in headers), 'with a proxy the app sends no key');
-    });
-  });
-  await step('search: API problems become clear errors, never empty or fake lists', async () => {
-    await withEnv({ EXPO_PUBLIC_GOOGLE_PLACES_API_KEY: 'g-key', EXPO_PUBLIC_PLACES_PROXY_URL: undefined }, async () => {
-      const code = async (h: FetchHandler): Promise<string> => { clearFoodCache(); return withFetch(h, async () => { try { await searchFood({ center: KOLHAPUR, radiusKm: 10, category: 'ALL', query: 'x' }); return 'none'; } catch (e) { return (e as { code: string }).code; } }); };
-      assert.equal(await code(async () => reply(403)), 'PLACES_REJECTED');
-      assert.equal(await code(async () => reply(429)), 'PLACES_QUOTA');
-      assert.equal(await code(async () => reply(500)), 'PLACES_ERROR');
+  await step('no internet, and an unusable answer, give clear errors and never an empty or invented list', async () => {
+    const code = async (h: FetchHandler): Promise<string> => { fresh(); return withFetch(h, async () => { try { await searchFood({ center: KOLHAPUR, radiusKm: 5, category: 'ALL', query: '' }); return 'none'; } catch (e) { return (e as { code: string }).code; } }); };
+    await withEnv({ EXPO_PUBLIC_OVERPASS_URL: 'https://a.test/i' }, async () => {
       assert.equal(await code(async () => { throw new TypeError('Network request failed'); }), 'PLACES_UNREACHABLE');
+      assert.equal(await code(async () => reply(400)), 'PLACES_UNAVAILABLE');
+      assert.equal(await code(async () => reply(200, { elements: [], remark: 'runtime error: Query timed out in "query" at line 1 after 26 seconds.' })), 'PLACES_TIMEOUT');
     });
+    fresh();
   });
 
   console.log('\nLive location sharing');

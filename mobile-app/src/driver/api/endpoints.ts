@@ -67,6 +67,11 @@ export const api = {
     apiRequest<OtpResponse>('/auth/email/send-code', { method: 'POST', body: { email, purpose }, auth: false }),
   verifyEmailCode: (email: string, code: string, purpose: 'LOGIN' | 'REGISTER') =>
     apiRequest<AuthTokens & { isNewUser: boolean; userId: string }>('/auth/email/verify', { method: 'POST', body: { email, code, purpose }, auth: false }),
+  /** Supabase email codes (see auth/emailCode.ts): the server checks the form first, then takes Supabase's token. */
+  supabaseEmailStart: (b: { purpose: 'LOGIN' | 'REGISTER'; email?: string } & Partial<RegisterInput>) =>
+    apiRequest<OtpResponse>('/auth/email/supabase/start', { method: 'POST', body: b, auth: false }),
+  supabaseEmailFinish: (accessToken: string, purpose: 'LOGIN' | 'REGISTER') =>
+    apiRequest<AuthTokens & { isNewUser: boolean; userId: string }>('/auth/email/supabase/finish', { method: 'POST', body: { accessToken, purpose }, auth: false }),
   logout: () => apiRequest<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
   // Delete account: fresh OTP, check it, then confirm. The server decides which account from the session.
@@ -112,7 +117,8 @@ export const api = {
   nearbyTyreShops: (p: GeoPoint & { radiusKm?: number; tyreSize?: string }) =>
     apiRequest<{ radiusKm: number; items: Provider[] }>(`/tyre-shops/nearby?${qs({ ...p })}`),
   /** source: 'GOOGLE' (default) or 'OSM'. q = name search, category = Google category (see places/googlePlaces.ts). */
-  nearbyFood: (p: GeoPoint & { radiusKm?: number; cuisine?: string; source?: 'GOOGLE' | 'OSM'; q?: string; category?: string }) => apiRequest<{ radiusKm: number; items: FoodPlace[] }>(`/food/nearby?${qs({ ...p })}`),
+  /** OpenStreetMap places. category: ALL | RESTAURANT | DHABA | HOTEL | CAFE | FAST_FOOD; q = name search; fresh = Refresh. */
+  nearbyFood: (p: GeoPoint & { radiusKm?: number; q?: string; category?: string; fresh?: boolean }) => apiRequest<{ radiusKm: number; items: FoodPlace[]; truncated?: boolean }>(`/food/nearby?${qs({ ...p, fresh: p.fresh ? 1 : undefined })}`),
   tyreShop: (id: string) => apiRequest<Provider>(`/tyre-shops/${id}`),
   foodPlace: (id: string) => apiRequest<FoodPlace>(`/food/${id}`),
   routeSuggestions: (points: GeoPoint[], corridorKm = 5) =>

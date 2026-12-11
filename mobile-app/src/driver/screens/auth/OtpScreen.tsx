@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Text } from '../../components/T';
 import { colors, font, radius, spacing } from '../../constants/theme';
-import { Button, Notice, Screen } from '../../components/ui';
-import { api } from '../../api/endpoints';
+import { Button, Input, Notice, Screen } from '../../components/ui';
+import { resendCode, verifyCode } from '../../auth/emailCode';
 import { ApiError, errorMessage } from '../../api/client';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
@@ -13,7 +13,8 @@ import type { AuthScreen } from '../../navigation/types';
 const LEN = 6;
 
 export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
-  const { email, purpose } = route.params;
+  const { email, purpose, demo, supabase } = route.params;
+  const channel = supabase ? 'supabase' : undefined;
   const { t } = useApp();
   const { signIn } = useAuth();
   const [otp, setOtp] = useState('');
@@ -31,14 +32,14 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
   }, [left]);
 
   const verify = async (code = otp) => {
-    if (code.length !== LEN) {
-      setError('Enter all 6 digits');
+    if (demo ? !code.trim() : code.length !== LEN) {
+      setError(demo ? 'Enter the demo password' : 'Enter all 6 digits');
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const r = await api.verifyEmailCode(email, code, purpose);
+      const r = await verifyCode(email, code, purpose, channel);
       await signIn({ accessToken: r.accessToken, refreshToken: r.refreshToken }, r.isNewUser);
     } catch (e) {
       setOtp('');
@@ -53,7 +54,7 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
     setResending(true);
     setError(null);
     try {
-      const r = await api.sendEmailCode(email, purpose);
+      const r = await resendCode(email, purpose, channel);
       setDevOtp(r.devOtp);
       setLeft(r.resendAfterSeconds);
       setOtp('');
@@ -64,6 +65,19 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
       setResending(false);
     }
   };
+
+  // Demo accounts (listed on the server) sign in with the demo password; no email is sent to them.
+  if (demo) {
+    return (
+      <Screen edges={['left', 'right', 'bottom']}>
+        <Notice tone="info" icon="information-outline" title="Demo login" text={`${email} is a demo account. Enter the demo password to continue. No email was sent.`} />
+        <Input label="Demo password" value={otp} onChangeText={(s) => { setOtp(s); setError(null); }} secureTextEntry autoCapitalize="none" autoCorrect={false}
+          autoFocus error={error ?? undefined} onSubmitEditing={() => verify()} />
+        <Button title={t('verify')} icon="check-circle" onPress={() => verify()} loading={loading} style={{ marginTop: spacing.lg }} />
+        <Button title="Change email" variant="ghost" onPress={() => navigation.goBack()} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen edges={['left', 'right', 'bottom']}>

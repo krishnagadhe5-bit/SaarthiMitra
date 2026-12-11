@@ -55,6 +55,7 @@
     "lint": "expo lint",
     "doctor": "expo-doctor",
     "test:local": "node scripts/driver/local-selftest.js",
+    "test:food-live": "node scripts/driver/food-live-check.js",
     "test:i18n": "node scripts/driver/i18n-check.js",
     "test:counter": "node scripts/driver/counter-check.js"
   },

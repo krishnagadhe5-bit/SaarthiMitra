@@ -34,8 +34,8 @@ places come from OpenStreetMap.
 - **OTP:** no SMS service yet, so a dummy OTP `123456` is accepted and the screen says so.
 - **SOS / tyre / mechanic requests:** no service network yet. Requests are saved on the phone as
   "Not sent" with retry, SMS and discard options. For a real emergency the app offers 112.
-- Truck routing, toll plaza data, Google Places food search, map tiles in a built app and live-location
-  sharing need your own keys or services (below).
+- Truck routing, toll plaza data, map tiles in a built app and live-location sharing need your own keys or
+  services (below). Food Nearby uses OpenStreetMap and needs no key.
 
 ## Configuration
 Copy `.env.example` to `.env.local` (git-ignored) and fill in only what you need, then restart
@@ -46,7 +46,7 @@ Copy `.env.example` to `.env.local` (git-ignored) and fill in only what you need
 | `EXPO_PUBLIC_LOCAL_MODE` | `true` (default) runs without a server. Set `false` only when a backend exists. |
 | `EXPO_PUBLIC_API_URL` | Backend base URL, e.g. `http://192.168.1.20:4000/api/v1` |
 | `EXPO_PUBLIC_SOS_SMS_NUMBER` | Number that receives SOS by SMS when there is no internet |
-| `EXPO_PUBLIC_GOOGLE_PLACES_API_KEY` / `EXPO_PUBLIC_PLACES_PROXY_URL` | Food Nearby (Google Places API (New)) |
+| `EXPO_PUBLIC_OVERPASS_URL` | Optional own Overpass server(s) for nearby places; empty = free public servers |
 | `EXPO_PUBLIC_HERE_API_KEY` / `EXPO_PUBLIC_ROUTING_PROXY_URL` | Truck routing (HERE Routing v8, truck mode) |
 | `EXPO_PUBLIC_TOLL_DATA_PROVIDER` / `EXPO_PUBLIC_TOLL_PROXY_URL` | Upcoming toll plaza (`here` or `proxy`; off by default) |
 | `EXPO_PUBLIC_LIVE_SHARE_API_URL` | Live-location sharing service |
