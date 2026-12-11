@@ -1,5 +1,5 @@
 // One-time codes sent by email for the driver app. Only a hash of the code is stored and the code is
-// never returned to the app or written to a log.
+// never written to a log. It is returned to the app only by the test setting below.
 import { randomInt } from 'node:crypto';
 import { getDb, nowIso } from '../db/index.js';
 import { AppError } from './mobile.js';
@@ -15,13 +15,18 @@ const NEVER = new Date(0).toISOString();
 
 export const normalizeEmail = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
+// Testing without an email service: SM_DEMO_EMAIL_CODE=on shows each code in the app instead of sending it,
+// so anyone who can reach the server can log in with any email. Ignored in production and once email is set up.
+export const demoCodes = () => process.env.SM_DEMO_EMAIL_CODE === 'on' && process.env.NODE_ENV !== 'production' && !emailConfigured();
+
 const cooldown = (retryAfter) => new AppError(429, `Please wait ${retryAfter} seconds before asking for a new code.`, 'OTP_COOLDOWN', { retryAfter });
 
 const SUBJECTS = { LOGIN: 'Your SaarthiMitra login code', REGISTER: 'Verify your email for SaarthiMitra', DELETE_ACCOUNT: 'Confirm deleting your SaarthiMitra account' };
 
-/** Creates a new code for this address (replacing any earlier one) and emails it. */
+/** Creates a new code for this address (replacing any earlier one) and emails it (or, for testing, returns it). */
 export async function createEmailCode(email, purpose, payload = null) {
-  if (!emailConfigured()) throw new AppError(503, 'Email verification is not set up on the server yet. Please try again later.', 'EMAIL_NOT_CONFIGURED');
+  const demo = demoCodes();
+  if (!demo && !emailConfigured()) throw new AppError(503, 'Email verification is not set up on the server yet. Please try again later.', 'EMAIL_NOT_CONFIGURED');
   const db = getDb();
   const now = Date.now();
   const prev = await db.prepare('SELECT sent_at, window_start, send_count FROM app_email_codes WHERE email = ?').get(email);
@@ -47,6 +52,9 @@ export async function createEmailCode(email, purpose, payload = null) {
       new Date(now - RESEND_SECONDS * 1000).toISOString());
   if (!saved) throw cooldown(RESEND_SECONDS);
 
+  const result = { sent: !demo, channel: 'email', expiresInSeconds: CODE_MINUTES * 60, resendAfterSeconds: RESEND_SECONDS };
+  if (demo) return { ...result, devOtp: code };
+
   try {
     await sendMail({
       to: email,
@@ -58,7 +66,7 @@ export async function createEmailCode(email, purpose, payload = null) {
     await db.prepare('UPDATE app_email_codes SET sent_at = ?, expires_at = ? WHERE id = ?').run(NEVER, NEVER, saved.id);
     throw e;
   }
-  return { sent: true, channel: 'email', expiresInSeconds: CODE_MINUTES * 60, resendAfterSeconds: RESEND_SECONDS };
+  return result;
 }
 
 /** Checks a code. Each code works once; returns its row with the parsed payload. */

@@ -70,8 +70,8 @@ export function OtpScreen({ route, navigation }: AuthScreen<'Otp'>) {
       <Text style={st.info}>We sent a 6-digit code to {email}. It is valid for 10 minutes. Check your spam folder too.</Text>
       {devOtp ? (
         <>
-          <Notice tone="warning" icon="information-outline" title="Dummy code – not real verification"
-            text={`Local mode sends no email. Use the dummy code ${devOtp}.`} />
+          <Notice tone="warning" icon="information-outline" title={LOCAL_MODE ? 'Dummy code – not real verification' : 'Test code – not real verification'}
+            text={LOCAL_MODE ? `Local mode sends no email. Use the dummy code ${devOtp}.` : `No email was sent. Your test code is ${devOtp}.`} />
           {LOCAL_MODE ? <Button small title="Fill dummy code" variant="secondary" onPress={() => { setOtp(devOtp); verify(devOtp); }} style={{ marginBottom: spacing.md }} /> : null}
         </>
       ) : null}

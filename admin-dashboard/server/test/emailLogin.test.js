@@ -3,9 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup } from './helpers.js';
-import { setMailSender } from '../src/lib/email.js';
 
 const ctx = await setup();
+// Imported after setup(), which points the database at a throwaway folder: loading it earlier would use data/pg.
+const { setMailSender } = await import('../src/lib/email.js');
 const { call, getDb } = ctx;
 const app = (method, path, opts = {}) => call(method, `/v1${path}`, { csrf: false, ...opts });
 
@@ -96,6 +97,34 @@ test('expired codes, attempt limit, hourly limit, bad input and a failing mail s
   setMailSender(null);
   assert.deepEqual(errorOf(await register(form('9200000004', 'off@example.test'))), [503, 'EMAIL_NOT_CONFIGURED']);
   setMailSender(send);
+});
+
+test('demo codes: only when switched on, without email set up, outside production', async () => {
+  const email = 'demo@example.test';
+  setMailSender(null);
+  const saved = { key: process.env.BREVO_API_KEY, from: process.env.MAIL_FROM, env: process.env.NODE_ENV };
+  delete process.env.BREVO_API_KEY;
+  delete process.env.MAIL_FROM;
+  process.env.SM_DEMO_EMAIL_CODE = 'on';
+  try {
+    process.env.NODE_ENV = 'production';
+    assert.deepEqual(errorOf(await register(form('9200000030', email))), [503, 'EMAIL_NOT_CONFIGURED']);
+    process.env.NODE_ENV = '';
+    const reg = await register(form('9200000030', email));
+    assert.equal(reg.status, 200);
+    assert.equal(reg.json.sent, false);
+    assert.equal((await verify(email, reg.json.devOtp, 'REGISTER')).status, 200);
+    setMailSender(send);
+    await cooledDown(email);
+    assert.ok(!('devOtp' in (await sendCode(email)).json), 'a working email service wins over the test setting');
+  } finally {
+    delete process.env.SM_DEMO_EMAIL_CODE;
+    for (const [name, value] of [['BREVO_API_KEY', saved.key], ['MAIL_FROM', saved.from], ['NODE_ENV', saved.env]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    setMailSender(send);
+  }
 });
 
 test('existing phone accounts: saved email works once verified; shared or missing email does not', async () => {

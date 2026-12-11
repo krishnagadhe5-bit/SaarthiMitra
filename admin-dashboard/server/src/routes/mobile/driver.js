@@ -12,7 +12,7 @@ import { randomToken } from '../../lib/security.js';
 import { throttle } from '../../lib/throttle.js';
 import { DELETE_PURPOSE, deletionBlocker, deleteDriverAccount } from '../../lib/accountDeletion.js';
 import { emailConfigured } from '../../lib/email.js';
-import { createEmailCode, verifyEmailCode, normalizeEmail } from '../../lib/emailCodes.js';
+import { createEmailCode, verifyEmailCode, normalizeEmail, demoCodes } from '../../lib/emailCodes.js';
 import { livePosition, bestDistance } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
@@ -36,7 +36,7 @@ const MAX_SERVICE_RADIUS_KM = 50;
 
 router.get('/auth/config', (_req, res) => {
   res.json({
-    emailLogin: emailConfigured(),
+    emailLogin: emailConfigured() || demoCodes(),
     otpMode: smsConnected() ? 'sms' : 'dev (no SMS provider connected)',
     devSimulatorEnabled: false,
     serviceRadiusKm: SERVICE_RADIUS_KM, maxServiceRadiusKm: MAX_SERVICE_RADIUS_KM,

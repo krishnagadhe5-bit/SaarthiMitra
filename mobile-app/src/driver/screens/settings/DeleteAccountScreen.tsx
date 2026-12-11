@@ -115,7 +115,7 @@ export function DeleteAccountScreen({ navigation }: MainScreen<'DeleteAccount'>)
       {step === 'otp' ? (
         <>
           <Text style={st.body}>{byEmail ? `We sent a 6-digit code to ${profile?.email}.` : `We sent a 6-digit code to +91 ${profile?.phone}.`} Enter it to prove this account is yours. The code is valid for {byEmail ? 10 : 5} minutes.</Text>
-          {devOtp ? <Notice tone="warning" title="No SMS was sent" text={`SMS is not connected yet, so your code is ${devOtp}.`} /> : null}
+          {devOtp ? <Notice tone="warning" title={byEmail ? 'No email was sent' : 'No SMS was sent'} text={byEmail ? `This is a test code, not real verification: ${devOtp}.` : `SMS is not connected yet, so your code is ${devOtp}.`} /> : null}
           <Input label="Verification code" value={otp} onChangeText={(s) => { setOtp(s.replace(/\D/g, '').slice(0, 6)); setError(null); }} keyboardType="number-pad" maxLength={6} error={error ?? undefined} />
           <Button title="Verify" loading={busy} onPress={verify} />
           <Button title={wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'} variant="ghost" disabled={wait > 0 || busy} onPress={sendCode} style={{ marginTop: spacing.sm }} />
