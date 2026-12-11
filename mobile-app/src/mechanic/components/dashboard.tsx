@@ -4,7 +4,8 @@ import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Image, Pressabl
 import type { StyleProp, ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button } from "./ui";
+import { Button, ChoiceChips } from "./ui";
+import { DISTANCES } from "../lib/validation";
 import { JOB_STEPS } from "../types";
 import type { JobStatus, MechanicView, Notice, NoticeKind, RequestView } from "../types";
 import type { RequestFeed } from "../lib/api";
@@ -127,7 +128,8 @@ export function DutyBand({ me, busy, unread, onToggle, onProfile, onNotification
 // ---------- C: emergency dispatch ----------
 const panel: StyleProp<ViewStyle> = [{ backgroundColor: colors.card, borderRadius: 20, padding: space.lg, gap: space.lg, borderWidth: 1, borderColor: colors.line }, elevated];
 
-export function DispatchPanel({ feed, maxKm, busy, onView, onGoAvailable }: { feed: RequestFeed; maxKm: number; busy: boolean; onView: () => void; onGoAvailable: () => void }) {
+export function DispatchPanel({ feed, maxKm, busy, onView, onGoAvailable, onRange }: { feed: RequestFeed; maxKm: number; busy: boolean; onView: () => void; onGoAvailable: () => void; onRange: (km: number) => void }) {
+  const [picking, setPicking] = useState(false);
   if (feed.state === "blocked") {
     const unapproved = feed.reason === "not_approved";
     return (
@@ -146,6 +148,13 @@ export function DispatchPanel({ feed, maxKm, busy, onView, onGoAvailable }: { fe
     );
   }
 
+  const range = picking ? (
+    <View style={{ gap: space.sm }}>
+      <Text style={{ fontSize: font.sm, fontWeight: "700", color: colors.ink }}>Show drivers within</Text>
+      <ChoiceChips options={DISTANCES} value={maxKm} onChange={((km: number) => { setPicking(false); if (km !== maxKm) onRange(km); }) as never} format={((km: number) => `${km} km`) as never} />
+    </View>
+  ) : <Button title="Increase range" variant="ghost" icon="resize-outline" small loading={busy} onPress={() => setPicking(true)} />;
+
   const list = feed.requests;
   if (list.length === 0) {
     return (
@@ -157,6 +166,7 @@ export function DispatchPanel({ feed, maxKm, busy, onView, onGoAvailable }: { fe
             <Text style={{ fontSize: font.sm, color: colors.muted, lineHeight: 20 }}>Stay available. Drivers within {maxKm} km who need help will appear here.</Text>
           </View>
         </View>
+        {range}
       </View>
     );
   }
@@ -194,6 +204,7 @@ export function DispatchPanel({ feed, maxKm, busy, onView, onGoAvailable }: { fe
       </View>
 
       <Button title={n === 1 ? "View request" : `View ${n} requests`} variant="cta" icon="arrow-forward-circle" onPress={onView} />
+      {range}
     </View>
   );
 }

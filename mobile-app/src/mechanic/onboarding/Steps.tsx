@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { Mechanic, SkillId } from "../types";
+import { DISTANCES } from "../lib/validation";
 import type { Errors } from "../lib/validation";
 import { DAYS, ID_TYPES, LANGUAGES, SKILLS, STATES, VEHICLE_TYPES } from "../lib/constants";
 import { isMobileVerified, sendOtp, verifyOtp } from "../lib/api";
@@ -172,7 +173,6 @@ export function SkillsStep({ value: s, onChange, errors }: StepProps<"skills">) 
 
 // ---------------- Step 4 ----------------
 const TIMES = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
-const DISTANCES = [10, 20, 30, 50, 75, 100, 150, 200];
 
 export function AvailabilityStep({ value: a, onChange, errors }: StepProps<"availability">) {
   const set = <K extends keyof typeof a>(k: K, v: (typeof a)[K]) => onChange({ ...a, [k]: v });

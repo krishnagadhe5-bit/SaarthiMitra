@@ -93,8 +93,6 @@ export function receiptHtml(r: Receipt): string {
   .due td { color: #9A4A00; font-weight: bold; }
   .sample { background: #FFF1E6; border: 1px solid #F88830; color: #9A4A00; padding: 6px 10px; border-radius: 6px; font-weight: bold; margin-top: 10px; }
   .foot { display: flex; justify-content: space-between; margin-top: 28px; gap: 16px; }
-  .sign { text-align: center; min-width: 180px; }
-  .sign .line { border-top: 1px solid #1F2933; margin-top: 46px; padding-top: 4px; }
   .note { margin-top: 18px; font-size: 10px; color: #52606D; }
 </style></head><body>
   <div class="top">
@@ -127,7 +125,6 @@ export function receiptHtml(r: Receipt): string {
   </table>
   <div class="foot">
     <div><div><b>Payment mode:</b> ${esc(r.paymentMode)}</div><div style="margin-top:8px"><b>Terms and conditions</b></div><div class="muted">Thank you for your business.</div></div>
-    <div class="sign">For: ${esc(r.business.name)}<div class="line">Authorised signatory</div></div>
   </div>
   <div class="note">Generated in the SaarthiMitra Mechanic app from the completion report. This is not a GST tax invoice.${DEMO_MODE ? " Demo build: data is stored only on this phone." : ""}</div>
 </body></html>`;

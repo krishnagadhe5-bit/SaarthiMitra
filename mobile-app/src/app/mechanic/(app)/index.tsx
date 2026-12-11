@@ -33,6 +33,13 @@ export default function Dashboard() {
     catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
 
+  // Saved to the profile's max travel distance, so it also applies to the Requests screen.
+  const changeRange = async (km: number) => {
+    setBusy(true);
+    try { setMe(await api.updateMe({ availability: { ...me.availability, maxDistanceKm: km } })); await reload(); toast.ok(`Now showing drivers within ${km} km`); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  };
+
   const unread = data ? data.notes.filter((n) => !n.read).length : 0;
   const band = <DutyBand me={me} busy={busy} unread={unread} onToggle={toggle} onProfile={() => go("/mechanic/more")} onNotifications={() => go("/mechanic/notifications")} />;
   const pad = { paddingHorizontal: space.lg, gap: space.xl, marginTop: -28 };
@@ -71,7 +78,7 @@ export default function Dashboard() {
 
     body = (
       <View style={pad}>
-        <DispatchPanel feed={feed} maxKm={me.availability.maxDistanceKm} busy={busy} onView={() => go("/mechanic/requests")} onGoAvailable={() => toggle(true)} />
+        <DispatchPanel feed={feed} maxKm={me.availability.maxDistanceKm} busy={busy} onView={() => go("/mechanic/requests")} onGoAvailable={() => toggle(true)} onRange={changeRange} />
         {jobs}
         <Section title="Earnings and rating" action="Job history" onAction={() => go("/mechanic/history")}>
           <EarningsPanel earned={earned} pending={pendingPay} completed={done.length} rating={avg} ratingCount={ratings.length} onPress={() => go("/mechanic/history")} />

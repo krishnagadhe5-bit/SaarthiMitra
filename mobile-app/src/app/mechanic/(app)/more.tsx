@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { Image, Pressable, Text, View } from "react-native";
 import { useRouter } from "expo-router";
+import Constants from "expo-constants";
 import type { Href } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../../mechanic/context/Auth";
 import { Screen, StatusBadge } from "../../../mechanic/components/ui";
+import { Logo } from "../../../mechanic/components/Brand";
 import { openAppSettings } from "../../../mechanic/lib/media";
 import { STATUS_LABEL } from "../../../mechanic/types";
 import { colors, font, radius, space } from "../../../mechanic/theme";
@@ -67,6 +69,11 @@ export default function ProfileTab() {
         <Ionicons name="log-out-outline" size={20} color={colors.red} />
         <Text style={{ fontSize: font.md, fontWeight: "800", color: colors.red }}>Log out</Text>
       </Pressable>
+
+      <View style={{ alignItems: "center", gap: space.xs, paddingTop: space.sm }}>
+        <Logo brand size={22} />
+        <Text style={{ fontSize: font.sm, lineHeight: 19, color: colors.muted }}>SaarthiMitra Mechanic · v{Constants.expoConfig?.version}</Text>
+      </View>
     </Screen>
   );
 }

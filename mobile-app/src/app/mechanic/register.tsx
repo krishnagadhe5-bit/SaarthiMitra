@@ -122,6 +122,9 @@ export default function Register() {
       else await AsyncStorage.setItem(DRAFT_KEY(me?.id), JSON.stringify({ draft: d, step } satisfies SavedDraft));
       toast.ok("Progress saved. Log in any time to continue.");
       await logout();
+      // The login gate lets signed-out users stay on /register, so send them to login explicitly;
+      // otherwise they are left looking at an empty Step 1 form.
+      router.replace("/mechanic/login" as Href);
     } catch (err) { toast.error((err as Error).message); } finally { setBusy(false); }
   };
 

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { ActivityIndicator, Modal, Pressable, SectionList, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Modal, Pressable, SectionList, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
+import { File, Paths } from "expo-file-system";
 import * as api from "../lib/api";
 import { useToast } from "../context/Toast";
 import type { RequestView } from "../types";
@@ -277,31 +278,41 @@ function Pair({ k, v }: { k: string; v: string }) {
 }
 
 export function ReceiptSheet({ receipt, visible, onClose }: { receipt: Receipt | null; visible: boolean; onClose: () => void }) {
-  const toast = useToast();
   const [busy, setBusy] = useState<"" | "share" | "print">("");
   if (!receipt) return null;
   const r = receipt;
 
+  // A native alert, because toasts are drawn behind this sheet and a failure would look like nothing happened.
+  const fail = (title: string, e: unknown) => Alert.alert(title, (e as Error).message || "Please try again.");
+  // Writes the PDF into the app's own cache under a readable name. The print module's temporary file can't be shared directly in Expo Go.
+  const makePdf = async () => {
+    const { base64 } = await Print.printToFileAsync({ html: receiptHtml(r), width: 595, height: 842, base64: true });
+    if (!base64) throw new Error("Could not create the PDF.");
+    const file = new File(Paths.cache, `Receipt-${r.number.replace(/[^A-Za-z0-9_-]/g, "-")}.pdf`);
+    file.create({ overwrite: true });
+    file.write(base64, { encoding: "base64" });
+    return file.uri;
+  };
+  // Android does not let an app attach a file to one particular WhatsApp number, so the mechanic picks the chat in the share sheet.
   const share = async () => {
     setBusy("share");
     try {
       if (!(await Sharing.isAvailableAsync())) throw new Error("Sharing is not available on this phone.");
-      const { uri } = await Print.printToFileAsync({ html: receiptHtml(r), width: 595, height: 842 });
-      await Sharing.shareAsync(uri, { mimeType: "application/pdf", dialogTitle: `Share receipt ${r.number}`, UTI: "com.adobe.pdf" });
-    } catch (e) { toast.error((e as Error).message || "Could not create the PDF."); } finally { setBusy(""); }
+      await Sharing.shareAsync(await makePdf(), { mimeType: "application/pdf", dialogTitle: `Send receipt to ${r.customer.name} (${r.customer.phone})`, UTI: "com.adobe.pdf" });
+    } catch (e) { fail("Could not share the receipt", e); } finally { setBusy(""); }
   };
   const print = async () => {
     setBusy("print");
     try { await Print.printAsync({ html: receiptHtml(r), width: 595, height: 842 }); }
-    catch (e) { toast.error((e as Error).message || "Could not open printing."); } finally { setBusy(""); }
+    catch (e) { fail("Could not open printing", e); } finally { setBusy(""); }
   };
 
   return (
     <FullSheet visible={visible} title="Receipt preview" onClose={onClose} footer={
-      <>
+      <View style={{ flex: 1, gap: space.sm }}>
+        <Button title="Share PDF to driver" icon="share-social-outline" variant="cta" loading={busy === "share"} disabled={busy !== ""} onPress={share} />
         <Button title="Print / Save" icon="print-outline" variant="ghost" loading={busy === "print"} disabled={busy !== ""} onPress={print} />
-        <Button title="Share PDF" icon="share-social-outline" variant="cta" loading={busy === "share"} disabled={busy !== ""} onPress={share} />
-      </>
+      </View>
     }>
       <View style={{ backgroundColor: "#fff", borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, padding: space.lg, gap: space.md }}>
         <View style={{ borderBottomWidth: 3, borderBottomColor: colors.blue, paddingBottom: space.md, gap: 2 }}>
@@ -347,12 +358,9 @@ export function ReceiptSheet({ receipt, visible, onClose }: { receipt: Receipt |
           <TotalRow label="Balance due" value={inr(r.balance)} tone={r.balance > 0 ? colors.orangeInk : colors.green} />
         </View>
         <Pair k="Payment mode" v={r.paymentMode} />
-        <View style={{ alignItems: "flex-end", marginTop: space.md }}>
-          <Text style={{ fontSize: font.sm - 1, color: colors.muted }}>For: {r.business.name}</Text>
-          <View style={{ width: 160, borderTopWidth: 1, borderTopColor: colors.ink, marginTop: space.xl, paddingTop: 4, alignItems: "center" }}><Text style={{ fontSize: font.xs + 1, color: colors.ink }}>Authorised signatory</Text></View>
-        </View>
         <Text style={{ fontSize: font.xs + 1, lineHeight: 16, color: colors.muted }}>Made from the completion report and your profile. Not a GST tax invoice: no GSTIN or tax is added.</Text>
       </View>
+      <Text style={{ fontSize: font.xs + 1, lineHeight: 16, color: colors.muted }}>To send it on WhatsApp, tap Share PDF to driver, choose WhatsApp, then the chat for {r.customer.name} ({r.customer.phone}). If the driver is not listed, save this number in your contacts first.</Text>
       {busy === "share" && <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}><ActivityIndicator color={colors.blue} /><Text style={{ color: colors.muted }}>Creating PDF...</Text></View>}
     </FullSheet>
   );

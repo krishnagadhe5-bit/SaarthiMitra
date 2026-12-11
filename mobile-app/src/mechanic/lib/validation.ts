@@ -77,3 +77,6 @@ export function validateAll(m: Pick<Mechanic, "personal" | "garage" | "skills" |
   if (Object.keys(validateDocuments(m.documents)).length) failing.push(5);
   return failing;
 }
+
+/** Travel-range choices (km) offered at sign-up and on the dashboard. */
+export const DISTANCES = [10, 20, 30, 50, 75, 100, 150, 200];
