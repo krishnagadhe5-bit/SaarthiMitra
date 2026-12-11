@@ -13,7 +13,6 @@
  *  - a mechanic can read/update only jobs assigned to them
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import { DEFAULT_CENTER, DEMO_MODE, SESSION_DAYS } from "../config";
 import type {
@@ -24,8 +23,10 @@ import { validateAll } from "./validation";
 
 const K = { mechanics: "sm_mechanics", session: "sm_session", requests: "sm_requests", notices: "sm_notices", invoiceSeq: "sm_invoice_seq" };
 
+// Loaded on first use: only local mode needs it, and the server build must not fail if the phone lacks it.
+const crypto = (): typeof import("expo-crypto") => require("expo-crypto");
 const delay = (ms = 200) => new Promise<void>((r) => setTimeout(r, ms));
-const uid = (p: string) => p + "-" + Crypto.randomUUID().slice(0, 8);
+const uid = (p: string) => p + "-" + crypto().randomUUID().slice(0, 8);
 
 // Serialise read-modify-write cycles so two quick taps can never both win (e.g. double accept).
 let chain: Promise<unknown> = Promise.resolve();
@@ -111,7 +112,7 @@ export async function sendOtp(mobile: string): Promise<{ demoCode?: string }> {
   await delay();
   if (!/^[6-9]\d{9}$/.test(mobile)) throw new Error("Enter a valid 10-digit mobile number");
   if (otpRec && otpRec.mobile === mobile && Date.now() - otpRec.sentAt < 20000) throw new Error("Please wait a few seconds before asking for a new code.");
-  const code = String(new DataView(Crypto.getRandomBytes(4).buffer).getUint32(0) % 1000000).padStart(6, "0");
+  const code = String(new DataView(crypto().getRandomBytes(4).buffer).getUint32(0) % 1000000).padStart(6, "0");
   otpRec = { mobile, code, sentAt: Date.now(), exp: Date.now() + 5 * 60000, tries: 0 };
   otpOk = null;
   // Production: pass `code` to an SMS provider on the server. Never return it to the app.
@@ -223,7 +224,7 @@ async function seedDemoRequests(m: Mechanic) {
   if (list.some((r) => r.demoFor === m.id)) return;
   const o = originOf(m);
   const mk = (dLat: number, dLng: number, mins: number, d: Partial<ServiceRequest>, label: string, colour: string): ServiceRequest => ({
-    id: "SOS-" + Crypto.randomUUID().slice(0, 6).toUpperCase(), isDemo: true, demoFor: m.id,
+    id: "SOS-" + crypto().randomUUID().slice(0, 6).toUpperCase(), isDemo: true, demoFor: m.id,
     driver: { name: "", phone: "" }, truck: { registration: "", model: "" }, breakdownType: "", description: "",
     location: { lat: o.lat + dLat, lng: o.lng + dLng, address: "" }, photos: [`sample:${label}:${colour}`],
     createdAt: new Date(Date.now() - mins * 60000).toISOString(), status: "open", timeline: [], payment: { status: "not_due" },
