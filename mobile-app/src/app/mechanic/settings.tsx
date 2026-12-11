@@ -12,7 +12,7 @@ import { colors, space } from "../../mechanic/theme";
 const FAQ: [string, string][] = [
   ["When can I start receiving requests?", "After our team approves your documents. Then switch to Available on your dashboard."],
   ["Why can't I see any requests?", "Check that you are Available, and that your maximum travel distance covers the area. Requests beyond that distance are hidden."],
-  ["When do I get paid?", "The driver pays after you mark the repair as completed. Completion and payment are tracked separately, so you can see which jobs are still awaiting payment in Job History."],
+  ["When do I get paid?", "The driver pays you directly (cash or UPI) outside this app. When SaarthiMitra staff record that payment, the job shows Payment received and the amount counts in your earnings. Until then it shows Payment not recorded yet, even if the driver has confirmed and rated the job."],
   ["What about tyre burst calls?", "Tyre requests from drivers near you appear with your other requests. The details show the tyre size, how many are needed and whether fitting help is wanted."],
   ["I made a mistake in my profile", "Open My Profile and edit any section. If your verification was rejected, use Update my details on the status page."],
 ];
@@ -41,8 +41,6 @@ export default function SettingsScreen() {
 
   const rows: [keyof Settings, string, string][] = [
     ["notifyPush", "App notifications", "New requests and job updates"],
-    ["notifySms", "SMS alerts", "Important updates by SMS"],
-    ["notifyEmail", "Email updates", "Summaries and account notices"],
     ["notifySound", "Alert sound", "Play a loud sound for emergency requests"],
   ];
 
@@ -52,6 +50,7 @@ export default function SettingsScreen() {
       {showNotify && <Card>
         <H2>Notifications</H2>
         {rows.map(([k, t, d]) => <SwitchRow key={k} title={t} desc={d} value={me.settings[k]} onChange={(v) => setting(k, v)} />)}
+        <Body small muted>SMS alerts and email updates are not available yet. For now you are notified inside the app and by app notifications.</Body>
       </Card>}
       {showHelp && <Card>
         <H2>Help and support</H2>

@@ -434,3 +434,56 @@ test('cancel lock: the driver can cancel until the mechanic is within 1 km or ha
   assert.deepEqual([(await view(third)).canCancel, (await view(third)).cancelLocked], [false, true]);
   assert.equal((await app('POST', `/requests/${third}/cancel`, { token })).status, 409);
 });
+
+test('mechanic profile edits: staff see the new name and garage, a changed ID goes back to review, UPI ID is checked', async () => {
+  const mech = await newMechanic('9822200077', 'Ramesh Pawar');
+  // Approved straight in the database: the staff login is rate limited and approval itself is covered above.
+  assert.equal((await app('PATCH', '/mechanic/me', { token: mech.token, body: { patch: mech.patch, completedStep: 5 } })).status, 200);
+  assert.equal((await app('POST', '/mechanic/submit', { token: mech.token })).status, 200);
+  const mechanicId = (await getDb().prepare('SELECT mechanic_id FROM mechanic_accounts WHERE id = ?').get(Number(mech.accountId))).mechanic_id;
+  await getDb().prepare("UPDATE mechanics SET verification_status = 'verified', availability = 'online' WHERE id = ?").run(mechanicId);
+  const patch = (body) => app('PATCH', '/mechanic/me', { token: mech.token, body: { patch: body } });
+
+  assert.equal((await patch({ bank: { holder: 'Ramesh Pawar', upi: 'notaupi' } })).status, 400, 'a UPI ID needs the name@bank form');
+  assert.equal((await patch({ bank: { holder: 'Ramesh Pawar', upi: 'ramesh.pawar@okbank' } })).status, 200);
+  assert.equal((await patch({ bank: { holder: '', upi: '' } })).status, 200, 'the UPI ID is optional');
+
+  const edited = await patch({ personal: { ...personal('9822200077', 'Ramesh P. Pawar') }, garage: { ...mech.patch.garage, name: 'Pawar Motors' } });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.json.status, 'approved', 'a name or garage change does not need a new review');
+  const row = await getDb().prepare('SELECT name, business_name, verification_status FROM mechanics WHERE id = ?').get(mechanicId);
+  assert.deepEqual([row.name, row.business_name, row.verification_status], ['Ramesh P. Pawar', 'Pawar Motors', 'verified']);
+
+  // A different ID type or file is reviewed again, and the mechanic goes offline until staff approve it.
+  const changed = await patch({ documents: { idType: 'Driving licence', idProof: { name: 'licence.png', data: PNG }, certificates: [] } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.json.status, 'verification_pending');
+  const after = await getDb().prepare('SELECT verification_status, availability FROM mechanics WHERE id = ?').get(mechanicId);
+  assert.deepEqual([after.verification_status, after.availability], ['pending', 'offline']);
+  const idDocs = await getDb().prepare("SELECT file_name FROM mechanic_documents WHERE mechanic_id = ? AND doc_type = 'id_proof'").all(mechanicId);
+  assert.equal(idDocs.length, 1);
+  assert.match(idDocs[0].file_name, /^Driving licence/);
+  assert.equal((await app('POST', '/mechanic/availability', { token: mech.token, body: { available: true } })).status, 403, 'not approved until staff review the new ID');
+});
+
+test('safe by default: login codes are never returned and driver phone login is off unless the dev flags are set', async () => {
+  const saved = { ...process.env };
+  try {
+    delete process.env.SM_DEV_RETURN_OTP;
+    const m = await app('POST', '/mechanic/otp/send', { body: { mobile: '9833300001' } });
+    assert.equal(m.status, 503);
+    assert.equal(m.json?.demoCode, undefined);
+    assert.equal(JSON.stringify(m.json).match(/\d{6}/), null, 'no code anywhere in the response');
+    process.env.SM_DEV_RETURN_OTP = 'on';
+    process.env.NODE_ENV = 'production';
+    assert.equal((await app('POST', '/mechanic/otp/send', { body: { mobile: '9833300001' } })).status, 503, 'the flag is ignored in production');
+    delete process.env.SM_DRIVER_PHONE_LOGIN;
+    process.env.NODE_ENV = 'test';
+    const d = await app('POST', '/auth/register', { body: { fullName: 'No Phone', countryCode: '+91', phone: '9833300002', address: '12 Market Road', state: 'Maharashtra', city: 'Pune' } });
+    assert.equal(d.status, 403);
+    assert.equal(d.json?.devOtp, undefined);
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});

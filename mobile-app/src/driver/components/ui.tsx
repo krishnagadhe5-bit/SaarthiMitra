@@ -168,7 +168,7 @@ export function Input({ label, error, hint, required, prefix, style, placeholder
   const [focused, setFocused] = useState(false);
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}{required ? <Text style={{ color: colors.danger }}> *</Text> : null}</Text>
+      <Text style={styles.label}><Text>{label}</Text>{required ? <Text style={{ color: colors.danger }}> *</Text> : null}</Text>
       <View style={[styles.inputWrap, focused && { borderColor: colors.primary }, !!error && { borderColor: colors.danger }]}>
         {prefix ? <Text style={styles.prefix}>{prefix}</Text> : null}
         <TextInput placeholderTextColor={colors.textMuted} style={[styles.input, style]} accessibilityLabel={label} placeholder={placeholder ? tx(placeholder) : undefined}
@@ -207,7 +207,7 @@ export function ChipSelect<T extends string>({ label, options, value, onChange, 
   };
   return (
     <View style={styles.field}>
-      {label ? <Text style={styles.label}>{label}{required ? <Text style={{ color: colors.danger }}> *</Text> : null}</Text> : null}
+      {label ? <Text style={styles.label}><Text>{label}</Text>{required ? <Text style={{ color: colors.danger }}> *</Text> : null}</Text> : null}
       <View style={styles.chips}>
         {options.map((o) => {
           const on = selected(o.value);
@@ -266,7 +266,7 @@ export function OptionGrid<T extends string>({ label, options, value, onChange, 
   const width = columns === 1 ? '100%' : columns === 2 ? '48%' : '31%';
   return (
     <View style={styles.field}>
-      {label ? <Text style={styles.label}>{label}{required ? <Text style={{ color: colors.danger }}> *</Text> : null}</Text> : null}
+      {label ? <Text style={styles.label}><Text>{label}</Text>{required ? <Text style={{ color: colors.danger }}> *</Text> : null}</Text> : null}
       <View style={styles.grid}>
         {options.map((o) => {
           const on = !!selected(o.value);

@@ -4,6 +4,9 @@ export const isMobile = (v: string) => /^[6-9]\d{9}$/.test(v.trim());
 export const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 export const isPin = (v: string) => /^[1-9]\d{5}$/.test(v.trim());
 
+/** A UPI ID is name@handle (same rule as the server). Empty is allowed: it is optional. */
+export const isUpi = (v: string) => !v.trim() || /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/.test(v.trim());
+
 export type Errors = Record<string, string>;
 
 export function validatePersonal(p: Mechanic["personal"]): Errors {

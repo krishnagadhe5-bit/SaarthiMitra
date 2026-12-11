@@ -270,6 +270,18 @@ const loc = { lat: LAT, lng: LNG, source: 'GPS', address: 'Test spot' };
     await call('POST', '/auth/verify-otp', { phone: '9333333333', otp: DUMMY_OTP, purpose: 'REGISTER' });
     assert.deepEqual(await call('GET', '/trucks'), []);
   });
+  await step('assistant matches whole words, not parts of words', async () => {
+    const { detectIntent } = require('../../src/driver/services/assistant.ts');
+    assert.equal(detectIntent('what is the weather'), 'UNKNOWN');
+    assert.equal(detectIntent('where can I eat'), 'FOOD');
+    assert.equal(detectIntent('I am hungry, any dhaba?'), 'FOOD');
+    assert.equal(detectIntent('my tyres are bad'), 'TYRE');
+    assert.equal(detectIntent('how do I raise an sos'), 'HOW_SOS');
+    assert.equal(detectIntent('this is a repair shop'), 'MECHANIC');
+    assert.equal(detectIntent('टायर फट गया'), 'TYRE');
+    assert.equal(detectIntent('माझा ट्रक बिघडला'), 'SOS');
+    assert.equal(detectIntent('hello'), 'GREETING');
+  });
   await step('places were fetched once per distinct search (cached)', async () => {
     assert.ok(fetchCalls > 0 && fetchCalls < 20, `fetch calls: ${fetchCalls}`);
   });

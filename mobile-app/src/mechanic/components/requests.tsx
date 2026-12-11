@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { RequestView } from "../types";
-import { timeAgo } from "../lib/geo";
+import { placeLabel, timeAgo } from "../lib/geo";
 import { Button, PhotoGallery } from "./ui";
 import { DemoTag, LivePulse, Plate } from "./dashboard";
 import { colors, elevated, font, radius, space } from "../theme";
@@ -56,7 +56,7 @@ export function RequestListCard({ r, nearest, accepting, locked, onView, onAccep
   return (
     <View style={[{ backgroundColor: colors.card, borderRadius: radius.lg, borderWidth: 1, borderColor: nearest ? colors.orangeLine : colors.line, padding: space.md, gap: space.md }, nearest && elevated]}>
       <View accessible style={{ gap: space.md }}
-        accessibilityLabel={`${r.isDemo ? "Demo sample, not a real request. " : ""}${nearest ? "Nearest. " : ""}${r.breakdownType}, ${r.distanceKm} kilometres away, ${timeAgo(r.createdAt)}. Driver ${r.driver.name}. Truck ${r.truck.registration}. ${r.location.address}. ${excerpt}`}>
+        accessibilityLabel={`${r.isDemo ? "Demo sample, not a real request. " : ""}${nearest ? "Nearest. " : ""}${r.breakdownType}, ${r.distanceKm} kilometres away, ${timeAgo(r.createdAt)}. Driver ${r.driver.name}. Truck ${r.truck.registration}. ${placeLabel(r.location)}. ${excerpt}`}>
         <View style={{ flexDirection: "row", gap: space.md, alignItems: "flex-start" }}>
           <Distance km={r.distanceKm} nearest={nearest} />
           <View style={{ flex: 1, gap: 4 }}>
@@ -74,14 +74,14 @@ export function RequestListCard({ r, nearest, accepting, locked, onView, onAccep
         </View>
 
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.sm, rowGap: 6 }}>
-          <Plate reg={r.truck.registration} />
+          {r.truck.registration ? <Plate reg={r.truck.registration} /> : null}
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}>
             <Ionicons name="person-outline" size={14} color={colors.muted} />
             <Text style={{ fontSize: font.sm, lineHeight: 19, color: colors.muted, flexShrink: 1 }}>{r.driver.name}</Text>
           </View>
         </View>
 
-        <MetaLine icon="location-outline">{r.location.address}</MetaLine>
+        <MetaLine icon="location-outline">{placeLabel(r.location)}</MetaLine>
         <Text style={{ fontSize: font.md - 1, lineHeight: 22, color: colors.ink }}>{excerpt}</Text>
       </View>
 

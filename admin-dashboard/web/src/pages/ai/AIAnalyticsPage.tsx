@@ -53,7 +53,7 @@ function SourceBanner({ a }: { a: Analytics }) {
       )}
       <div className="flex gap-3 rounded-xl bg-slate-50 p-3.5 text-sm text-slate-700 ring-1 ring-slate-200" role="note">
         <PlugZap className="mt-0.5 size-4 shrink-0" aria-hidden />
-        <p><span className="font-semibold">No AI assistant is connected yet.</span> The customer app doesn't have an assistant today. When one is built, it can send conversation summaries to this dashboard with an integration key
+        <p><span className="font-semibold">No AI assistant is connected yet.</span> The driver app has an assistant, but it doesn't send its conversation summaries to this dashboard yet. Once it does, they can arrive here with an integration key
           {source.activeKeys > 0 ? ` (${source.activeKeys} active key${source.activeKeys > 1 ? 's' : ''} created, nothing received yet).` : '.'}{' '}
           {can('settings.manage') && <Link to="/settings#integrations" className="font-medium underline">Set up the integration</Link>}</p>
       </div>

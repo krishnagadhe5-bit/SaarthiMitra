@@ -10,7 +10,7 @@ import { PageHeader } from '../../components/ui/Layout';
 import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { useToast } from '../../components/ui/Toast';
 import { EmptyState, ErrorState, PageLoading } from '../../components/ui/States';
-import { DRIVER_DOC_LABEL, DriverDocBadge } from './driverStatus';
+import { DRIVER_DOC_LABEL, DriverDocBadge, humanizeCode } from './driverStatus';
 
 interface StoredFile { id: string; mime: string; uploadedAt: string }
 interface TruckInfo {
@@ -145,7 +145,7 @@ export default function DriverVerificationDetailPage() {
             {licence.remarks && licence.status !== 'PENDING_VERIFICATION' && <p className="mx-5 mb-3 text-sm text-slate-600"><span className="font-medium">Note:</span> {licence.remarks}</p>}
             <DescriptionList className="px-5 pb-4" items={[
               { label: 'Licence number', value: licence.number && <span className="font-mono text-xs">{licence.number}</span> },
-              { label: 'Type', value: licence.type },
+              { label: 'Type', value: humanizeCode(licence.type) },
               { label: 'Issuing state', value: licence.issuingState },
               { label: 'Valid until', value: licence.expiryDate && fmtDate(licence.expiryDate) },
             ]} />
@@ -167,9 +167,9 @@ export default function DriverVerificationDetailPage() {
               {t.remarks && t.status !== 'PENDING_VERIFICATION' && <p className="mx-5 mb-3 text-sm text-slate-600"><span className="font-medium">Note:</span> {t.remarks}</p>}
               <DescriptionList className="px-5 pb-4" items={[
                 { label: 'Make and model', value: [t.manufacturer, t.model].filter(Boolean).join(' ') || null },
-                { label: 'Type', value: t.truckType },
+                { label: 'Type', value: humanizeCode(t.truckType) },
                 { label: 'Axles', value: t.axles },
-                { label: 'Fuel', value: t.fuelType },
+                { label: 'Fuel', value: humanizeCode(t.fuelType) },
               ]} />
               <ul className="divide-y divide-slate-100 border-t border-slate-100">
                 {docRow(DRIVER_DOC_LABEL.RC!, t.rc)}

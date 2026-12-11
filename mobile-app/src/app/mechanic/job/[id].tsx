@@ -8,17 +8,17 @@ import { useAuth } from "../../../mechanic/context/Auth";
 import { useToast } from "../../../mechanic/context/Toast";
 import type { JobStatus, RequestView } from "../../../mechanic/types";
 import { VISIBLE_STEPS } from "../../../mechanic/types";
-import { Body, Button, Card, ErrorState, H1, H2, Notice, PhotoGallery, Row, Screen, Sheet, Spinner, Stack, TextField } from "../../../mechanic/components/ui";
+import { Badge, Body, Button, Card, ErrorState, H1, H2, Notice, PhotoGallery, Row, Screen, Sheet, Spinner, Stack, TextField } from "../../../mechanic/components/ui";
 import { ContactRow, DemoBadge, KV, PaymentBadge } from "../../../mechanic/components/RequestCard";
 import { CompletionReport, FinishSheet, ReceiptSheet } from "../../../mechanic/components/completion";
 import { useLoad } from "../../../mechanic/components/useLoad";
 import { ARRIVE_M, useTripTracking } from "../../../mechanic/components/useTripTracking";
 import type { TripState } from "../../../mechanic/components/useTripTracking";
 import { callNumber, openAppSettings, openDirections } from "../../../mechanic/lib/media";
-import { distanceLabel, formatDateTime } from "../../../mechanic/lib/geo";
+import { distanceLabel, formatDateTime, placeLabel, truckLabel } from "../../../mechanic/lib/geo";
 import { buildReceipt } from "../../../mechanic/lib/receipt";
 import type { Receipt } from "../../../mechanic/lib/receipt";
-import { DEMO_MODE } from "../../../mechanic/config";
+import { DEMO_MODE, LOCAL_MODE } from "../../../mechanic/config";
 import { colors, font, radius, space } from "../../../mechanic/theme";
 
 /** Jobs saved before the simplified workflow may be in an on-site stage; they count as "arrived". */
@@ -56,9 +56,13 @@ export default function JobDetail() {
   if (!loaded) return <Screen scroll={false}><Spinner /></Screen>;
   if (!job) return <Screen><Card><Body>This job was not found or is not assigned to you.</Body><Button title="Back to my jobs" variant="ghost" onPress={() => router.replace("/mechanic/jobs" as Href)} /></Card></Screen>;
 
+  // Each status is handled on purpose: only an "accepted" job is active. "open" is not this mechanic's job.
   const closed = job.status === "completed";
+  const cancelled = job.status === "cancelled";
+  const active = job.status === "accepted";
+  if (job.status === "open") return <Screen><Card><Body>This job is not assigned to you.</Body><Button title="Back to my jobs" variant="ghost" onPress={() => router.replace("/mechanic/jobs" as Href)} /></Card></Screen>;
   const shown = visibleOf(job.jobStatus);
-  const canFinish = !closed && onSite(job.jobStatus);
+  const canFinish = active && onSite(job.jobStatus);
 
   const markArrived = async () => { setManualBusy(true); await advance("arrived", "manual"); setManualBusy(false); };
   const openReceipt = async () => {
@@ -70,16 +74,21 @@ export default function JobDetail() {
 
   return (
     <Screen>
+      {cancelled && (
+        <Notice tone="orange" title="This request was cancelled">
+          The request is no longer active, so there is nothing more to do. If you were already on the way, you can stop. Contact details and navigation have been removed.
+        </Notice>
+      )}
       <Card>
         <Body small muted>Job {job.id}</Body>
         <H1>{job.breakdownType}</H1>
-        <Row><DemoBadge r={job} />{closed && <PaymentBadge r={job} />}</Row>
-        <KV label="Driver"><ContactRow r={job} /></KV>
-        <KV label="Truck">{`${job.truck.registration} · ${job.truck.model}`}</KV>
-        <KV label="Breakdown location">{`${job.location.address}\n${job.distanceKm} km from your base`}</KV>
+        <Row><DemoBadge r={job} />{closed && <PaymentBadge r={job} />}{cancelled && <Badge tone="orange">Cancelled</Badge>}</Row>
+        <KV label="Driver">{active || closed ? <ContactRow r={job} /> : job.driver.name}</KV>
+        <KV label="Truck">{truckLabel(job.truck)}</KV>
+        <KV label="Breakdown location">{`${placeLabel(job.location)}\n${job.distanceKm} km from your base`}</KV>
         <KV label="Problem">{job.description}</KV>
         <KV label="Damage photos"><PhotoGallery uris={job.photos} /></KV>
-        {!closed && (
+        {active && (
           <Row wrap={false}>
             <Button title="Contact driver" icon="call" variant="ghost" onPress={() => callNumber(job.driver.phone)} />
             <Button title="Navigate" icon="navigate" onPress={() => openDirections(job.location.lat, job.location.lng)} />
@@ -91,7 +100,7 @@ export default function JobDetail() {
         <H2>Job progress</H2>
         {VISIBLE_STEPS.map((s, i) => {
           const reached = job.timeline.find((t) => t.status === s.id) ?? (s.id === "arrived" && onSite(job.jobStatus) ? job.timeline.find((t) => onSite(t.status)) : undefined);
-          const isCur = s.id === shown && !closed;
+          const isCur = s.id === shown && active;
           const done = !!reached && !isCur;
           const how = reached?.by === "gps" ? " · detected by location" : reached?.by === "manual" ? " · marked by you" : "";
           return (
@@ -110,9 +119,9 @@ export default function JobDetail() {
           );
         })}
 
-        {!closed && tripStep && <TripPanel state={trip.state} sample={job.isDemo} onStart={trip.start} onManual={markArrived} manualBusy={manualBusy} />}
+        {active && tripStep && <TripPanel state={trip.state} sample={job.isDemo} onStart={trip.start} onManual={markArrived} manualBusy={manualBusy} />}
 
-        {!closed && (
+        {active && (
           <Stack gap={space.sm}>
             {canFinish && <Button title="Repair finished - submit report" icon="checkmark-done" variant="cta" onPress={() => setFinish(true)} />}
             {job.neededParts ? (
@@ -142,8 +151,10 @@ export default function JobDetail() {
 
           <Card>
             <H2>Payment</H2>
-            <Notice tone={job.payment.status === "paid" ? "green" : "orange"} title="Tracked separately from the repair">
-              {job.payment.status === "paid" ? `Driver paid on ${formatDateTime(job.payment.paidAt!)}. Rating: ${job.payment.rating}/5${job.payment.feedback ? ` - "${job.payment.feedback}"` : ""}` : "The driver has been notified and will complete the payment and leave a rating."}
+            <Notice tone={job.payment.status === "paid" ? "green" : "orange"} title={job.payment.status === "paid" ? "Payment recorded" : "Payment not recorded yet"}>
+              {job.payment.status === "paid"
+                ? `Payment received on ${formatDateTime(job.payment.paidAt!)}.${job.payment.rating ? ` Rating: ${job.payment.rating}/5${job.payment.feedback ? ` - "${job.payment.feedback}"` : ""}` : ""}`
+                : `${job.payment.rating ? `The driver confirmed the service and rated you ${job.payment.rating}/5${job.payment.feedback ? ` - "${job.payment.feedback}"` : ""}. ` : "The driver has been asked to confirm and rate the service. "}The driver pays you directly, outside the app. This shows as received once SaarthiMitra staff record the payment.`}
             </Notice>
             {DEMO_MODE && job.payment.status !== "paid" && <DemoPay job={job} onDone={async () => { reload(); }} />}
           </Card>
@@ -211,11 +222,11 @@ function PartsSheet({ job, visible, onClose, onSaved, onFind }: { job: RequestVi
   return (
     <Sheet visible={visible} title="Need spare parts?" onClose={onClose}>
       <Stack gap={space.md}>
-        <Body small muted>Note the part you need. This does not change the job status. Then find nearby shops and call them to check stock.</Body>
+        <Body small muted>Note the part you need. This does not change the job status.{LOCAL_MODE ? " Then find nearby shops and call them to check stock." : " A shop directory is not available in the app yet, so call a shop you know to check stock."}</Body>
         <TextField label="Part needed" value={parts} onChange={setParts} maxLength={300} placeholder="e.g. clutch plate, radiator hose" />
         <Row wrap={false}>
           <Button title="Save note" variant="ghost" loading={busy} onPress={async () => { if (await save()) { toast.ok("Parts note saved"); onClose(); } }} />
-          <Button title="Find shops" icon="search" disabled={busy} onPress={async () => { if (parts.trim() !== (job.neededParts ?? "") && !(await save())) return; onFind(parts.split(/[,\n]/)[0]?.trim() ?? ""); }} />
+          {LOCAL_MODE && <Button title="Find shops" icon="search" disabled={busy} onPress={async () => { if (parts.trim() !== (job.neededParts ?? "") && !(await save())) return; onFind(parts.split(/[,\n]/)[0]?.trim() ?? ""); }} />}
         </Row>
       </Stack>
     </Sheet>

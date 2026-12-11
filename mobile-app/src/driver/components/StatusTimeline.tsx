@@ -30,6 +30,12 @@ const SHORT: Record<string, string> = {
 export function StatusTimeline({ type, status, history, needsFitting }: { type: string; status: string; history: HistoryEntry[]; needsFitting?: boolean }) {
   let flow = type === 'TYRE' ? TYRE_FLOW : type === 'MECHANIC' ? MECHANIC_FLOW : BREAKDOWN_FLOW;
   if (type === 'TYRE' && !needsFitting) flow = flow.filter((x) => x !== 'FITTING_ASSIGNED');
+  // Tyre shops are not connected, so shop steps are shown only if this request really went through them.
+  if (type === 'TYRE') {
+    const SHOP_STEPS = ['SHOPS_NOTIFIED', 'SHOP_RESPONSES_RECEIVED', 'SHOP_SELECTED', 'REQUEST_CONFIRMED'];
+    const used = history.some((h) => SHOP_STEPS.includes(h.status)) || SHOP_STEPS.includes(status);
+    if (!used) flow = flow.filter((x) => !SHOP_STEPS.includes(x));
+  }
   const reached = new Set(history.map((h) => h.status));
   const idx = flow.indexOf(status);
   const terminalBad = idx === -1 && !flow.includes(status);

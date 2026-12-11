@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { RequestView } from "../types";
-import { timeAgo } from "../lib/geo";
+import { placeLabel, timeAgo } from "../lib/geo";
 import { callNumber } from "../lib/media";
 import { Badge, PhotoGallery, Stack } from "./ui";
 import { colors, font, space } from "../theme";
@@ -11,7 +11,7 @@ export const DemoBadge = ({ r }: { r: { isDemo: boolean } }) => (r.isDemo ? <Bad
 
 export function PaymentBadge({ r }: { r: RequestView }) {
   if (r.payment.status === "paid") return <Badge tone="green">Payment received</Badge>;
-  if (r.payment.status === "awaiting_driver") return <Badge tone="orange">Awaiting driver payment</Badge>;
+  if (r.payment.status === "awaiting_driver") return <Badge tone="orange">Payment not recorded yet</Badge>;
   return null;
 }
 
@@ -29,11 +29,11 @@ export function RequestSummary({ r, full, actions }: { r: RequestView; full?: bo
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space.lg, rowGap: 4 }}>
         <Meta icon="person-outline">{r.driver.name}</Meta>
-        <Meta icon="bus-outline">{r.truck.registration}</Meta>
+        {r.truck.registration ? <Meta icon="bus-outline">{r.truck.registration}</Meta> : null}
         <Meta icon="navigate-outline">{r.distanceKm} km away</Meta>
         <Meta icon="time-outline">{timeAgo(r.createdAt)}</Meta>
       </View>
-      <Meta icon="location-outline">{r.location.address}</Meta>
+      <Meta icon="location-outline">{placeLabel(r.location)}</Meta>
       <Text style={{ color: colors.ink, fontSize: font.md, lineHeight: 22 }}>{full || r.description.length < 110 ? r.description : r.description.slice(0, 110) + "..."}</Text>
       <PhotoGallery uris={r.photos} />
       {actions}

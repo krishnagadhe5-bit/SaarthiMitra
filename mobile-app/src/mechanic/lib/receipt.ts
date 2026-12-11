@@ -1,6 +1,7 @@
 import type { MechanicView, RequestView } from "../types";
 import { chargeTotals } from "./api";
 import { DEMO_MODE } from "../config";
+import { rupees } from "./geo";
 
 export interface Receipt {
   number: string;
@@ -63,7 +64,7 @@ export function buildReceipt(me: MechanicView, job: RequestView): Receipt {
   };
 }
 
-export const inr = (n: number) => "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+export const inr = rupees;
 export const fmtDate = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");

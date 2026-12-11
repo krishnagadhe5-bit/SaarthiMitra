@@ -10,7 +10,13 @@ import { SETTINGS, allSettings, getSetting, writeSetting } from '../lib/settings
 const router = Router();
 
 // Any signed-in staff member can read settings (they're not secret); only settings.manage can change them.
-router.get('/', requireAuth, async (_req, res) => res.json({ items: await allSettings() }));
+router.get('/', requireAuth, async (req, res) => {
+  const warnings = [];
+  if (!process.env.SM_TRUST_PROXY && req.headers['x-forwarded-for']) {
+    warnings.push({ code: 'proxy_untrusted', message: 'The server is behind a proxy but SM_TRUST_PROXY is not set, so every visitor shows the same IP address (audit and sign-in history are not useful and attempt limits are shared). Set SM_TRUST_PROXY=1 on the host.' });
+  }
+  res.json({ items: await allSettings(), warnings });
+});
 
 router.put('/', requirePermission('settings.manage'), async (req, res) => {
   const body = req.body ?? {};

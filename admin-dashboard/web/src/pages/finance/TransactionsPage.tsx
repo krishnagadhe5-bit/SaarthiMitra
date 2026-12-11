@@ -56,7 +56,7 @@ export default function TransactionsPage() {
       <PageHeader breadcrumbs={[{ label: 'Finance' }, { label: 'Transactions' }]} title="Transactions" description="Payments recorded against completed assistance requests."
         actions={<>
           <DownloadLink href={`/finance/transactions/export${qs(values)}`} disabled={!data?.total}>Export CSV</DownloadLink>
-          {manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setRecording(true)} disabled={data?.commissionPercent == null}>Record payment</Button>}
+          {manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setRecording(true)} disabled={data?.commissionPercent == null} title={data?.commissionPercent == null ? 'Set the platform commission in Settings first' : undefined}>Record payment</Button>}
         </>} />
       <FinanceNotice commissionPercent={data?.commissionPercent} />
 

@@ -22,3 +22,12 @@ export function DriverDocBadge({ status }: { status: string }) {
 export const DRIVER_DOC_LABEL: Record<string, string> = {
   LICENCE_FRONT: 'Licence – front', LICENCE_BACK: 'Licence – back', RC: 'Registration certificate (RC)', TRUCK_PHOTO: 'Truck photo',
 };
+
+const ACRONYMS = new Set(['CNG', 'LNG', 'RC']);
+/** Turns an app code such as OPEN_BODY or DIESEL into words ("Open body", "Diesel"). Codes that are not in the app's upper-case form are shown as typed. */
+export function humanizeCode(v: string | null | undefined): string | null {
+  if (!v) return null;
+  if (!/^[A-Z0-9_]+$/.test(v) || ACRONYMS.has(v)) return v;
+  const s = v.toLowerCase().replace(/_/g, ' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}

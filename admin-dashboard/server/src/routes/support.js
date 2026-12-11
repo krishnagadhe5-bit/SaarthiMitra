@@ -5,6 +5,7 @@ import {
   str, oneOf, intParam, pageParams, likeTerm, maskPhone, maskEmail, notFound, conflict, badRequest,
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
+import { notifyApp } from '../lib/mobile.js';
 import { can } from '../lib/rbac.js';
 
 const router = Router();
@@ -210,6 +211,8 @@ router.post('/tickets/:id/status', requirePermission('support.manage'), async (r
       resolved_at = CASE WHEN ? = 'resolved' THEN ? WHEN ? = 'in_progress' THEN NULL ELSE resolved_at END
       WHERE id = ?`).run(status, now, status, note ?? null, status, now, status, id);
     await addActivity(db, id, 'status', `${LABEL[t.status]} → ${LABEL[status]}${note ? `: ${note}` : ''}`, req.staff.id);
+    // The driver app has no ticket screen, so tell the driver through its notification list (the resolution note stays internal).
+    if (status === 'resolved' && !t.is_demo) await notifyApp(db, 'driver', t.user_id, 'ACCOUNT', 'Support ticket resolved', `Your support ticket ${id} (${t.subject}) has been resolved.`);
     await audit(req, 'ticket.status', { entityType: 'ticket', entityId: id, summary: `${id}: ${LABEL[t.status]} → ${LABEL[status]}`, details: { note } });
   });
   res.json({ ok: true, status });

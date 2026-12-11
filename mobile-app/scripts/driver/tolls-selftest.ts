@@ -236,15 +236,15 @@ export async function run(assert: AssertLike, step: Step): Promise<void> {
     await withEnv({ EXPO_PUBLIC_TOLL_DATA_PROVIDER: undefined, EXPO_PUBLIC_HERE_API_KEY: 'k', EXPO_PUBLIC_TOLL_PROXY_URL: 'https://tolls.test' }, async () => {
       assert.equal(tollSource(), null);
       assert.equal(activeTollProvider(), null, 'no source is used until one is chosen explicitly');
-      assert.ok(/EXPO_PUBLIC_TOLL_DATA_PROVIDER/.test(tollDataStatus().missing));
+      assert.ok(!/EXPO_PUBLIC/.test(tollDataStatus().missing));
     });
     await withEnv({ EXPO_PUBLIC_TOLL_DATA_PROVIDER: 'proxy', EXPO_PUBLIC_TOLL_PROXY_URL: undefined, EXPO_PUBLIC_HERE_API_KEY: 'k' }, async () => {
       assert.equal(activeTollProvider(), null, 'the proxy is not configured, and HERE is NOT used instead');
-      assert.ok(/EXPO_PUBLIC_TOLL_PROXY_URL/.test(tollDataStatus().missing));
+      assert.ok(!/EXPO_PUBLIC/.test(tollDataStatus().missing));
     });
     await withEnv({ EXPO_PUBLIC_TOLL_DATA_PROVIDER: 'here', EXPO_PUBLIC_HERE_API_KEY: undefined, EXPO_PUBLIC_ROUTING_PROXY_URL: undefined }, async () => {
       assert.equal(activeTollProvider(), null);
-      assert.ok(/EXPO_PUBLIC_HERE_API_KEY/.test(tollDataStatus().missing));
+      assert.ok(!/EXPO_PUBLIC/.test(tollDataStatus().missing));
     });
     await withEnv({ EXPO_PUBLIC_TOLL_DATA_PROVIDER: 'here', EXPO_PUBLIC_HERE_API_KEY: 'k', EXPO_PUBLIC_ROUTING_PROXY_URL: undefined }, async () => {
       assert.equal(activeTollProvider()?.id, 'here');

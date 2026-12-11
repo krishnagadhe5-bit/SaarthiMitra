@@ -3,7 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { JOB_STEPS } from "../types";
 import type { JobStatus, RequestView } from "../types";
-import { formatDateTime, rupees, timeAgo } from "../lib/geo";
+import { formatDateTime, placeLabel, rupees, timeAgo } from "../lib/geo";
 import { DemoTag, Plate, TONE, TRACK, stepOf } from "./dashboard";
 import { colors, font, radius, space } from "../theme";
 
@@ -37,7 +37,7 @@ export function JobSummary({ active, waitingParts, completed, awaitingPay }: { a
       <View style={rule} />
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
         <Count icon="checkmark-circle" tint={colors.green} value={completed} label="Repairs completed" a11y={`${completed} repairs completed`} />
-        <Count icon="wallet" tint={colors.orangeInk} value={awaitingPay} label="Awaiting payment" a11y={`${awaitingPay} completed jobs awaiting driver payment`} />
+        <Count icon="wallet" tint={colors.orangeInk} value={awaitingPay} label="Payment not recorded" a11y={`${awaitingPay} completed jobs with payment not recorded yet`} />
       </View>
     </View>
   );
@@ -80,7 +80,7 @@ function Chip({ bg, fg, icon, children }: { bg: string; fg: string; icon?: IconN
 function Identity({ j }: { j: RequestView }) {
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.sm, rowGap: 6 }}>
-      <Plate reg={j.truck.registration} />
+      {j.truck.registration ? <Plate reg={j.truck.registration} /> : null}
       {j.truck.model ? <Text style={{ fontSize: font.sm, lineHeight: 19, color: colors.muted }}>{j.truck.model}</Text> : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}>
         <Ionicons name="person-outline" size={14} color={colors.muted} />
@@ -112,7 +112,7 @@ export function ActiveJobCard({ j, onPress }: { j: RequestView; onPress: () => v
   const parts = status === "waiting_parts" || !!j.neededParts?.trim();
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityHint="Opens job details" android_ripple={{ color: colors.line }}
-      accessibilityLabel={`${j.isDemo ? "Demo sample, not a real job. " : ""}${j.breakdownType}. ${label}, step ${step + 1} of ${TRACK.length}, updated ${timeAgo(since)}. Truck ${j.truck.registration}. Driver ${j.driver.name}. ${j.location.address}.${parts ? ` Part needed: ${j.neededParts || "not noted yet"}.` : ""}`}
+      accessibilityLabel={`${j.isDemo ? "Demo sample, not a real job. " : ""}${j.breakdownType}. ${label}, step ${step + 1} of ${TRACK.length}, updated ${timeAgo(since)}. Truck ${j.truck.registration}. Driver ${j.driver.name}. ${placeLabel(j.location)}.${parts ? ` Part needed: ${j.neededParts || "not noted yet"}.` : ""}`}
       style={({ pressed }) => [card, { borderColor: tone.border, padding: space.md, gap: space.md, opacity: pressed ? 0.92 : 1 }]}>
       <View style={{ flexDirection: "row", gap: space.md, alignItems: "flex-start" }}>
         <Tile icon={tone.icon} bg={tone.bg} fg={tone.fg} />
@@ -130,7 +130,7 @@ export function ActiveJobCard({ j, onPress }: { j: RequestView; onPress: () => v
 
       <View style={{ flexDirection: "row", gap: 6, alignItems: "flex-start" }}>
         <Ionicons name="location-outline" size={15} color={colors.muted} style={{ marginTop: 2 }} />
-        <Text style={{ flex: 1, fontSize: font.sm, lineHeight: 20, color: colors.muted }}>{j.location.address}  ·  {j.distanceKm} km from your base</Text>
+        <Text style={{ flex: 1, fontSize: font.sm, lineHeight: 20, color: colors.muted }}>{placeLabel(j.location)}  ·  {j.distanceKm} km from your base</Text>
       </View>
 
       <View style={{ gap: 6 }}>
@@ -166,7 +166,7 @@ export function CompletedJobCard({ j, onPress }: { j: RequestView; onPress: () =
   const done = j.completion?.completedAt;
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityHint="Opens the completion report" android_ripple={{ color: colors.line }}
-      accessibilityLabel={`${j.isDemo ? "Demo sample, not a real job. " : ""}${j.breakdownType}. Repair completed${done ? ` ${formatDateTime(done)}` : ""}. ${j.completion ? `Amount ${rupees(j.completion.amount)}. ` : ""}${paid ? `Payment received${j.payment.rating ? `, rated ${j.payment.rating} out of 5` : ""}` : awaiting ? "Awaiting driver payment" : ""}. Truck ${j.truck.registration}. Driver ${j.driver.name}.`}
+      accessibilityLabel={`${j.isDemo ? "Demo sample, not a real job. " : ""}${j.breakdownType}. Repair completed${done ? ` ${formatDateTime(done)}` : ""}. ${j.completion ? `Amount ${rupees(j.completion.amount)}. ` : ""}${paid ? `Payment received${j.payment.rating ? `, rated ${j.payment.rating} out of 5` : ""}` : awaiting ? "Payment not recorded yet" : ""}. Truck ${j.truck.registration}. Driver ${j.driver.name}.`}
       style={({ pressed }) => [card, { padding: space.md, gap: space.md, opacity: pressed ? 0.92 : 1 }]}>
       <View style={{ flexDirection: "row", gap: space.md, alignItems: "flex-start" }}>
         <Tile icon="checkmark-circle" bg={colors.greenSoft} fg={colors.green} />
@@ -174,7 +174,7 @@ export function CompletedJobCard({ j, onPress }: { j: RequestView; onPress: () =
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             <Chip bg={colors.greenSoft} fg={colors.green} icon="construct">Repair completed</Chip>
             {paid && <Chip bg={colors.greenSoft} fg={colors.green} icon="wallet">Payment received</Chip>}
-            {awaiting && <Chip bg={colors.orangeSoft} fg={colors.orangeInk} icon="time-outline">Awaiting driver payment</Chip>}
+            {awaiting && <Chip bg={colors.orangeSoft} fg={colors.orangeInk} icon="time-outline">Payment not recorded yet</Chip>}
             {j.isDemo && <DemoTag />}
           </View>
           <Text style={{ fontSize: font.lg, lineHeight: 24, fontWeight: "800", color: colors.ink }}>{j.breakdownType}</Text>

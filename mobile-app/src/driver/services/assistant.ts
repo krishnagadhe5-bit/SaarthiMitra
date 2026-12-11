@@ -23,12 +23,30 @@ const KW: Record<Exclude<Intent, 'UNKNOWN' | 'HOW_SOS'>, string[]> = {
 };
 const HOW = ['how', 'kaise', 'कैसे', 'कसे', 'कसा'];
 
+const escapeRe = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const WORD = '\\p{L}\\p{M}\\p{N}';
+const matchers = new Map<string, RegExp>();
+/**
+ * A keyword must start at a word start, so "weather" does not match "eat". English keywords may also end a word
+ * with a plural / verb ending ("tyres", "puncture", "eating"); Hindi and Marathi keywords are stems and may take
+ * any ending (Devanagari has no \b, so letters and combining marks count as word characters).
+ */
+function matchesKeyword(text: string, keyword: string): boolean {
+  let re = matchers.get(keyword);
+  if (!re) {
+    const latin = /^[\x20-\x7e]+$/.test(keyword);
+    re = new RegExp(`(?<![${WORD}])${escapeRe(keyword)}${latin ? `(?:s|es|ed|d|ing)?(?![${WORD}])` : ''}`, 'u');
+    matchers.set(keyword, re);
+  }
+  return re.test(text);
+}
+
 export function detectIntent(text: string): Intent {
   const s = text.toLowerCase().trim();
   if (!s) return 'UNKNOWN';
-  const has = (list: string[]) => list.some((k) => s.includes(k));
+  const has = (list: string[]) => list.some((k) => matchesKeyword(s, k));
   if (has(KW.STATUS)) return 'STATUS';
-  if (has(HOW) && (has(KW.SOS) || s.includes('sos'))) return 'HOW_SOS';
+  if (has(HOW) && has(KW.SOS)) return 'HOW_SOS';
   if (has(KW.TYRE)) return 'TYRE';
   if (has(KW.SOS)) return 'SOS';
   for (const i of ['MECHANIC', 'FOOD', 'ROUTE', 'TRUCK', 'PROFILE', 'HISTORY', 'SAFETY'] as const) {
@@ -53,9 +71,9 @@ export const REPLIES: Record<Exclude<Intent, 'STATUS'>, Reply> = {
     mr: 'SOS पाठवण्यासाठी: 1) होमवरील लाल Emergency SOS दाबा. 2) ठिकाणाची परवानगी द्या. 3) अडचण निवडा. 4) शक्य असल्यास फोटो जोडा. 5) SOS विनंती पाठवा दाबा. इंटरनेट नसल्यास अ‍ॅप ती जतन करते आणि SMS पाठवण्याचा पर्याय देते.',
   },
   TYRE: {
-    en: 'For a tyre burst, open the Tyre Burst form. Enter the tyre size, how many tyres, and whether you need fitting help. Nearby tyre shops will reply with stock and price, and you choose the shop.',
-    hi: 'टायर फटने पर Tyre Burst फ़ॉर्म खोलें। टायर का साइज़, कितने टायर चाहिए और फिटिंग मदद चाहिए या नहीं, भरें। पास की टायर दुकानें स्टॉक और कीमत बताएँगी, फिर आप दुकान चुनें।',
-    mr: 'टायर फुटल्यास Tyre Burst फॉर्म उघडा. टायरचा आकार, किती टायर हवेत आणि फिटिंग मदत हवी का ते भरा. जवळची टायर दुकाने स्टॉक आणि किंमत कळवतील, मग तुम्ही दुकान निवडा.',
+    en: 'For a tyre burst, open the Tyre Burst form. Enter the tyre size, how many tyres, and whether you need fitting help. Tyre shops are not connected to the app yet, so call a nearby shop from the tyre shops list to check stock and price.',
+    hi: 'टायर फटने पर Tyre Burst फ़ॉर्म खोलें। टायर का साइज़, कितने टायर चाहिए और फिटिंग मदद चाहिए या नहीं, भरें। टायर दुकानें अभी ऐप से जुड़ी नहीं हैं, इसलिए स्टॉक और कीमत जानने के लिए सूची से पास की दुकान को कॉल करें।',
+    mr: 'टायर फुटल्यास Tyre Burst फॉर्म उघडा. टायरचा आकार, किती टायर हवेत आणि फिटिंग मदत हवी का ते भरा. टायर दुकाने अजून अ‍ॅपशी जोडलेली नाहीत, त्यामुळे स्टॉक आणि किंमत विचारण्यासाठी यादीतील जवळच्या दुकानाला कॉल करा.',
   },
   MECHANIC: {
     en: 'I can show mechanics near your location. Open "Find Mechanic" to see distance, skills and contact numbers.',

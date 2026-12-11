@@ -1,6 +1,6 @@
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
-import { Linking } from "react-native";
+import { Alert, Linking, Platform } from "react-native";
 
 /**
  * Opens the camera or gallery (asking for permission only now) and returns compact
@@ -27,7 +27,18 @@ export async function pickPhotos(source: "camera" | "gallery", limit = 1): Promi
   return out;
 }
 
-export const openAppSettings = () => Linking.openSettings();
+/** A message the user cannot miss. React Native's Alert does nothing in a browser, so the web uses window.alert. */
+export function showMessage(title: string, message: string) {
+  if (Platform.OS === "web") { if (typeof window !== "undefined") window.alert(`${title}
+
+${message}`); return; }
+  Alert.alert(title, message);
+}
+/** Phone settings cannot be opened from a browser: say where the permissions are instead of failing. */
+export function openAppSettings() {
+  if (Platform.OS === "web") { showMessage("Permissions", "In a browser, location and camera access are set from the lock icon next to the address bar (Site settings)."); return; }
+  Linking.openSettings().catch(() => showMessage("Phone settings", "Could not open settings. Open your phone Settings, then Apps, then SaarthiMitra, then Permissions."));
+}
 export const callNumber = (phone: string) => Linking.openURL(`tel:${phone}`);
 export const openDirections = (lat: number, lng: number) =>
   Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`);

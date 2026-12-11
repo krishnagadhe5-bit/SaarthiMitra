@@ -34,11 +34,19 @@ export default function TabsLayout() {
   const approved = me?.status === "approved";
   const available = me?.availability.available;
 
-  const load = useCallback(async () => {
-    if (!approved) return;
-    try { const [r, j] = await Promise.all([api.listOpenRequests(), api.listJobs("active")]); setCounts({ req: r.requests.length, jobs: j.length }); } catch { /* badge only */ }
-  }, [approved, available]);
-  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
+  const fetchCounts = useCallback(async () => {
+    if (!approved) return null;
+    try { const [r, j] = await Promise.all([api.listOpenRequests(), api.listJobs("active")]); return { req: r.requests.length, jobs: j.length }; } catch { return null; /* badge only */ }
+  }, [approved]);
+  const load = useCallback(async () => { const c = await fetchCounts(); if (c) setCounts(c); }, [fetchCounts]);
+  // Refresh when approval or availability changes, then every 15 seconds.
+  useEffect(() => {
+    let live = true;
+    const run = async () => { const c = await fetchCounts(); if (live && c) setCounts(c); };
+    run();
+    const t = setInterval(run, 15000);
+    return () => { live = false; clearInterval(t); };
+  }, [fetchCounts, available]);
 
   return (
     <Tabs screenListeners={{ state: () => { load(); } }} screenOptions={{

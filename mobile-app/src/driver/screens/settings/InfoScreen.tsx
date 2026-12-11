@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/T';
-import { colors, font, radius, spacing } from '../../constants/theme';
+import { colors, font, spacing } from '../../constants/theme';
 import { Button, Card, Notice, Screen, SectionHeader } from '../../components/ui';
 import { EMERGENCY_HELPLINE } from '../../config/env';
 import type { MainScreen } from '../../navigation/types';

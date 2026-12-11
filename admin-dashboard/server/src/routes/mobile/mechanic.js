@@ -10,7 +10,7 @@ import { throttle } from '../../lib/throttle.js';
 import { track } from '../../lib/analytics.js';
 import { distanceKm, livePosition } from '../../lib/location.js';
 import {
-  AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, issueSession, endSession,
+  AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, smsConnected, devOtpAllowed, issueSession, endSession,
   appAuth, notifyApp, decodeDataUrl, storeFile, addRequestMedia, mediaPath, addRequestEvent, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
   registerDevice, unregisterDevice,
 } from '../../lib/mobile.js';
@@ -41,6 +41,9 @@ const emptyData = (personal) => ({
   bank: { holder: '', upi: '' },
   settings: { notifyPush: true, notifySms: true, notifyEmail: false, notifySound: true },
 });
+
+// A UPI ID (VPA) is name@handle: letters, digits, dot, dash or underscore, then the bank handle.
+const UPI_ID = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
 
 const photo = (v) => (typeof v === 'string' && v.length < 1_500_000 && /^data:image\/(jpeg|png|webp);base64,/.test(v) ? v : undefined);
 const docFile = (v) => (v && typeof v === 'object' && typeof v.data === 'string' && v.data.length < 8_000_000 && /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(v.data)
@@ -73,7 +76,11 @@ const clean = {
     idType: str(d.idType, 60), idProof: docFile(d.idProof),
     certificates: (Array.isArray(d.certificates) ? d.certificates : []).map(docFile).filter(Boolean).slice(0, 5),
   }),
-  bank: (b) => ({ holder: str(b.holder, 100), upi: str(b.upi, 100) }),
+  bank: (b) => {
+    const upi = str(b.upi, 100);
+    if (upi && !UPI_ID.test(upi)) throw invalid('Enter a valid UPI ID like name@bank, or leave it empty.');
+    return { holder: str(b.holder, 100), upi };
+  },
   settings: (s) => ({ notifyPush: !!s.notifyPush, notifySms: !!s.notifySms, notifyEmail: !!s.notifyEmail, notifySound: !!s.notifySound }),
 };
 
@@ -116,8 +123,9 @@ router.post('/mechanic/otp/send', small, async (req, res) => {
   throttle(req, 30);
   const mobile = str(req.body?.mobile, 10);
   if (!isIndianMobile(mobile)) throw invalid('Enter a valid 10-digit mobile number');
+  if (!smsConnected() && !devOtpAllowed()) throw new AppError(503, 'Mobile login codes cannot be sent right now (SMS is not set up). Please contact SaarthiMitra support.', 'SMS_UNAVAILABLE');
   const otp = await createOtp('mechanic', mobile, 'VERIFY');
-  // No SMS provider is connected, so the code is returned and the app shows it with a notice.
+  // No SMS provider is connected: the code is returned only with the dev-only SM_DEV_RETURN_OTP flag (see lib/mobile.js).
   res.json(otp.devOtp ? { demoCode: otp.devOtp } : {});
 });
 
@@ -185,24 +193,53 @@ async function approved(db, acc) {
 router.get('/mechanic/me', auth, async (req, res) => res.json(await viewOf(getDb(), req.acc)));
 
 router.patch('/mechanic/me', auth, async (req, res) => {
+  let replaced = [];
   const patch = req.body?.patch ?? {};
   const step = Number.isInteger(req.body?.completedStep) ? Math.min(Math.max(req.body.completedStep, 1), 6) : null;
   const out = await tx(async (db) => {
     const acc = req.acc;
     const data = JSON.parse(acc.data);
+    const before = JSON.parse(acc.data);
     const m = await mechanicRow(db, acc);
     for (const key of ['garage', 'skills', 'availability', 'documents', 'bank', 'settings']) {
       if (patch[key] && typeof patch[key] === 'object') data[key] = clean[key](patch[key]);
     }
     if (patch.personal && typeof patch.personal === 'object') data.personal = clean.personal(patch.personal, acc.mobile); // the mobile changes only through OTP
+    if (m && !data.documents.idProof) data.documents.idProof = before.documents?.idProof; // the old ID file is kept when the phone sends none
     const progress = step && !m ? Math.max(acc.progress, step) : acc.progress;
     await db.prepare('UPDATE mechanic_accounts SET data = ?, progress = ? WHERE id = ?').run(JSON.stringify(data), progress, acc.id);
-    // What staff verified stays as verified; only the service radius follows the app.
-    if (m && data.availability.maxDistanceKm >= 1 && data.availability.maxDistanceKm <= 200) {
-      await db.prepare('UPDATE mechanics SET service_radius_km = ? WHERE id = ?').run(data.availability.maxDistanceKm, m.id);
+    if (m && m.verification_status !== 'suspended') {
+      // A changed ID goes back to staff for review.
+      const idChanged = !!data.documents.idProof && (data.documents.idType !== before.documents?.idType || data.documents.idProof.data !== before.documents?.idProof?.data);
+      if (idChanged && m.verification_status === 'verified' && await db.prepare(`SELECT 1 FROM requests WHERE mechanic_id = ? AND status IN ${ACTIVE_STATUSES}`).get(m.id)) {
+        throw fail(409, 'Finish your current job before changing your ID. A changed ID is sent for review again.', 'BUSY');
+      }
+      const g = data.garage;
+      // Staff and drivers read these from the verified record, so edits made in the app follow it.
+      await db.prepare('UPDATE mechanics SET name = ?, email = ?, business_name = ?, city = ?, experience_years = ?, service_radius_km = ? WHERE id = ?')
+        .run(data.personal.fullName || m.name, data.personal.email || null, g.type === 'independent' ? null : g.name || m.business_name, g.city || m.city,
+          data.personal.experienceYears ? Number(data.personal.experienceYears) : m.experience_years,
+          data.availability.maxDistanceKm >= 1 && data.availability.maxDistanceKm <= 200 ? data.availability.maxDistanceKm : m.service_radius_km, m.id);
+      if (idChanged) {
+        const f = decodeDataUrl(data.documents.idProof.data, { allowPdf: true });
+        if (!f) throw invalid('The ID document could not be read. Please add it again.');
+        const now = nowIso();
+        const old = await db.prepare("SELECT file_path FROM mechanic_documents WHERE mechanic_id = ? AND doc_type = 'id_proof'").all(m.id);
+        await db.prepare("DELETE FROM mechanic_documents WHERE mechanic_id = ? AND doc_type = 'id_proof'").run(m.id);
+        await db.prepare('INSERT INTO mechanic_documents (mechanic_id, doc_type, file_name, file_path, mime_type, uploaded_at) VALUES (?,?,?,?,?,?)')
+          .run(m.id, 'id_proof', `${data.documents.idType} - ${data.documents.idProof.name}`.slice(0, 150), await storeFile(`mechanic-${m.id}`, f.bytes, f), f.mime, now);
+        replaced = old.map((o) => o.file_path);
+        if (m.verification_status === 'verified') {
+          await db.prepare("UPDATE mechanics SET verification_status = 'pending', status_reason = NULL, availability = 'offline', location_sharing = 0 WHERE id = ?").run(m.id);
+          await db.prepare("INSERT INTO mechanic_status_history (mechanic_id, from_status, to_status, reason, created_at) VALUES (?,?,'pending',?,?)")
+            .run(m.id, 'verified', 'ID changed from the mechanic app; review it again', now);
+          await notifyApp(db, 'mechanic', acc.id, 'account', 'SaarthiMitra', 'You changed your ID. Our team will review it again before you can receive requests.');
+        }
+      }
     }
     return viewOf(db, await reloadAcc(db, acc.id));
   });
+  await removeStoredFiles(replaced); // only after the new ID is committed
   res.json(out);
 });
 
@@ -446,8 +483,11 @@ router.get('/mechanic/jobs/:id', auth, async (req, res) => {
   res.json(r ? await requestView(db, req, r, m) : null);
 });
 
-/** The signed-in mechanic's open job with this id, or throws. */
+/** The signed-in mechanic's open job with this id, or throws. The row is locked so two simultaneous
+ *  updates (e.g. repeated GPS "arrived" pings) cannot both pass the "only moves forward" check and
+ *  write the same timeline step twice. */
 async function myOpenJob(db, m, id) {
+  await db.prepare('SELECT id FROM requests WHERE id = ? FOR UPDATE').get(id);
   const r = await db.prepare('SELECT * FROM requests WHERE id = ? AND mechanic_id = ?').get(id, m.id);
   if (!r) throw fail(403, 'This job is not assigned to you.', 'NOT_YOURS');
   if (!DEFAULT_STEP[r.status] || r.status === 'completed') throw fail(409, 'This job is already closed.', 'CLOSED');

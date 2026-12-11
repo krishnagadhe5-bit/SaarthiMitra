@@ -31,7 +31,7 @@ export function FinanceNotice({ commissionPercent }: { commissionPercent: number
       {commissionPercent === null && (
         <div className="flex gap-3 rounded-xl bg-amber-50 p-3.5 text-sm text-amber-900 ring-1 ring-amber-200" role="alert">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <p><span className="font-semibold">Platform commission isn't set.</span> Payments can't be recorded until it is.{' '}
+          <p><span className="font-semibold">Platform commission isn't set.</span> "Record payment" stays disabled until a Super Admin enters the rate (Settings, Finance, Platform commission). There is no default rate.{' '}
             {can('settings.manage') ? <Link to="/settings" className="font-medium underline">Set it in Settings</Link> : 'Ask a Super Admin to set it in Settings.'}</p>
         </div>
       )}

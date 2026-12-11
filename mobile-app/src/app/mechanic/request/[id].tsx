@@ -1,15 +1,13 @@
 import { useCallback, useState } from "react";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import type { Href } from "expo-router";
 import { useToast } from "../../../mechanic/context/Toast";
 import * as api from "../../../mechanic/lib/api";
-import { Body, Button, Card, ErrorState, H1, Notice, Row, Screen, Spinner } from "../../../mechanic/components/ui";
+import { Body, Button, Card, ErrorState, H1, Notice, PhotoGallery, Row, Screen, Spinner } from "../../../mechanic/components/ui";
 import { ContactRow, DemoBadge, KV } from "../../../mechanic/components/RequestCard";
-import { PhotoGallery } from "../../../mechanic/components/ui";
 import { useLoad } from "../../../mechanic/components/useLoad";
-import { formatDateTime } from "../../../mechanic/lib/geo";
+import { formatDateTime, placeLabel, truckLabel } from "../../../mechanic/lib/geo";
 import { callNumber, openDirections } from "../../../mechanic/lib/media";
-import { Redirect } from "expo-router";
 
 export default function RequestDetail() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
@@ -38,10 +36,10 @@ export default function RequestDetail() {
         <DemoBadge r={r} />
         <Notice tone="blue">Review everything below before you accept. Once you accept, no other mechanic can take this job.</Notice>
         <KV label="Driver"><ContactRow r={r} /></KV>
-        <KV label="Truck">{`${r.truck.registration} · ${r.truck.model}`}</KV>
+        <KV label="Truck">{truckLabel(r.truck)}</KV>
         <KV label="Requested">{formatDateTime(r.createdAt)}</KV>
         <KV label="Distance from you">{`${r.distanceKm} km`}</KV>
-        <KV label="Breakdown location">{r.location.address}</KV>
+        <KV label="Breakdown location">{placeLabel(r.location)}</KV>
         <KV label="Problem described">{r.description}</KV>
         <KV label="Damage photos"><PhotoGallery uris={r.photos} /></KV>
         <Row wrap={false}>

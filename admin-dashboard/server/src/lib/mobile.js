@@ -28,13 +28,15 @@ export const phoneDigits = (stored) => String(stored ?? '').replace(/\D/g, '').s
 
 /* ---------------- one-time passwords ---------------- */
 // No SMS provider is connected yet (SM_SMS_PROVIDER is unset), so the code cannot be delivered.
-// Until one is, the code is returned to the app, which shows it with a clear "no SMS sent" notice.
-// That makes a phone number an identifier, not proof of ownership.
+// The code is NEVER returned to the requester by default: that would let anyone log in as anyone.
+// DEV ONLY escape hatch: SM_DEV_RETURN_OTP=on returns the code in the response, and only when
+// NODE_ENV is not "production". Never set it on a real host.
 
 const OTP_MINUTES = 5;
 const OTP_RESEND_SECONDS = 20;
 const OTP_MAX_ATTEMPTS = 5;
 export const smsConnected = () => !!process.env.SM_SMS_PROVIDER;
+export const devOtpAllowed = () => process.env.NODE_ENV !== 'production' && process.env.SM_DEV_RETURN_OTP === 'on';
 
 /** Creates (or replaces) the code for this phone. Returns the fields of the app's OtpResponse. */
 export async function createOtp(actorType, phone, purpose, payload = null) {
@@ -54,7 +56,7 @@ export async function createOtp(actorType, phone, purpose, payload = null) {
       new Date(now).toISOString(), new Date(now + OTP_MINUTES * 60000).toISOString());
   return {
     sent: false, smsDelivered: false, expiresInSeconds: OTP_MINUTES * 60, resendAfterSeconds: OTP_RESEND_SECONDS,
-    ...(smsConnected() ? {} : { devOtp: code }),
+    ...(!smsConnected() && devOtpAllowed() ? { devOtp: code } : {}),
   };
 }
 

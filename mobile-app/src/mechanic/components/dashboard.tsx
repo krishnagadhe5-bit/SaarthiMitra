@@ -265,7 +265,7 @@ export function JobRow({ j, onPress }: { j: RequestView; onPress: () => void }) 
         <View style={{ flex: 1, gap: 6 }}>
           <Text style={{ fontSize: font.md + 1, lineHeight: 22, fontWeight: "800", color: colors.ink }}>{j.breakdownType}</Text>
           <View style={{ flexDirection: "row", alignItems: "center", columnGap: space.sm, rowGap: 6, flexWrap: "wrap" }}>
-            <Plate reg={j.truck.registration} />
+            {j.truck.registration ? <Plate reg={j.truck.registration} /> : null}
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}>
               <Ionicons name="person-outline" size={14} color={colors.muted} />
               <Text style={{ fontSize: font.sm, lineHeight: 19, color: colors.muted, flexShrink: 1 }}>{j.driver.name}</Text>
@@ -312,7 +312,7 @@ export function EarningsPanel({ earned, pending, completed, rating, ratingCount,
   const rated = rating !== "-";
   return (
     <Pressable onPress={onPress} accessibilityRole="button" android_ripple={{ color: colors.line }} accessibilityHint="Opens job history"
-      accessibilityLabel={`Total paid earnings ${rupees(earned)}. ${pending ? `${rupees(pending)} awaiting payment` : "Nothing awaiting payment"}. ${completed} completed jobs. ${rated ? `Average rating ${rating} out of 5 from ${ratingCount} ratings` : "No ratings yet"}.`}
+      accessibilityLabel={`Total paid earnings ${rupees(earned)}. ${pending ? `${rupees(pending)} payment not recorded yet` : "Nothing waiting to be recorded"}. ${completed} completed jobs. ${rated ? `Average rating ${rating} out of 5 from ${ratingCount} ratings` : "No ratings yet"}.`}
       style={{ flexDirection: stacked ? "column" : "row", backgroundColor: colors.card, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, overflow: "hidden" }}>
       <View style={{ flex: stacked ? undefined : 1.3, padding: space.lg, gap: 4, justifyContent: "center" }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -321,8 +321,8 @@ export function EarningsPanel({ earned, pending, completed, rating, ratingCount,
         </View>
         <Text style={[{ fontSize: 28, lineHeight: 34, fontWeight: "800", color: colors.ink }, NUM]} adjustsFontSizeToFit numberOfLines={1}>{rupees(earned)}</Text>
         {pending > 0
-          ? <Text style={[{ fontSize: font.sm - 1, lineHeight: 18, color: colors.orangeInk, fontWeight: "700" }, NUM]}>+{rupees(pending)} awaiting payment</Text>
-          : <Text style={{ fontSize: font.sm - 1, lineHeight: 18, color: colors.muted }}>Nothing awaiting payment</Text>}
+          ? <Text style={[{ fontSize: font.sm - 1, lineHeight: 18, color: colors.orangeInk, fontWeight: "700" }, NUM]}>+{rupees(pending)} payment not recorded yet</Text>
+          : <Text style={{ fontSize: font.sm - 1, lineHeight: 18, color: colors.muted }}>Nothing payment not recorded yet</Text>}
       </View>
       <View style={{ flex: stacked ? undefined : 1, flexDirection: stacked ? "row" : "column", borderLeftWidth: stacked ? 0 : 1, borderTopWidth: stacked ? 1 : 0, borderColor: colors.line }}>
         <MiniStat icon="checkmark-circle" tint={colors.green} label="Completed jobs" value={String(completed)} />

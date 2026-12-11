@@ -9,8 +9,8 @@ import { tx as translatePhrase } from '../i18n/phrases';
 import { setAlertLanguage } from '../components/T';
 import { getJson, setJson, KEYS } from '../services/storage';
 import { getCurrentLocation, getPermissionState, distanceKm, type PermissionState } from '../services/location';
-import { flushQueue, subscribeQueue, type QueuedAction, runOrQueue } from '../services/offlineQueue';
-import { retryPending, subscribePending, type PendingEmergency } from '../services/emergency';
+import { flushQueue, getQueue, subscribeQueue, type QueuedAction, runOrQueue } from '../services/offlineQueue';
+import { listPending, retryPending, subscribePending, type PendingEmergency } from '../services/emergency';
 import type { Lang, LocationPayload, SafetyZone, ServerConfig } from '../types';
 
 export interface FatigueState {
@@ -124,6 +124,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => subscribeQueue(setQueue), []);
   useEffect(() => subscribePending(setPendingEmergencies), []);
+  // After logout the saved data is already deleted; reload the screen state so the next driver does not see the last driver's banners.
+  useEffect(() => {
+    if (status !== 'signedOut') return;
+    listPending().then(setPendingEmergencies);
+    getQueue().then(setQueue);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset in-memory state when the session ends
+    setUnread(0);
+    setSafetyZones([]);
+  }, [status]);
 
   const refreshUnread = useCallback(async () => {
     if (status !== 'signedIn') return;

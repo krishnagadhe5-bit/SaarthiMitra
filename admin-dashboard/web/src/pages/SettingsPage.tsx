@@ -214,11 +214,14 @@ Content-Type: application/json
 
 export default function SettingsPage() {
   const { can } = useAuth();
-  const { data, error, reload } = useApi<{ items: Setting[] }>('/settings');
+  const { data, error, reload } = useApi<{ items: Setting[]; warnings?: { code: string; message: string }[] }>('/settings');
   const manage = can('settings.manage');
   return (
     <>
       <PageHeader breadcrumbs={[{ label: 'System' }, { label: 'Settings' }]} title="Settings" />
+      {data?.warnings?.map((w) => (
+        <p key={w.code} className="mb-4 rounded-xl bg-amber-50 p-3.5 text-sm text-amber-900 ring-1 ring-amber-200" role="alert"><span className="font-semibold">Server setup warning.</span> {w.message}</p>
+      ))}
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="space-y-6">
           <ProfileCard />

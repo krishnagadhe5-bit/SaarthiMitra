@@ -125,9 +125,12 @@ router.post('/forgot-password', async (req, res) => {
       console.log(`\n[password-reset] No email provider configured. Reset link for ${email} (valid ${RESET_TOKEN_MINUTES} min):\n  ${base}/reset-password?token=${token}\n`);
     }
   }
+  const emailOn = !!process.env.SM_EMAIL_PROVIDER;
   res.json({
     ok: true,
-    message: 'If that email belongs to an active staff account, a reset link has been issued.',
+    message: emailOn
+      ? 'If that email belongs to an active staff account, a reset link has been issued.'
+      : 'No email was sent: email delivery is not set up. A Super Admin, or whoever runs the server, can reset the password (npm run create-admin -- --reset-password --email ...).',
     emailDelivery: process.env.SM_EMAIL_PROVIDER ? 'configured' : 'not_configured',
   });
 });

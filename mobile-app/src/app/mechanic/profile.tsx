@@ -9,7 +9,7 @@ import { Body, Button, Card, FullSheet, Notice, Row, Screen, StatusBadge, TextFi
 import { AvailabilityStep, GarageStep, PersonalStep, SkillsStep, VerificationStep } from "../../mechanic/onboarding/Steps";
 import type { Draft } from "../../mechanic/onboarding/Steps";
 import { AvailabilitySummary, DocsSummary, GarageSummary, PersonalSummary, SkillsSummary } from "../../mechanic/components/Summary";
-import { validateAvailability, validateDocuments, validateGarage, validatePersonal, validateSkills } from "../../mechanic/lib/validation";
+import { isUpi, validateAvailability, validateDocuments, validateGarage, validatePersonal, validateSkills } from "../../mechanic/lib/validation";
 import type { Errors } from "../../mechanic/lib/validation";
 import { colors, font, radius, space } from "../../mechanic/theme";
 
@@ -38,7 +38,14 @@ export default function Profile() {
     setErrors(e);
     if (Object.keys(e).length) return toast.error("Please fix the highlighted fields.");
     setBusy(true);
-    try { setMe(await api.updateMe({ [editing]: draft[editing] })); toast.ok("Profile updated"); close(); }
+    try {
+      const was = me.status;
+      const next = await api.updateMe({ [editing]: draft[editing] });
+      setMe(next);
+      if (was === "approved" && next.status !== "approved") toast.info("Details saved. Your ID changed, so our team will review it again before you can receive requests.");
+      else toast.ok("Profile updated");
+      close();
+    }
     catch (err) { toast.error((err as Error).message); } finally { setBusy(false); }
   };
   const set = <K extends Key>(k: K) => (v: Draft[K]) => setDraft((x) => (x ? { ...x, [k]: v } : x));
@@ -64,8 +71,8 @@ export default function Profile() {
         <SectionHead title="Bank / payment details" />
         <Body small muted>Optional for now. Needed later when payouts are introduced. Never share your PIN or OTP with anyone.</Body>
         <TextField label="Account holder name" optional value={b.holder} onChange={(v) => setBank({ ...b, holder: v })} />
-        <TextField label="UPI ID" optional value={b.upi} onChange={(v) => setBank({ ...b, upi: v })} placeholder="name@bank" />
-        <Button title="Save payment details" disabled={!bank} onPress={async () => { try { setMe(await api.updateMe({ bank: bank! })); setBank(null); toast.ok("Payment details saved"); } catch (e) { toast.error((e as Error).message); } }} />
+        <TextField label="UPI ID" optional value={b.upi} onChange={(v) => setBank({ ...b, upi: v })} placeholder="name@bank" error={isUpi(b.upi) ? undefined : "Enter a valid UPI ID like name@bank"} />
+        <Button title="Save payment details" disabled={!bank} onPress={async () => { if (!isUpi(bank!.upi)) return toast.error("Enter a valid UPI ID like name@bank, or leave it empty."); try { setMe(await api.updateMe({ bank: { ...bank!, upi: bank!.upi.trim() } })); setBank(null); toast.ok("Payment details saved"); } catch (e) { toast.error((e as Error).message); } }} />
       </Card>
 
       <FullSheet visible={!!editing && !!draft} title="Edit details" onClose={close} footer={<Button title="Save changes" variant="cta" loading={busy} onPress={save} />}>

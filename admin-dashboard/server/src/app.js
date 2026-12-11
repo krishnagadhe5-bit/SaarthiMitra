@@ -31,8 +31,33 @@ export function createApp() {
   app.disable('x-powered-by');
   if (process.env.SM_TRUST_PROXY) app.set('trust proxy', process.env.SM_TRUST_PROXY);
 
+  // Behind a proxy without SM_TRUST_PROXY every visitor looks like one address (the proxy's), which
+  // makes audit/sign-in addresses useless and shares the per-address attempt limits between everyone.
+  // A forwarded-for header on a request is proof a proxy is there, so warn once.
+  let warnedProxy = false;
+  if (process.env.NODE_ENV === 'production' && !process.env.SM_TRUST_PROXY) {
+    console.warn('[warning] SM_TRUST_PROXY is not set. If this server runs behind a proxy (Render, Railway), set SM_TRUST_PROXY=1 or every visitor will share one IP address.');
+  }
+  app.use((req, _res, next) => {
+    if (!warnedProxy && !process.env.SM_TRUST_PROXY && req.headers['x-forwarded-for']) {
+      warnedProxy = true;
+      console.warn('[warning] Requests arrive through a proxy (X-Forwarded-For present) but SM_TRUST_PROXY is not set: all visitors share one IP address. Set SM_TRUST_PROXY=1.');
+    }
+    next();
+  });
+
+  // CSP: scripts only from this site; inline styles are needed by React/Leaflet; map tiles come from OpenStreetMap;
+  // uploaded documents may redirect to the Supabase Storage host.
+  const supabaseHost = (() => { try { return process.env.SUPABASE_URL ? new URL(process.env.SUPABASE_URL).origin : ''; } catch { return ''; } })();
+  const csp = [
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org ${supabaseHost}`.trim(),
+    "font-src 'self' data:", "connect-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
+  ].join('; ');
   app.use((_req, res, next) => {
     res.set({
+      'Content-Security-Policy': csp,
+      ...(process.env.NODE_ENV === 'production' ? { 'Strict-Transport-Security': 'max-age=15552000; includeSubDomains' } : {}),
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'same-origin',

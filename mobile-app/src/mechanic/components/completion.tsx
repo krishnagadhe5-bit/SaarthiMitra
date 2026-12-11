@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { ActivityIndicator, Alert, Modal, Pressable, SectionList, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, SectionList, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
+import { showMessage } from "../lib/media";
 import { File, Paths } from "expo-file-system";
 import * as api from "../lib/api";
 import { useToast } from "../context/Toast";
@@ -208,7 +209,7 @@ export function FinishSheet({ job, visible, onClose, onDone }: { job: RequestVie
       <TextField label="Parts used" optional value={partsUsed} onChange={setPartsUsed} maxLength={300} placeholder="e.g. Radiator hose x1, coolant 10 L" />
       <ChargesEditor lines={lines} onLines={setLines} labour={labour} onLabour={setLabour} errors={err} />
       <SelectField label="Completion time" value={when} onChange={setWhen} options={WHEN} />
-      <Notice tone="blue">After you submit, the driver is asked to pay and rate you. Payment is tracked separately from the repair.</Notice>
+      <Notice tone="blue">After you submit, the driver is asked to pay you directly and to confirm and rate the service. SaarthiMitra staff record the payment, so it is tracked separately from the repair.</Notice>
     </FullSheet>
   );
 }
@@ -283,7 +284,7 @@ export function ReceiptSheet({ receipt, visible, onClose }: { receipt: Receipt |
   const r = receipt;
 
   // A native alert, because toasts are drawn behind this sheet and a failure would look like nothing happened.
-  const fail = (title: string, e: unknown) => Alert.alert(title, (e as Error).message || "Please try again.");
+  const fail = (title: string, e: unknown) => showMessage(title, (e as Error).message || "Please try again.");
   // Writes the PDF into the app's own cache under a readable name. The print module's temporary file can't be shared directly in Expo Go.
   const makePdf = async () => {
     const { base64 } = await Print.printToFileAsync({ html: receiptHtml(r), width: 595, height: 842, base64: true });
@@ -297,7 +298,7 @@ export function ReceiptSheet({ receipt, visible, onClose }: { receipt: Receipt |
   const share = async () => {
     setBusy("share");
     try {
-      if (!(await Sharing.isAvailableAsync())) throw new Error("Sharing is not available on this phone.");
+      if (Platform.OS === "web" || !(await Sharing.isAvailableAsync())) throw new Error("Sharing the PDF is not available here. Open the app on your phone to share it, or use Print / Save.");
       await Sharing.shareAsync(await makePdf(), { mimeType: "application/pdf", dialogTitle: `Send receipt to ${r.customer.name} (${r.customer.phone})`, UTI: "com.adobe.pdf" });
     } catch (e) { fail("Could not share the receipt", e); } finally { setBusy(""); }
   };

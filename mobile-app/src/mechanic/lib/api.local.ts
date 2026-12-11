@@ -13,17 +13,27 @@
  *  - a mechanic can read/update only jobs assigned to them
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as SecureStore from "expo-secure-store";
+import * as ExpoSecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 import { DEFAULT_CENTER, DEMO_MODE, SESSION_DAYS } from "../config";
 import type {
   ChargeLine, JobStatus, LatLng, Mechanic, MechanicView, Notice, NoticeKind, RequestView, ServiceRequest, Shop, ShopView, VerificationStatus,
 } from "../types";
 import { haversineKm } from "./geo";
-import { validateAll } from "./validation";
+import { isUpi, validateAll } from "./validation";
 
 const K = { mechanics: "sm_mechanics", session: "sm_session", requests: "sm_requests", notices: "sm_notices", invoiceSeq: "sm_invoice_seq" };
 
+// The session lives in the phone's secure store. Browsers have none (expo-secure-store has no web
+// implementation), so on the web the session is kept in AsyncStorage (local storage) instead.
+const SecureStore = {
+  getItemAsync: (k: string) => (Platform.OS === "web" ? AsyncStorage.getItem(k) : ExpoSecureStore.getItemAsync(k)),
+  setItemAsync: (k: string, v: string) => (Platform.OS === "web" ? AsyncStorage.setItem(k, v) : ExpoSecureStore.setItemAsync(k, v)),
+  deleteItemAsync: (k: string) => (Platform.OS === "web" ? AsyncStorage.removeItem(k) : ExpoSecureStore.deleteItemAsync(k)),
+};
+
 // Loaded on first use: only local mode needs it, and the server build must not fail if the phone lacks it.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const crypto = (): typeof import("expo-crypto") => require("expo-crypto");
 const delay = (ms = 200) => new Promise<void>((r) => setTimeout(r, ms));
 const uid = (p: string) => p + "-" + crypto().randomUUID().slice(0, 8);
@@ -178,7 +188,10 @@ export async function updateMe(patch: Patch, completedStep?: number): Promise<Me
     if (patch.skills) m.skills = patch.skills;
     if (patch.availability) m.availability = patch.availability;
     if (patch.documents) m.documents = patch.documents;
-    if (patch.bank) m.bank = patch.bank;
+    if (patch.bank) {
+      if (!isUpi(patch.bank.upi)) throw new Error("Enter a valid UPI ID like name@bank, or leave it empty.");
+      m.bank = patch.bank;
+    }
     if (patch.settings) m.settings = patch.settings;
     if (completedStep && m.status === "profile_incomplete") m.progress = Math.max(m.progress, completedStep);
     if (m.status !== "approved") m.availability.available = false; // unapproved can never be Available

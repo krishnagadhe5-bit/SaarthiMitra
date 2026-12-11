@@ -27,6 +27,7 @@ export function setAlertLanguage(l: Lang) {
  * Web fallback (QA BUG-2): react-native-web's Alert.alert does nothing, so messages and confirmations were silent
  * in a browser. One button or none: window.alert, then that button's handler. Two or more: window.confirm;
  * OK runs the last non-cancel button, Cancel runs the cancel button (or onDismiss when there is none).
+ * Three or more buttons: the browser only has OK/Cancel, so each non-cancel choice is offered in turn.
  */
 function webAlert(title: string, message: string | undefined, buttons: AlertButton[] | undefined, options: AlertOptions | undefined) {
   const text = message ? `${title}\n\n${message}` : title;
@@ -38,6 +39,21 @@ function webAlert(title: string, message: string | undefined, buttons: AlertButt
   }
   const cancel = list.find((b) => b.style === 'cancel');
   const primary = [...list].reverse().find((b) => b.style !== 'cancel');
+  const choices = list.filter((b) => b.style !== 'cancel');
+  if (choices.length > 1) {
+    for (const b of choices) {
+      if (window.confirm(`${text}
+
+OK: ${b.text ?? 'Continue'}
+Cancel: see other options`)) {
+        b.onPress?.();
+        return;
+      }
+    }
+    if (cancel?.onPress) cancel.onPress();
+    else options?.onDismiss?.();
+    return;
+  }
   if (window.confirm(text)) primary?.onPress?.();
   else if (cancel?.onPress) cancel.onPress();
   else options?.onDismiss?.();

@@ -35,4 +35,15 @@ export function timeAgo(iso: string): string {
 export const formatDateTime = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-export const rupees = (n: number) => "₹" + n.toLocaleString("en-IN");
+/** The breakdown address, or the coordinates, or a plain note: never blank and never another place. */
+export const placeLabel = (l?: { lat?: number | null; lng?: number | null; address?: string | null } | null) => {
+  const a = l?.address?.trim();
+  if (a) return a;
+  if (typeof l?.lat === "number" && typeof l?.lng === "number") return `Address not available (pin at ${l.lat.toFixed(4)}, ${l.lng.toFixed(4)}). Use Navigate.`;
+  return "Address not available";
+};
+/** "MH12AB1234 · Tata 407", or just the part that exists, or a note when neither does. */
+export const truckLabel = (t?: { registration?: string; model?: string } | null) => [t?.registration, t?.model].map((x) => x?.trim()).filter(Boolean).join(" · ") || "Truck details not given";
+
+/** Money for display: rupees with two decimals, e.g. ₹2,001.10. Use this everywhere an amount is shown. */
+export const rupees = (n: number) => "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

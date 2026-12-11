@@ -54,7 +54,7 @@ One Node web service runs everything: the API, the mobile app API and the built 
 | `NODE_VERSION` | `24` | the version this is tested on |
 | `NODE_ENV` | `production` | secure cookies; no reset links in logs |
 | `HOST` | `0.0.0.0` | listen on the host's network interface |
-| `SM_TRUST_PROXY` | `1` | the host's HTTPS proxy is in front |
+| `SM_TRUST_PROXY` | `1` | **required on Render**: the host's HTTPS proxy is in front. Unset, every visitor shows one IP address, audit and sign-in history are useless and attempt limits are shared by all users (the server logs a warning and Settings shows one) |
 | `DATABASE_URL` | your PostgreSQL address | where all records are stored |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | from your Supabase project | where uploaded photos and documents are stored |
 | `FIREBASE_SERVICE_ACCOUNT` | the Firebase service-account key (JSON content or its base64 form) | optional: turns on push notifications to the driver and mechanic apps |
@@ -62,6 +62,12 @@ One Node web service runs everything: the API, the mobile app API and the built 
 | `SM_ADMIN_EMAIL`, `SM_ADMIN_PASSWORD`, `SM_ADMIN_NAME` | your first login | creates that Super Admin on startup if it does not exist; an existing account is never changed |
 
 Every setting is listed with an explanation in `server/.env.example`. Locally, copy it to `server/.env`; `npm run dev` and `npm start` read that file. The startup log says where records and files are kept and whether push and analytics are on. Setup steps for Firebase and the free-plan limits are in `FREE_API_INTEGRATION_REPORT.md` at the top of the repository.
+
+**Safe by default (no SMS or email provider is connected):**
+- Login codes are never returned to the requester. The mechanic app's phone login reports "SMS is unavailable", and the old driver phone login is off. Drivers log in by email (`BREVO_API_KEY` + `MAIL_FROM`). For local testing only, `SM_DEV_RETURN_OTP=on` and `SM_DRIVER_PHONE_LOGIN=on` bring the codes back; they are ignored or must stay unset in production (`SM_DEV_RETURN_OTP` is ignored when `NODE_ENV=production`).
+- Staff "Forgot password" sends nothing until an email provider exists. Reset a lost password on the server with `npm run create-admin -- --reset-password --email you@company.com` (prints a temporary password, unlocks the account, signs it out everywhere, and is recorded in the audit log). Keep at least two Super Admins.
+- "Record payment" stays disabled until a Super Admin sets Settings > Platform commission. There is deliberately no default rate.
+- The server sends `Content-Security-Policy` (scripts from this site only; map tiles from OpenStreetMap) and, in production, `Strict-Transport-Security`.
 
 `PORT` is set by the host. With `DATABASE_URL` and the two Supabase values set, nothing is kept on the host itself, so restarts and redeploys lose no data and no disk is needed.
 

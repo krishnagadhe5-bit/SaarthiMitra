@@ -166,7 +166,7 @@ export async function run(assert: AssertLike, step: Step): Promise<void> {
       assert.equal(activeTruckRouting(), null);
       let called = false;
       await withFetch(async () => { called = true; return reply(200); }, async () => {
-        await failsWith(assert, () => hereProvider.calculate(req()), (e) => e instanceof RoutingError && e.code === 'NOT_CONFIGURED' && /EXPO_PUBLIC_HERE_API_KEY/.test(e.message), 'not configured');
+        await failsWith(assert, () => hereProvider.calculate(req()), (e) => e instanceof RoutingError && e.code === 'NOT_CONFIGURED' && !/EXPO_PUBLIC/.test(e.message), 'not configured, no developer text');
       });
       assert.ok(!called, 'no request is made without configuration');
     });
@@ -266,7 +266,7 @@ export async function run(assert: AssertLike, step: Step): Promise<void> {
     await withEnv({ EXPO_PUBLIC_GOOGLE_PLACES_API_KEY: undefined, EXPO_PUBLIC_PLACES_PROXY_URL: undefined }, async () => {
       let called = false;
       await withFetch(async () => { called = true; return reply(200); }, async () => {
-        await failsWith(assert, () => searchFood({ center: KOLHAPUR, radiusKm: 10, category: 'ALL', query: '' }), (e) => (e as { code?: string }).code === 'PLACES_NOT_CONFIGURED' && /EXPO_PUBLIC_GOOGLE_PLACES_API_KEY/.test((e as Error).message), 'not configured');
+        await failsWith(assert, () => searchFood({ center: KOLHAPUR, radiusKm: 10, category: 'ALL', query: '' }), (e) => (e as { code?: string }).code === 'PLACES_NOT_CONFIGURED' && !/EXPO_PUBLIC/.test((e as Error).message), 'not configured, no developer text');
       });
       assert.ok(!called);
     });
@@ -395,7 +395,7 @@ export async function run(assert: AssertLike, step: Step): Promise<void> {
     });
     await withEnv({ EXPO_PUBLIC_LIVE_SHARE_API_URL: undefined }, async () => {
       assert.equal(httpLiveShareProvider.isConfigured(), false);
-      await failsWith(assert, () => httpLiveShareProvider.start({ journeyId: 'j', expiresInMinutes: 1 }), (e) => (e as LiveShareError).code === 'NOT_CONFIGURED' && /EXPO_PUBLIC_LIVE_SHARE_API_URL/.test((e as Error).message), 'no url');
+      await failsWith(assert, () => httpLiveShareProvider.start({ journeyId: 'j', expiresInMinutes: 1 }), (e) => (e as LiveShareError).code === 'NOT_CONFIGURED' && !/EXPO_PUBLIC/.test((e as Error).message), 'no url, no developer text');
     });
   });
 }

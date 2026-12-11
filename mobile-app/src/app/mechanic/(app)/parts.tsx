@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import * as api from "../../../mechanic/lib/api";
@@ -7,6 +7,7 @@ import { Button, ErrorState, Screen } from "../../../mechanic/components/ui";
 import { DirectoryIntro, FromJobNote, PartSearch, QuickParts, ResultsHeader, ShopCard, ShopsEmpty, ShopsSkeleton } from "../../../mechanic/components/parts";
 import { callNumber, openDirections, openWhatsApp } from "../../../mechanic/lib/media";
 import { space } from "../../../mechanic/theme";
+import { LOCAL_MODE } from "../../../mechanic/config";
 
 const QUICK = ["clutch plate", "battery", "brake drum", "radiator", "fuel pump", "leaf spring", "alternator"];
 
@@ -17,18 +18,33 @@ export default function SpareParts() {
   const [shops, setShops] = useState<ShopView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // a part passed from a job (job screen -> "Find shops")
-  useEffect(() => { if (initial !== undefined) { setQ(initial); setTerm(initial); } }, [initial]);
+  const [tick, setTick] = useState(0);
 
-  const load = useCallback(async () => {
-    setShops(null); setError(null);
-    try { setShops(await api.searchShops(term)); } catch (e) { setError((e as Error).message); }
-  }, [term]);
-  useEffect(() => { load(); }, [load]);
+  // a part passed from a job (job screen -> "Find shops"): adopt it when the route parameter changes
+  const [seen, setSeen] = useState(initial);
+  if (initial !== seen) { setSeen(initial); if (initial !== undefined) { setQ(initial); setTerm(initial); setShops(null); setError(null); } }
 
-  const search = (v: string) => { setTerm(v); setQ(v); };
+  useEffect(() => {
+    if (!LOCAL_MODE) return;
+    let live = true;
+    api.searchShops(term).then((s) => { if (live) setShops(s); }, (e) => { if (live) setError((e as Error).message); });
+    return () => { live = false; };
+  }, [term, tick]);
+  const load = () => { setShops(null); setError(null); setTick((t) => t + 1); };
+
+  const search = (v: string) => { setShops(null); setError(null); setTerm(v); setQ(v); };
   const fromJob = !!initial && term === initial;
 
+  // Connected to the server there is no shop directory yet: say so instead of offering a search that cannot find anything.
+  if (!LOCAL_MODE) {
+    return (
+      <Screen>
+        <ShopsEmpty title="Spare parts search is not available yet">
+          SaarthiMitra does not have a directory of spare-part shops yet, so nothing can be searched here. For now, note the part you need on your job and call a shop you know to check stock.
+        </ShopsEmpty>
+      </Screen>
+    );
+  }
   return (
     <Screen>
       <DirectoryIntro />

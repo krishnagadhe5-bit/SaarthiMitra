@@ -23,7 +23,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<MechanicView | null>(null);
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => { setMe(await api.getMe()); }, []);
-  useEffect(() => { refresh().finally(() => setLoading(false)); }, [refresh]);
+  useEffect(() => {
+    let live = true;
+    api.getMe().then((m) => { if (live) setMe(m); }, () => undefined).finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, []);
 
   // Keep this phone registered for the signed-in mechanic's notifications. Android's permission dialog is
   // shown only to approved mechanics (they are the ones who receive requests); others register silently

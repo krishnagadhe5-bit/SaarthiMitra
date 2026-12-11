@@ -87,7 +87,16 @@ export function openDirections(to: GeoPoint, label?: string) {
 }
 
 export function openSettings() {
-  Linking.openSettings().catch(() => {});
+  // react-native-web has no Linking.openSettings (calling it throws), and a browser cannot open its own site settings.
+  if (typeof Linking.openSettings !== 'function') {
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') window.alert("Open your browser's site settings and allow location for this site.");
+    return;
+  }
+  try {
+    Linking.openSettings().catch(() => {});
+  } catch {
+    /* settings cannot be opened here */
+  }
 }
 
 export const mapsLink = (p: GeoPoint) => `https://maps.google.com/?q=${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;

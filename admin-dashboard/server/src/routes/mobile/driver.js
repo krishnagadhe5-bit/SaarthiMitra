@@ -49,9 +49,9 @@ router.get('/auth/config', (_req, res) => {
 const findUser = async (db, phone) => await db.prepare('SELECT * FROM users WHERE phone = ? AND is_demo = 0').get(storedPhone(phone));
 const ALREADY = () => new AppError(409, 'This mobile number is already registered. Please log in.', 'ALREADY_REGISTERED');
 
-// The older phone login shows its code on screen, so it proves nothing. Once email codes work, set
-// SM_DRIVER_PHONE_LOGIN=off: otherwise it remains a way in that skips email verification.
-const phoneLogin = (_req, _res, next) => (process.env.SM_DRIVER_PHONE_LOGIN === 'off'
+// The older phone login has no way to deliver its code (no SMS provider), so it proves nothing.
+// It is OFF unless SM_DRIVER_PHONE_LOGIN=on (dev/testing only).
+const phoneLogin = (_req, _res, next) => (process.env.SM_DRIVER_PHONE_LOGIN !== 'on'
   ? next(new AppError(403, 'Please update the app and log in with your email address.', 'PHONE_LOGIN_DISABLED'))
   : next());
 
@@ -687,7 +687,7 @@ async function createRequest(req, res, { type, category, categoryId, priority, d
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)`)
       .run(id, u.id, categoryId, truck ? 'Truck' : null, truck?.registrationNumber ?? null,
         truck ? [truck.manufacturer, truck.model].filter(Boolean).join(' ') || null : null, description,
-        loc.address, loc.city ?? u.city ?? null, loc.lat, loc.lng, priority, now, now);
+        loc.address ?? `Location shared (${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)})`, loc.city ?? null, loc.lat, loc.lng, priority, now, now);
     await db.prepare('INSERT INTO request_app (request_id, user_id, client_request_id, type, category, tyre, truck, location) VALUES (?,?,?,?,?,?,?,?)')
       .run(id, u.id, clientRequestId, type, category, tyre ? JSON.stringify(tyre) : null,
         truck ? JSON.stringify({ id: truck.id, registrationNumber: truck.registrationNumber, model: truck.model, manufacturer: truck.manufacturer, truckType: truck.truckType }) : null,

@@ -139,9 +139,7 @@ export function RequestDetailScreen({ route, navigation }: MainScreen<'RequestDe
               <KeyValue label="Estimated arrival" value={assignment.etaMinutes != null ? `${assignment.etaMinutes} min (from mechanic)` : 'Not shared yet'} />
               <KeyValue label="Mechanic location" value={assignment.sharedLocation ? `Shared ${timeAgo(assignment.sharedLocation.at)}` : 'Not shared'} />
               <ContactActions phone={provider.phone} location={assignment.sharedLocation} label={provider.name} />
-              {!r.isTerminal || r.status === 'SERVICE_COMPLETED' ? (
-                <Button small title="Messages" icon="message-text" variant="ghost" onPress={() => navigation.navigate('Chat', { id: r.id, publicId: r.publicId })} style={{ marginTop: spacing.sm }} />
-              ) : null}
+              <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: spacing.sm }}>In-app messages are not available yet. Please call the mechanic.</Text>
             </View>
           } />
         </>
@@ -150,8 +148,8 @@ export function RequestDetailScreen({ route, navigation }: MainScreen<'RequestDe
       {/* Tyre shop responses */}
       {r.type === 'TYRE' ? (
         <>
-          <SectionHeader title={selectedShop ? 'Selected tyre shop' : `Shop responses (${r.shopResponses.filter((s) => s.status !== 'PENDING').length}/${r.shopResponses.length})`} />
-          {r.status === 'SHOPS_NOTIFIED' ? <Notice tone="warning" text="Nearby shops have been notified. Their stock and price will appear here when they reply." /> : null}
+          {r.shopResponses.length ? <SectionHeader title={selectedShop ? 'Selected tyre shop' : `Shop responses (${r.shopResponses.filter((s) => s.status !== 'PENDING').length}/${r.shopResponses.length})`} /> : null}
+          {r.shopResponses.length && r.status === 'SHOPS_NOTIFIED' ? <Notice tone="warning" text="Nearby shops have been notified. Their stock and price will appear here when they reply." /> : null}
           {(selectedShop ? [selectedShop] : r.shopResponses).map((s) => (
             <Card key={s.id} tone={toneOf(s.status)}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>

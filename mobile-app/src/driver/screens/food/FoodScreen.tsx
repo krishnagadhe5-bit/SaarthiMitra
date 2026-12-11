@@ -124,7 +124,7 @@ export function FoodScreen({ navigation }: MainScreen<'Food'>) {
       {error ? (
         error.notConfigured ? (
           <>
-            <Notice tone="warning" icon="key-alert-outline" title="Google Places is not configured" text={error.message} />
+            <Notice tone="warning" icon="key-alert-outline" title="Nearby food search is not available" text={error.message} />
             <Button title="Show OpenStreetMap places instead" icon="map-outline" variant="secondary" onPress={() => setSource('OSM')} />
           </>
         ) : <ErrorState text={error.message} onRetry={load} />

@@ -23,13 +23,23 @@ export interface ServiceStatus {
 
 const trimSlash = (s: string): string => s.replace(/\/$/, '');
 
+/** Drivers see only the friendly text. The setting that is missing is for developers and goes to the console in development builds. */
+const hinted = new Set<string>();
+const notConfigured = (message: string, devHint: string): string => {
+  if (__DEV__ && !hinted.has(devHint)) {
+    hinted.add(devHint);
+    console.warn(`[config] ${devHint}`);
+  }
+  return message;
+};
+
 // ---- Google Places API (New): Food Nearby ----
 export const placesBaseUrl = (): string => trimSlash(process.env.EXPO_PUBLIC_PLACES_PROXY_URL || 'https://places.googleapis.com/v1');
 /** Key sent with Places requests. Empty when a proxy is used (the proxy adds its own key). */
 export const placesApiKey = (): string => (process.env.EXPO_PUBLIC_PLACES_PROXY_URL ? '' : process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY ?? '');
 export const placesStatus = (): ServiceStatus => ({
   configured: !!(process.env.EXPO_PUBLIC_PLACES_PROXY_URL || process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY),
-  missing: 'Google Places is not configured. Set EXPO_PUBLIC_GOOGLE_PLACES_API_KEY (a Google Maps Platform key restricted to this app and to Places API (New)) or EXPO_PUBLIC_PLACES_PROXY_URL, then restart the app.',
+  get missing() { return notConfigured('Nearby food search is not available right now. You can use the OpenStreetMap places instead.', 'Google Places is not configured. Set EXPO_PUBLIC_GOOGLE_PLACES_API_KEY (a Google Maps Platform key restricted to this app and to Places API (New)) or EXPO_PUBLIC_PLACES_PROXY_URL, then restart the app.'); },
 });
 
 // ---- HERE Routing API v8: truck-specific routing ----
@@ -37,14 +47,14 @@ export const hereRoutingBaseUrl = (): string => trimSlash(process.env.EXPO_PUBLI
 export const hereApiKey = (): string => (process.env.EXPO_PUBLIC_ROUTING_PROXY_URL ? '' : process.env.EXPO_PUBLIC_HERE_API_KEY ?? '');
 export const hereStatus = (): ServiceStatus => ({
   configured: !!(process.env.EXPO_PUBLIC_ROUTING_PROXY_URL || process.env.EXPO_PUBLIC_HERE_API_KEY),
-  missing: 'Truck routing is not configured. Set EXPO_PUBLIC_HERE_API_KEY (a HERE API key restricted to this app) or EXPO_PUBLIC_ROUTING_PROXY_URL, then restart the app.',
+  get missing() { return notConfigured('Truck route planning is not available right now.', 'Truck routing is not configured. Set EXPO_PUBLIC_HERE_API_KEY (a HERE API key restricted to this app) or EXPO_PUBLIC_ROUTING_PROXY_URL, then restart the app.'); },
 });
 
 // ---- Live location sharing service (temporary links) ----
 export const liveShareBaseUrl = (): string => trimSlash(process.env.EXPO_PUBLIC_LIVE_SHARE_API_URL ?? '');
 export const liveShareStatus = (): ServiceStatus => ({
   configured: !!process.env.EXPO_PUBLIC_LIVE_SHARE_API_URL,
-  missing: 'Live location sharing is not configured. It needs a live-share service: set EXPO_PUBLIC_LIVE_SHARE_API_URL to its address.',
+  get missing() { return notConfigured('Live location sharing is not available right now.', 'Live location sharing is not configured. Set EXPO_PUBLIC_LIVE_SHARE_API_URL to the live-share service address.'); },
 });
 
 // ---- Toll plazas on the journey route ----
@@ -67,12 +77,12 @@ export const tollDataStatus = (): ServiceStatus => {
   const source = tollSource();
   if (source === 'here') {
     const here = hereStatus();
-    return here.configured ? { configured: true, missing: '' } : { configured: false, missing: `Toll data is set to HERE, but HERE truck routing is not configured. ${here.missing}` };
+    return here.configured ? { configured: true, missing: '' } : { configured: false, missing: 'Toll information is not available right now.' };
   }
   if (source === 'proxy') {
     return process.env.EXPO_PUBLIC_TOLL_PROXY_URL
       ? { configured: true, missing: '' }
-      : { configured: false, missing: 'Toll data is set to "proxy", but EXPO_PUBLIC_TOLL_PROXY_URL is empty. Set it to the address of your toll-data service, then restart the app.' };
+      : { configured: false, missing: notConfigured('Toll information is not available right now.', 'Toll data is set to "proxy", but EXPO_PUBLIC_TOLL_PROXY_URL is empty. Set it to the address of your toll-data service, then restart the app.') };
   }
-  return { configured: false, missing: 'No toll-data source is configured. Set EXPO_PUBLIC_TOLL_DATA_PROVIDER to "here" (with HERE routing configured) or "proxy" (with EXPO_PUBLIC_TOLL_PROXY_URL), then restart the app.' };
+  return { configured: false, missing: notConfigured('Toll information is not available right now.', 'No toll-data source is configured. Set EXPO_PUBLIC_TOLL_DATA_PROVIDER to "here" (with HERE routing configured) or "proxy" (with EXPO_PUBLIC_TOLL_PROXY_URL), then restart the app.') };
 };
