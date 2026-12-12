@@ -5,6 +5,7 @@ import { getDb, tx, nowIso, afterCommit } from '../db/index.js';
 import { ACTIVE_STATUSES } from './constants.js';
 import { removeStoredFiles } from './storage.js';
 import { AppError } from './mobile.js';
+import { unusedPaths } from './mechanicMedia.js';
 
 export const DELETE_PURPOSE = 'DELETE_ACCOUNT';
 const VERIFIED_WINDOW_MS = 10 * 60000; // the OTP check stays valid this long
@@ -47,6 +48,12 @@ export async function deleteDriverAccount(userId, phone) {
     if (blocker) throw new AppError(409, blocker.message, blocker.code);
 
     filePaths = (await db.prepare("SELECT file_path FROM app_files WHERE actor_type = 'driver' AND actor_id = ?").all(userId)).map((f) => f.file_path);
+    // Breakdown photos the driver attached to their requests (they show the truck, plate and place). The mechanic's
+    // completion photos are the mechanic's own work record and stay.
+    const photoRows = await db.prepare(`SELECT m.id, m.file_path FROM request_media m JOIN requests r ON r.id = m.request_id
+      WHERE r.user_id = ? AND m.kind = 'request'`).all(userId);
+    for (const p of photoRows) await db.prepare('DELETE FROM request_media WHERE id = ?').run(p.id);
+    filePaths.push(...await unusedPaths(db, photoRows.map((p) => p.file_path)));
     const now = nowIso();
 
     // Personal data: removed.

@@ -145,6 +145,17 @@ const ADDED_COLUMNS = [
   ['app_otps', 'window_started_at', 'TEXT'],
   ['app_otps', 'sends_in_window', 'INTEGER NOT NULL DEFAULT 0'],
   ['app_otps', 'fails_in_window', 'INTEGER NOT NULL DEFAULT 0'],
+  ['transactions', 'expected_paise', 'INTEGER'], // what the mechanic's completion report charged, when the payment was recorded
+  ['transactions', 'mismatch_reason', 'TEXT'], // why the recorded amount differs from expected_paise
+];
+
+// Unique indexes added after tables shipped. Each is created on its own and skipped (with a warning) when
+// existing rows already break it, so an old database can never stop the server from starting.
+const ADDED_INDEXES = [
+  // A request can have only one successful payment, even when two staff members submit at the same moment.
+  ['uq_tx_one_success_per_request', "CREATE UNIQUE INDEX IF NOT EXISTS uq_tx_one_success_per_request ON transactions(request_id) WHERE status = 'success'"],
+  // Receipt numbers are unique across jobs.
+  ['uq_request_app_invoice_number', 'CREATE UNIQUE INDEX IF NOT EXISTS uq_request_app_invoice_number ON request_app(invoice_number) WHERE invoice_number IS NOT NULL'],
 ];
 
 /** Opens the database, creates missing tables and the built-in service categories. Safe to call again. */
@@ -155,6 +166,9 @@ export async function initDb() {
   const schema = readFileSync(resolve(here, 'schema.sql'), 'utf8');
   await handle.exec(schema);
   await handle.exec(ADDED_COLUMNS.map(([table, column, type]) => `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type};`).join(' '));
+  for (const [name, sql] of ADDED_INDEXES) {
+    try { await handle.exec(sql); } catch (err) { console.error(`[db] could not create index ${name} (existing rows break it): ${err.message}`); }
+  }
   // Hosted PostgreSQL services such as Supabase expose the public schema through their own web API.
   // Row level security with no policies closes that door; this server connects as the tables' owner
   // and is not affected.

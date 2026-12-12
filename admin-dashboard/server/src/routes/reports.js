@@ -3,7 +3,7 @@ import { getDb, tx } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import { str, oneOf, HttpError } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
-import { dateRange, eachDay, median, percentile } from '../lib/range.js';
+import { dateRange, eachDay, istDay, median, percentile } from '../lib/range.js';
 import { getNumberSetting } from '../lib/settings.js';
 import { toCsv, sendCsv } from '../lib/csv.js';
 
@@ -27,7 +27,7 @@ function scope(req) {
 }
 
 async function loadRequests(db, s) {
-  return await db.prepare(`SELECT r.id, r.status, r.priority, r.created_at, r.completed_at, r.cancelled_at, r.city, r.category_id, c.name AS category,
+  return await db.prepare(`SELECT r.id, r.status, r.priority, r.created_at, r.completed_at, r.cancelled_at, r.cancelled_by, r.cancel_reason, r.city, r.category_id, c.name AS category,
       r.mechanic_id, rv.rating, rv.flagged
     FROM requests r JOIN service_categories c ON c.id = r.category_id LEFT JOIN reviews rv ON rv.request_id = r.id
     WHERE ${s.where}`).all(...s.params);
@@ -58,7 +58,7 @@ async function buildOverview(db, s) {
     })).sort((a, b) => b.requests - a.requests);
   };
   for (const r of rows) {
-    const d = days.get(r.created_at.slice(0, 10));
+    const d = days.get(istDay(r.created_at));
     if (d) { d.requests++; if (r.status === 'completed') d.completed++; if (r.status === 'cancelled') d.cancelled++; }
     const local = new Date(Date.parse(r.created_at) + IST_OFFSET_MIN * MIN);
     hours[local.getUTCHours()].requests++;
@@ -133,8 +133,10 @@ async function buildPerformance(db, s, showNames) {
   const byMech = new Map();
   for (const r of timed) {
     if (!r.mechanic_id) continue;
-    const g = byMech.get(r.mechanic_id) ?? { id: r.mechanic_id, jobs: 0, completed: 0, cancelled: 0, arrivals: [], ratings: [] };
-    g.jobs++; if (r.status === 'completed') g.completed++; if (r.status === 'cancelled') g.cancelled++;
+    const g = byMech.get(r.mechanic_id) ?? { id: r.mechanic_id, jobs: 0, completed: 0, cancelled: 0, driver_cancelled: 0, arrivals: [], ratings: [] };
+    // A driver who cancels before the mechanic arrived (and not because the mechanic never showed up) is not the mechanic's miss.
+    const driverEarly = r.status === 'cancelled' && r.cancelled_by === 'customer' && r.cancel_reason !== 'mechanic_no_show' && !firstAt.get(r.id)?.arrived;
+    g.jobs++; if (r.status === 'completed') g.completed++; if (driverEarly) g.driver_cancelled++; else if (r.status === 'cancelled') g.cancelled++;
     if (r.arrival != null) g.arrivals.push(r.arrival);
     if (r.rating != null && !r.flagged) g.ratings.push(r.rating);
     byMech.set(r.mechanic_id, g);
@@ -144,7 +146,7 @@ async function buildPerformance(db, s, showNames) {
     : new Map();
   const mechanics = [...byMech.values()].map((g) => ({
     id: g.id, name: showNames ? names.get(g.id)?.name ?? `#${g.id}` : `Mechanic #${g.id}`, city: names.get(g.id)?.city ?? null,
-    jobs: g.jobs, completed: g.completed, completion_rate: pct(g.completed, g.completed + g.cancelled),
+    jobs: g.jobs, completed: g.completed, driver_cancelled: g.driver_cancelled, completion_rate: pct(g.completed, g.completed + g.cancelled),
     median_arrival: round1(median(g.arrivals)), avg_rating: g.ratings.length ? round1(g.ratings.reduce((a, b) => a + b, 0) / g.ratings.length) : null,
     ratings: g.ratings.length,
   })).sort((a, b) => b.jobs - a.jobs);

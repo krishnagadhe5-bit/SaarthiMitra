@@ -14,7 +14,13 @@ export const EXPIRED_REASON = 'No mechanic accepted in time';
 // The driver may cancel with reason 'mechanic_no_show' when the assigned mechanic has not arrived this long after accepting.
 export const NO_SHOW_MINUTES = 45;
 
+// The driver's and the mechanic's phone numbers are shown to each other only while a request is active and this many hours after it ends.
+export const PHONE_RETENTION_HOURS = 24;
+
 // Where files received from staff and from the apps are stored.
 export const UPLOAD_DIR = process.env.SM_UPLOAD_DIR
   ? resolve(process.env.SM_UPLOAD_DIR)
   : resolve(dirname(fileURLToPath(import.meta.url)), '../../uploads');
+
+// A completed job with no payment recorded for this many days is flagged to finance staff (payable requests, dashboard).
+export const UNRECORDED_ALERT_DAYS = 3;

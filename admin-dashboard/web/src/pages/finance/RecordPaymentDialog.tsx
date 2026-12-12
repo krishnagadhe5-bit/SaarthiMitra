@@ -8,7 +8,8 @@ import { Badge, Button, Field, Input, Select, Textarea, cx } from '../../compone
 import { useToast } from '../../components/ui/Toast';
 import { METHOD_LABEL, nowLocal } from './shared';
 
-interface Payable { id: string; completed_at: string; city: string | null; category: string; customer_name: string; mechanic_name: string; is_demo: number }
+interface Payable { id: string; completed_at: string; city: string | null; category: string; customer_name: string; mechanic_name: string; is_demo: number;
+  expected_paise: number | null; entered_by_staff: boolean; overdue: boolean; days_waiting: number }
 
 export function RecordPaymentDialog({ open, onClose, commissionPercent, onDone }: {
   open: boolean; onClose: () => void; commissionPercent: number; onDone: () => void;
@@ -17,6 +18,7 @@ export function RecordPaymentDialog({ open, onClose, commissionPercent, onDone }
   const ids = { amount: useId(), ref: useId(), at: useId(), search: useId() };
   const [search, setSearch] = useState('');
   const [requestId, setRequestId] = useState('');
+  const [chosen, setChosen] = useState<Payable | null>(null);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('cash');
   const [collectedBy, setCollectedBy] = useState<'platform' | 'mechanic'>('mechanic');
@@ -25,6 +27,7 @@ export function RecordPaymentDialog({ open, onClose, commissionPercent, onDone }
   const [failureReason, setFailureReason] = useState('');
   const [receivedAt, setReceivedAt] = useState(nowLocal());
   const [note, setNote] = useState('');
+  const [mismatchReason, setMismatchReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const q = useDebounced(search.trim(), 250);
   const list = useApi<{ items: Payable[] }>(open ? `/finance/payable-requests${qs({ q })}` : null);
@@ -32,25 +35,34 @@ export function RecordPaymentDialog({ open, onClose, commissionPercent, onDone }
 
   useEffect(() => {
     if (!open) return;
-    setSearch(''); setRequestId(''); setAmount(''); setMethod('cash'); setCollectedBy('mechanic'); setStatus('success');
-    setReference(''); setFailureReason(''); setReceivedAt(nowLocal()); setNote(''); setErrors({}); setError(null);
+    setSearch(''); setRequestId(''); setChosen(null); setAmount(''); setMethod('cash'); setCollectedBy('mechanic'); setStatus('success');
+    setReference(''); setFailureReason(''); setReceivedAt(nowLocal()); setNote(''); setMismatchReason(''); setErrors({}); setError(null);
   }, [open, setError]);
 
+  const expected = chosen?.expected_paise ?? null;
+  const choose = (r: Payable) => {
+    setRequestId(r.id); setChosen(r);
+    // The mechanic's completion report already says what the job cost: start from that.
+    setAmount(r.expected_paise != null ? (r.expected_paise / 100).toFixed(2) : '');
+    setMismatchReason('');
+  };
   const needsRef = method !== 'cash' && method !== 'other' && status === 'success';
   const paise = /^\d+(\.\d{1,2})?$/.test(amount.trim()) ? Math.round(Number(amount) * 100) : null;
+  const differs = status === 'success' && expected != null && paise != null && paise !== expected;
   const commission = paise != null ? Math.round((paise * Math.round(commissionPercent * 100)) / 10000) : null;
 
   const validate = () => {
     const e: Record<string, string> = {};
     if (!requestId) e.request = 'Choose the completed request this payment is for.';
     if (!paise) e.amount = 'Enter an amount in rupees, e.g. 850 or 850.50.';
+    if (differs && mismatchReason.trim().length < 5) e.mismatch = "Say why this is different from the mechanic's report (at least 5 characters).";
     if (needsRef && !reference.trim()) e.reference = 'Enter the UTR / approval code.';
     if (status === 'failed' && failureReason.trim().length < 3) e.failure = 'Say why the payment failed.';
     if (!receivedAt || new Date(receivedAt).getTime() > Date.now() + 5 * 60000) e.at = 'Choose a time that is not in the future.';
     return e;
   };
   const shown = Object.keys(errors).length > 0;
-  useEffect(() => { if (shown) setErrors(validate()); }, [requestId, amount, reference, failureReason, receivedAt, method, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (shown) setErrors(validate()); }, [requestId, amount, reference, failureReason, receivedAt, method, status, mismatchReason]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
@@ -61,6 +73,7 @@ export function RecordPaymentDialog({ open, onClose, commissionPercent, onDone }
       const r = await run({
         requestId, amount: amount.trim(), method, collectedBy, status, reference: reference.trim() || undefined,
         failureReason: status === 'failed' ? failureReason.trim() : undefined, receivedAt: new Date(receivedAt).toISOString(), note: note.trim() || undefined,
+        mismatchReason: differs ? mismatchReason.trim() : undefined,
       });
       toast.success(status === 'success' ? 'Payment recorded' : 'Failed payment recorded', `${r.id} · ${requestId}`);
       onClose();
@@ -80,13 +93,15 @@ export function RecordPaymentDialog({ open, onClose, commissionPercent, onDone }
               : list.data.items.length === 0 ? <li className="px-3 py-2 text-sm text-slate-500">No unpaid completed requests match.</li>
               : list.data.items.map((r) => (
                 <li key={r.id}>
-                  <button type="button" role="radio" aria-checked={requestId === r.id} onClick={() => setRequestId(r.id)}
+                  <button type="button" role="radio" aria-checked={requestId === r.id} onClick={() => choose(r)}
                     className={cx('flex w-full items-center gap-3 px-3 py-2 text-left text-sm', requestId === r.id ? 'bg-accent-50' : 'hover:bg-slate-50')}>
                     <span className={cx('flex size-4 shrink-0 items-center justify-center rounded-full border', requestId === r.id ? 'border-accent-600 bg-accent-600 text-white' : 'border-slate-300')}>
                       {requestId === r.id && <Check className="size-3" />}
                     </span>
                     <span className="w-28 shrink-0 font-medium tabular text-slate-900">{r.id}</span>
                     <span className="min-w-0 flex-1 truncate text-slate-600">{r.category} · {r.customer_name} → {r.mechanic_name}</span>
+                    {r.overdue && <Badge tone="amber">{r.days_waiting} days unrecorded</Badge>}
+                    {r.expected_paise != null && <span className="shrink-0 text-xs tabular text-slate-500">{fmtINR(r.expected_paise)}</span>}
                     <span className="shrink-0 text-xs text-slate-400">{fmtDate(r.completed_at)}</span>
                     {r.is_demo ? <Badge tone="amber">Demo</Badge> : null}
                   </button>
@@ -97,7 +112,7 @@ export function RecordPaymentDialog({ open, onClose, commissionPercent, onDone }
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Amount (₹)" htmlFor={ids.amount} error={errors.amount}
-            hint={commission != null && status === 'success' ? `Commission at ${commissionPercent}%: ${fmtINR(commission)} · mechanic share ${fmtINR(paise! - commission)}` : undefined}>
+            hint={expected != null ? `${chosen?.entered_by_staff ? 'Entered by staff' : 'Mechanic report'}: ${fmtINR(expected)}${commission != null && status === 'success' ? ` · commission ${fmtINR(commission)}` : ''}` : commission != null && status === 'success' ? `Commission at ${commissionPercent}%: ${fmtINR(commission)} · mechanic share ${fmtINR(paise! - commission)}` : undefined}>
             <Input id={ids.amount} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="850.00" invalid={!!errors.amount} />
           </Field>
           <Field label="Outcome">
@@ -124,6 +139,11 @@ export function RecordPaymentDialog({ open, onClose, commissionPercent, onDone }
             <Input id={ids.at} type="datetime-local" value={receivedAt} max={nowLocal()} onChange={(e) => setReceivedAt(e.target.value)} invalid={!!errors.at} />
           </Field>
         </div>
+        {differs && (
+          <Field label={<>Why is it different from the mechanic's report ({fmtINR(expected!)})? <span className="text-red-600">*</span></>} error={errors.mismatch}>
+            <Input value={mismatchReason} onChange={(e) => setMismatchReason(e.target.value)} maxLength={300} placeholder="e.g. Customer paid less after a discount" invalid={!!errors.mismatch} />
+          </Field>
+        )}
         {status === 'failed' && (
           <Field label="Why it failed" error={errors.failure}>
             <Input value={failureReason} onChange={(e) => setFailureReason(e.target.value)} maxLength={300} placeholder="e.g. UPI request declined by bank" invalid={!!errors.failure} />

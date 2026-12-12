@@ -216,7 +216,7 @@ export default function RequestDetailPage() {
       <AssignDialog open={dialog === 'assign'} onClose={() => setDialog(null)} onDone={done}
         requestId={r.id} reassign={allowed.reassign} currentMechanic={mechanic?.name ?? null} />
       <StatusDialog open={dialog === 'status'} onClose={() => setDialog(null)} onDone={done}
-        requestId={r.id} current={r.status} options={allowed.nextStatuses} />
+        requestId={r.id} current={r.status} options={allowed.nextStatuses} needsFinalAmount={!!allowed.needsFinalAmount} />
       <ConfirmDialog open={dialog === 'cancel'} onClose={() => setDialog(null)} tone="danger"
         title="Cancel this request?" confirmLabel="Cancel request"
         description={<>Request <span className="font-mono">{r.id}</span> for {customer.name} will be closed as cancelled.{mechanic && <> {mechanic.name} will be released from the job.</>} This can't be undone.</>}

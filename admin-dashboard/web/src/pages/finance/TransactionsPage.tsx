@@ -20,10 +20,11 @@ import { RecordPaymentDialog } from './RecordPaymentDialog';
 interface Tx {
   id: string; request_id: string; amount_paise: number; method: string; collected_by: 'platform' | 'mechanic'; status: 'success' | 'failed' | 'refunded';
   reference: string | null; commission_paise: number; commission_bp: number; received_at: string; recorded_at: string; is_demo: number;
+  expected_paise: number | null; mismatch: boolean; mismatch_reason: string | null;
   mechanic_id: number; mechanic_name: string; customer_name: string; city: string | null; category: string; recorded_by_name: string | null;
 }
 interface TxDetail extends Tx { note: string | null; failure_reason: string | null; refund_reason: string | null; refunded_at: string | null; refunded_by_name: string | null }
-interface List { items: Tx[]; total: number; page: number; pageSize: number; totals: { success_paise: number; refunded_paise: number; failed: number }; commissionPercent: number | null }
+interface List { items: Tx[]; total: number; page: number; pageSize: number; totals: { success_paise: number; refunded_paise: number; failed: number; mismatches: number }; commissionPercent: number | null }
 
 const KEYS = ['q', 'status', 'method', 'collectedBy', 'from', 'to'] as const;
 
@@ -44,7 +45,7 @@ export default function TransactionsPage() {
     { key: 'id', header: 'Payment', cell: (t) => <div><p className="font-medium text-slate-900 tabular">{t.id}</p><p className="text-xs text-slate-500 tabular">{t.request_id}</p></div> },
     { key: 'when', header: 'Paid at', hideBelow: 'md', cell: (t) => <span className="text-xs text-slate-600">{fmtDateTime(t.received_at)}</span> },
     { key: 'mech', header: 'Mechanic', hideBelow: 'lg', cell: (t) => <div className="text-xs"><p className="text-slate-700">{t.mechanic_name}</p><p className="text-slate-400">{t.category}</p></div> },
-    { key: 'amount', header: 'Amount', className: 'text-right', cell: (t) => <span className="font-medium tabular text-slate-900">{fmtINR(t.amount_paise)}</span> },
+    { key: 'amount', header: 'Amount', className: 'text-right', cell: (t) => <div className="text-right"><span className="font-medium tabular text-slate-900">{fmtINR(t.amount_paise)}</span>{t.mismatch && t.expected_paise != null && <p className="text-xs text-amber-700" title={t.mismatch_reason ?? undefined}>Mechanic report {fmtINR(t.expected_paise)}</p>}</div> },
     { key: 'comm', header: 'Commission', className: 'text-right', hideBelow: 'sm', cell: (t) => <span className="tabular text-slate-600">{t.status === 'success' ? fmtINR(t.commission_paise) : '—'}</span> },
     { key: 'method', header: 'Method', hideBelow: 'md', cell: (t) => <div className="text-xs"><p className="text-slate-700">{METHOD_LABEL[t.method]}</p><p className="text-slate-400">{t.collected_by === 'mechanic' ? 'to mechanic' : 'to SaarthiMitra'}</p></div> },
     { key: 'status', header: 'Status', cell: (t) => <span className="flex items-center gap-1.5"><TxStatusBadge status={t.status} />{t.is_demo ? <Badge tone="amber">Demo</Badge> : null}</span> },
@@ -60,10 +61,11 @@ export default function TransactionsPage() {
         </>} />
       <FinanceNotice commissionPercent={data?.commissionPercent} />
 
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
         <StatTile label={active ? 'Received (filtered)' : 'Received'} value={data && fmtINR(data.totals.success_paise)} />
         <StatTile label="Refunded" value={data && fmtINR(data.totals.refunded_paise)} />
         <StatTile label="Failed attempts" value={data && fmtNumber(data.totals.failed)} />
+        <StatTile label="Differ from mechanic report" value={data && fmtNumber(data.totals.mismatches)} tone={data && data.totals.mismatches > 0 ? 'warn' : undefined} hint="Recorded amount is not what the mechanic charged" />
       </div>
 
       <Card>
@@ -106,6 +108,7 @@ export default function TransactionsPage() {
           <DescriptionList items={[
             { label: 'Status', value: <TxStatusBadge status={detail.data.status} /> },
             { label: 'Amount', value: fmtINR(detail.data.amount_paise) },
+            ...(detail.data.mismatch && detail.data.expected_paise != null ? [{ label: 'Mechanic report', value: `${fmtINR(detail.data.expected_paise)} · reason for the difference: ${detail.data.mismatch_reason ?? '—'}` }] : []),
             { label: 'Commission', value: detail.data.status === 'success' ? `${fmtINR(detail.data.commission_paise)} (${detail.data.commission_bp / 100}%)` : '—' },
             { label: 'Method', value: `${METHOD_LABEL[detail.data.method]} · received by ${detail.data.collected_by === 'mechanic' ? 'mechanic' : 'SaarthiMitra'}` },
             { label: 'Reference', value: detail.data.reference },
@@ -123,7 +126,7 @@ export default function TransactionsPage() {
 
       <ConfirmDialog open={!!refunding} onClose={() => setRefunding(null)} tone="danger" confirmLabel="Mark refunded"
         title={`Refund ${refunding ? fmtINR(refunding.amount_paise) : ''}?`}
-        description="Record that this money was returned to the customer. This does not move any money itself: make the refund first, then record it here. Revenue and the mechanic's balance are adjusted."
+        description="Record that this money was returned to the customer. This does not move any money itself: make the refund first, then record it here. Revenue (in the month the payment was received) and the mechanic's balance are adjusted. If SaarthiMitra already paid the mechanic, they are told they now owe the difference."
         reason={{ label: 'Reason', required: true, minLength: 5, placeholder: 'e.g. Customer charged twice; refunded by UPI, UTR 4521…' }}
         onConfirm={async (reason) => {
           await api(`/finance/transactions/${refunding!.id}/refund`, { method: 'POST', body: { reason } });

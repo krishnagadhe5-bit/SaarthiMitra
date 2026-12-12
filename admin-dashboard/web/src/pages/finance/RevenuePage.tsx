@@ -13,8 +13,8 @@ import { FinanceNotice, METHOD_LABEL } from './shared';
 interface Group { label: string; gross: number; commission: number; payments: number }
 interface Revenue {
   range: { from: string; to: string };
-  totals: { payments: number; gross: number; commission: number; refunds: number; refunded: number; failed: number; net_to_mechanics: number; completed_requests: number; unpaid_completed: number };
-  monthly: { month: string; gross: number; commission: number; payments: number }[];
+  totals: { payments: number; gross: number; commission: number; commission_collected: number; commission_receivable: number; commission_received_from_mechanics: number; refunds: number; refunded: number; failed: number; net_to_mechanics: number; completed_requests: number; unpaid_completed: number; unrecorded_overdue: number; unrecorded_alert_days: number };
+  monthly: { month: string; gross: number; commission: number; payments: number; refunded: number }[];
   byCategory: Group[]; byCity: Group[]; byMethod: Group[];
   commissionPercent: number | null;
 }
@@ -68,9 +68,15 @@ export default function RevenuePage() {
         <>
           <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
             <StatTile label="Gross received" value={t && fmtINR(t.gross)} hint={t && `${fmtNumber(t.payments)} payments`} />
-            <StatTile label="Platform commission" value={t && fmtINR(t.commission)} hint={data?.commissionPercent != null ? `Current rate ${data.commissionPercent}%` : 'Rate not set'} />
-            <StatTile label="Mechanic share" value={t && fmtINR(t.net_to_mechanics)} hint="Gross minus commission" />
+            <StatTile label="Commission earned" value={t && fmtINR(t.commission)} hint={data?.commissionPercent != null ? `Current rate ${data.commissionPercent}%` : 'Rate not set'} />
+            <StatTile label="Mechanic share" value={t && fmtINR(t.net_to_mechanics)} hint="Gross minus commission earned" />
             <StatTile label="Refunded" value={t && fmtINR(t.refunded)} hint={t && `${fmtNumber(t.refunds)} refunds · ${fmtNumber(t.failed)} failed attempts`} />
+          </div>
+          <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <StatTile label="Commission collected" value={t && fmtINR(t.commission_collected)} hint="Held by SaarthiMitra: kept from payments it received, plus paid back by mechanics in this period" />
+            <StatTile label="Commission receivable" value={t && fmtINR(t.commission_receivable)} hint="Still owed by mechanics who took cash, as of now (not limited to the dates)" />
+            <StatTile label="Unrecorded for too long" value={t && fmtNumber(t.unrecorded_overdue)} tone={t && t.unrecorded_overdue > 0 ? 'warn' : undefined}
+              hint={t && `Completed ${t.unrecorded_alert_days}+ days ago with no payment recorded (all time)`} />
           </div>
           {t && t.unpaid_completed > 0 && (
             <p className="mb-6 rounded-xl bg-white p-3.5 text-sm text-slate-600 ring-1 ring-slate-200/80">

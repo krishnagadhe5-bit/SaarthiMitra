@@ -69,6 +69,7 @@ export const PAYMENT_LABEL: Record<string, string> = {
   DEMO_PAID: 'Paid (DEMO – no real money)',
   PAID: 'Paid',
   FAILED: 'Payment failed',
+  REFUNDED: 'Refunded',
 };
 
 export const isValidIndianMobile = (s: string) => /^[6-9]\d{9}$/.test(s);

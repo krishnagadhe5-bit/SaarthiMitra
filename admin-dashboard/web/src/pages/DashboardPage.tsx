@@ -21,6 +21,7 @@ interface Summary {
     | 'totalRequests' | 'activeRequests' | 'completedRequests' | 'cancelledRequests', number>;
   recentRequests?: { id: string; status: RequestStatus; priority: Priority; created_at: string; city: string; category: string; customer_name: string; mechanic_name: string | null }[];
   pendingDriverVerification?: number;
+  unrecordedPayments?: { overdue: number; alertDays: number };
   pendingApprovals?: { id: number; name: string; business_name: string | null; city: string; verification_status: VerificationStatus; applied_at: string }[];
   recentActivity: { kind: 'request' | 'mechanic' | 'user'; ref: string; detail: string; actor: string | null; created_at: string }[];
 }
@@ -120,6 +121,7 @@ export default function DashboardPage() {
             <Stat label="Active requests" value={s?.activeRequests} hint="Pending through in progress" icon={<Activity className="size-4" />} to={can('requests.view') ? '/requests/active' : undefined} />
             <Stat label="Waiting too long" value={s?.waitingRequests} hint="No mechanic after a couple of hours" icon={<Activity className="size-4" />} to={can('requests.view') ? '/requests/active?waiting=1' : undefined} />
             <Stat label="Completed" value={s?.completedRequests} hint={s ? `${pct(s.completedRequests, s.totalRequests)} completion rate` : undefined} icon={<CheckCircle2 className="size-4" />} to={can('requests.view') ? '/requests/completed' : undefined} />
+            {summary.data?.unrecordedPayments && <Stat label="Payments not recorded" value={summary.data.unrecordedPayments.overdue} hint={`Completed ${summary.data.unrecordedPayments.alertDays}+ days ago`} icon={<Activity className="size-4" />} to={can('finance.manage') ? '/finance/transactions' : undefined} />}
             <Stat label="Cancelled" value={s?.cancelledRequests} hint={s ? `${pct(s.cancelledRequests, s.totalRequests)} of all requests` : undefined} icon={<XCircle className="size-4" />} to={can('requests.view') ? '/requests/cancelled' : undefined} />
           </div>
         </div>

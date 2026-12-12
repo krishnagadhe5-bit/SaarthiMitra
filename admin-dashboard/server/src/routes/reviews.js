@@ -3,6 +3,7 @@ import { getDb, tx, nowIso } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import { str, oneOf, intParam, pageParams, likeTerm, notFound, conflict, badRequest, daysAgoIso } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
+import { IST_MS, sqlIstMonth } from '../lib/range.js';
 
 const router = Router();
 router.use(requirePermission('reviews.view'));
@@ -21,10 +22,10 @@ router.get('/summary', async (_req, res) => {
   const flagged = (await db.prepare('SELECT COUNT(*) AS n FROM reviews WHERE flagged = 1').get()).n;
 
   const months = [];
-  const d = new Date();
+  const d = new Date(Date.now() + IST_MS);
   for (let i = 11; i >= 0; i--) months.push(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
-  const trendRows = await db.prepare(`SELECT substr(created_at,1,7) AS k, ROUND(AVG(rating),2) AS avg, COUNT(*) AS n
-    FROM reviews WHERE flagged = 0 AND created_at >= ? GROUP BY k`).all(`${months[0]}-01`);
+  const trendRows = await db.prepare(`SELECT ${sqlIstMonth('created_at')} AS k, ROUND(AVG(rating),2) AS avg, COUNT(*) AS n
+    FROM reviews WHERE flagged = 0 AND created_at >= ? GROUP BY k`).all(new Date(Date.parse(`${months[0]}-01T00:00:00Z`) - IST_MS).toISOString());
   const tm = new Map(trendRows.map((r) => [r.k, r]));
   const trend = months.map((m) => ({ month: m, avg: tm.get(m)?.avg ?? null, reviews: tm.get(m)?.n ?? 0 }));
 

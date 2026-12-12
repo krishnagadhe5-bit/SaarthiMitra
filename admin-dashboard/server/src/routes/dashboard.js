@@ -2,16 +2,18 @@ import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import { daysAgoIso } from '../lib/http.js';
-import { ACTIVE_STATUSES, UNASSIGNED_ALERT_HOURS } from '../lib/constants.js';
+import { ACTIVE_STATUSES, UNASSIGNED_ALERT_HOURS, UNRECORDED_ALERT_DAYS } from '../lib/constants.js';
+import { UNRECORDED_SQL, overdueCutoff } from '../lib/money.js';
+import { IST_MS, istDay, sqlIstDay, sqlIstMonth } from '../lib/range.js';
 
 const router = Router();
 router.use(requirePermission('dashboard.view'));
 
 const has = (req, p) => req.staff.permissions.includes(p);
 
-/** Last n month keys "YYYY-MM" (UTC), oldest first. */
+/** Last n month keys "YYYY-MM" (India time), oldest first. */
 function lastMonths(n) {
-  const d = new Date();
+  const d = new Date(Date.now() + IST_MS);
   const out = [];
   for (let i = n - 1; i >= 0; i--) {
     const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
@@ -21,7 +23,7 @@ function lastMonths(n) {
 }
 function lastDays(n) {
   const out = [];
-  for (let i = n - 1; i >= 0; i--) out.push(new Date(Date.now() - i * 86400000).toISOString().slice(0, 10));
+  for (let i = n - 1; i >= 0; i--) out.push(istDay(new Date(Date.now() - i * 86400000).toISOString()));
   return out;
 }
 const fill = (keys, rows, field = 'n') => {
@@ -29,19 +31,35 @@ const fill = (keys, rows, field = 'n') => {
   return keys.map((k) => map.get(k)?.[field] ?? 0);
 };
 
+/**
+ * The rows headline tiles count. Demonstration rows and deleted driver accounts are left out, so a real install is not
+ * inflated by sample data. A database that holds nothing but demo rows (the seeded demo console) still shows them,
+ * and ?demo=1 always includes them. `real` is the filter for the table when real rows exist.
+ */
+async function headline(db, req, table, real) {
+  if (req.query.demo === '1') return { where: '1=1', demo: true };
+  const hasReal = (await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE is_demo = 0`).get()).n > 0;
+  return hasReal ? { where: real, demo: false } : { where: '1=1', demo: true };
+}
+
 router.get('/summary', async (req, res) => {
   const db = getDb();
+  const [uS, mS, rS] = [
+    await headline(db, req, 'users', 'is_demo = 0 AND deleted_at IS NULL'),
+    await headline(db, req, 'mechanics', 'is_demo = 0'),
+    await headline(db, req, 'requests', 'is_demo = 0'),
+  ];
   const users = await db.prepare(`SELECT COUNT(*) AS total,
-      COUNT(*) FILTER (WHERE status = 'active' AND blocked = 0 AND last_active_at >= ?) AS active FROM users`).get(daysAgoIso(30));
+      COUNT(*) FILTER (WHERE status = 'active' AND blocked = 0 AND last_active_at >= ?) AS active FROM users WHERE ${uS.where}`).get(daysAgoIso(30));
   const mech = await db.prepare(`SELECT COUNT(*) AS total,
       COUNT(*) FILTER (WHERE verification_status = 'verified') AS verified,
       COUNT(*) FILTER (WHERE verification_status IN ('pending','under_review')) AS pending,
-      COUNT(*) FILTER (WHERE pending_change IS NOT NULL) AS profile_changes FROM mechanics`).get();
+      COUNT(*) FILTER (WHERE pending_change IS NOT NULL) AS profile_changes FROM mechanics WHERE ${mS.where}`).get();
   const reqs = await db.prepare(`SELECT COUNT(*) AS total,
       COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES}) AS active,
       COUNT(*) FILTER (WHERE status = 'completed') AS completed,
       COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled,
-      COUNT(*) FILTER (WHERE mechanic_id IS NULL AND status IN ('pending','accepted') AND created_at < ?) AS waiting_long FROM requests`)
+      COUNT(*) FILTER (WHERE mechanic_id IS NULL AND status IN ('pending','accepted') AND created_at < ?) AS waiting_long FROM requests WHERE ${rS.where}`)
     .get(new Date(Date.now() - UNASSIGNED_ALERT_HOURS * 3600_000).toISOString());
   const n = (v) => v ?? 0;
 
@@ -52,7 +70,16 @@ router.get('/summary', async (req, res) => {
       totalRequests: n(reqs.total), activeRequests: n(reqs.active), waitingRequests: n(reqs.waiting_long), unassignedAlertHours: UNASSIGNED_ALERT_HOURS,
       completedRequests: n(reqs.completed), cancelledRequests: n(reqs.cancelled),
     },
+    includesDemo: { users: uS.demo, mechanics: mS.demo, requests: rS.demo },
   };
+
+  // Finance staff only: completed jobs with no payment recorded for UNRECORDED_ALERT_DAYS or more.
+  if (has(req, 'finance.view')) {
+    out.unrecordedPayments = {
+      overdue: (await db.prepare(`SELECT COUNT(*) AS n FROM requests r WHERE ${UNRECORDED_SQL} AND r.completed_at < ?`).get(overdueCutoff())).n,
+      alertDays: UNRECORDED_ALERT_DAYS,
+    };
+  }
 
   if (has(req, 'requests.view')) {
     out.recentRequests = await db.prepare(`
@@ -98,9 +125,9 @@ router.get('/analytics', async (_req, res) => {
   const db = getDb();
   const months = lastMonths(12);
   const days = lastDays(30);
-  const sinceMonth = `${months[0]}-01`;
+  const sinceMonth = new Date(Date.parse(`${months[0]}-01T00:00:00Z`) - IST_MS).toISOString(); // start of that month, India time
 
-  const newUsers = await db.prepare(`SELECT substr(registered_at,1,7) AS k, COUNT(*) AS n FROM users
+  const newUsers = await db.prepare(`SELECT ${sqlIstMonth('registered_at')} AS k, COUNT(*) AS n FROM users
     WHERE registered_at >= ? GROUP BY k`).all(sinceMonth);
   const usersBefore = (await db.prepare('SELECT COUNT(*) AS n FROM users WHERE registered_at < ?').get(sinceMonth)).n;
   let running = usersBefore;
@@ -110,11 +137,11 @@ router.get('/analytics', async (_req, res) => {
     return { month: m, newUsers: added, totalUsers: running };
   });
 
-  const daily = await db.prepare(`SELECT substr(created_at,1,10) AS k, COUNT(*) AS n FROM requests
-    WHERE created_at >= ? GROUP BY k`).all(`${days[0]}T00:00:00.000Z`);
+  const daily = await db.prepare(`SELECT ${sqlIstDay('created_at')} AS k, COUNT(*) AS n FROM requests
+    WHERE created_at >= ? GROUP BY k`).all(new Date(Date.parse(`${days[0]}T00:00:00Z`) - IST_MS).toISOString());
   const requestsDaily = days.map((d, i) => ({ date: d, requests: fill(days, daily)[i] }));
 
-  const outcomes = await db.prepare(`SELECT substr(created_at,1,7) AS k,
+  const outcomes = await db.prepare(`SELECT ${sqlIstMonth('created_at')} AS k,
       COUNT(*) FILTER (WHERE status = 'completed') AS completed, COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled
     FROM requests WHERE created_at >= ? GROUP BY k`).all(sinceMonth);
   const outcomeMonths = months.slice(-6);
@@ -124,7 +151,7 @@ router.get('/analytics', async (_req, res) => {
     cancelled: fill(outcomeMonths, outcomes, 'cancelled')[i],
   }));
 
-  const mechRegs = await db.prepare(`SELECT substr(applied_at,1,7) AS k, COUNT(*) AS n FROM mechanics
+  const mechRegs = await db.prepare(`SELECT ${sqlIstMonth('applied_at')} AS k, COUNT(*) AS n FROM mechanics
     WHERE applied_at >= ? GROUP BY k`).all(sinceMonth);
   const mechanicRegistrations = months.map((m, i) => ({ month: m, registrations: fill(months, mechRegs)[i] }));
 

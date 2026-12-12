@@ -6,8 +6,33 @@ import {
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
 import { ACTIVE_STATUSES } from '../lib/constants.js';
+import { addRequestEvent, notifyApp, notifyMechanic } from '../lib/mobile.js';
 
 const router = Router();
+
+/**
+ * When a driver is deactivated or blocked: requests still waiting for a mechanic are closed (with an event row), and the
+ * driver is told. Jobs a mechanic already took are left running, but the mechanic is told and staff see an event on the request.
+ */
+async function settleOpenRequests(db, userId, why) {
+  const now = new Date().toISOString();
+  const open = await db.prepare(`SELECT id, mechanic_id, status FROM requests WHERE user_id = ? AND status IN ${ACTIVE_STATUSES}`).all(userId);
+  let closed = 0;
+  for (const r of open) {
+    if (!r.mechanic_id) {
+      const done = await db.prepare(`UPDATE requests SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, cancelled_by = 'staff', updated_at = ?
+        WHERE id = ? AND mechanic_id IS NULL AND status IN ('pending','accepted')`).run(now, why, now, r.id);
+      if (!done.changes) continue;
+      await addRequestEvent(db, r.id, 'cancelled', `Closed by SaarthiMitra staff: ${why}.`, 'staff', null);
+      closed += 1;
+    } else {
+      await addRequestEvent(db, r.id, r.status, `Staff note: the driver's account was ${why}. The job continues; check with the driver and support if needed.`, 'staff', null);
+      await notifyMechanic(db, r.mechanic_id, 'account', `The driver's account for request ${r.id} was restricted by SaarthiMitra. Finish the job as normal and contact support if you have concerns.`, r.id);
+    }
+  }
+  if (closed) await notifyApp(db, 'driver', userId, 'account', 'SaarthiMitra', 'Your open service requests were closed because your account was restricted. Contact SaarthiMitra support.');
+  return closed;
+}
 
 router.get('/', requirePermission('users.view'), async (req, res) => {
   const db = getDb();
@@ -100,6 +125,7 @@ router.post('/:id/status', requirePermission('users.manage'), async (req, res) =
     if (user.deleted_at) throw conflict('This account was deleted by the driver and cannot be changed.');
     if (user.status === status) throw conflict(`Account is already ${status}.`);
     await db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, id);
+    if (status === 'inactive') await settleOpenRequests(db, id, 'deactivated');
     await audit(req, status === 'active' ? 'user.activate' : 'user.deactivate', {
       entityType: 'user', entityId: id,
       summary: `${status === 'active' ? 'Activated' : 'Deactivated'} customer ${user.name}`,
@@ -123,6 +149,7 @@ router.post('/:id/block', requirePermission('users.block'), async (req, res) => 
     if (user.deleted_at) throw conflict('This account was deleted by the driver and cannot be changed.');
     if (!!user.blocked === blocked) throw conflict(`Account is already ${blocked ? 'blocked' : 'unblocked'}.`);
     await db.prepare('UPDATE users SET blocked = ?, block_reason = ? WHERE id = ?').run(blocked ? 1 : 0, blocked ? reason : null, id);
+    if (blocked) await settleOpenRequests(db, id, 'blocked');
     await audit(req, blocked ? 'user.block' : 'user.unblock', {
       entityType: 'user', entityId: id,
       summary: `${blocked ? 'Blocked' : 'Unblocked'} customer ${user.name}`,

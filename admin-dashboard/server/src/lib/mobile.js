@@ -4,9 +4,10 @@ import { randomInt, timingSafeEqual } from 'node:crypto';
 import { getDb, tx, nowIso, afterCommit } from '../db/index.js';
 import { HttpError } from './http.js';
 import { distanceKm, mechanicOrigin } from './location.js';
-import { OPEN_REQUEST_TTL_MINUTES, EXPIRED_REASON } from './constants.js';
+import { OPEN_REQUEST_TTL_MINUTES, EXPIRED_REASON, PHONE_RETENTION_HOURS } from './constants.js';
 import { pushTo, saveDevice, removeDevice, validPushToken, pushConfigured, CHANNEL } from './push.js';
 import { randomToken, sha256 } from './security.js';
+import { linkQuery } from './signedLinks.js';
 import { storage } from './storage.js';
 import { smsConnected, smsSender, devCodesAllowed, appLoginDisabled } from './sms.js';
 
@@ -95,7 +96,8 @@ export async function verifyOtp(actorType, phone, code) {
   const db = getDb();
   const row = await db.prepare('SELECT * FROM app_otps WHERE actor_type = ? AND phone = ?').get(actorType, phone);
   if (!row || row.verified_at) throw new AppError(400, 'Please request a new OTP.', 'OTP_MISSING');
-  if (windowOpen(row) && row.fails_in_window >= OTP_FAILS_PER_WINDOW) throw lockedMessage();
+  // The hourly 'locked' state stops new codes being sent (createOtp). It does not stop someone from entering a code they already
+  // received: the per-code attempt cap below is what limits guessing.
   if (Date.parse(row.expires_at) <= Date.now()) throw new AppError(400, 'This OTP has expired. Request a new one.', 'OTP_EXPIRED');
   // The try is counted before the code is compared, in one statement, so parallel guesses cannot exceed the limit.
   const counted = await db.prepare(`UPDATE app_otps SET attempts = attempts + 1 WHERE id = ? AND attempts < ? AND verified_at IS NULL RETURNING attempts`)
@@ -307,7 +309,16 @@ export async function addRequestMedia(db, requestId, kind, bytes, type, descript
   return id;
 }
 
-export const mediaPath = (id) => `/api/v1/media/${id}`;
+/** True while the driver and mechanic of this request may see each other's phone number: active, or ended less than PHONE_RETENTION_HOURS ago. */
+export function contactOpen(r) {
+  if (r.status !== 'completed' && r.status !== 'cancelled') return true;
+  const ended = Date.parse((r.status === 'completed' ? r.completed_at : r.cancelled_at) ?? r.updated_at);
+  return !Number.isFinite(ended) || Date.now() - ended <= PHONE_RETENTION_HOURS * 3600000;
+}
+
+export const MEDIA_SCOPE = 'request-media';
+/** Request photos open only through this short-lived signed link (the apps load them as plain image URLs). Every API response that lists photos makes a fresh one. */
+export const mediaPath = (id) => `/api/v1/media/${id}?${linkQuery(MEDIA_SCOPE, id, 6 * 60 * 60)}`;
 
 /* ---------------- requests ---------------- */
 

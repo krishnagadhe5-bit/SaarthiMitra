@@ -10,7 +10,7 @@ import { pushConfigured } from '../../lib/push.js';
 import { devCodesAllowed } from '../../lib/sms.js';
 import { track } from '../../lib/analytics.js';
 import { randomToken } from '../../lib/security.js';
-import { throttle } from '../../lib/throttle.js';
+import { throttle, otpSendCap } from '../../lib/throttle.js';
 import { DELETE_PURPOSE, deletionBlocker, deleteDriverAccount } from '../../lib/accountDeletion.js';
 import { emailConfigured } from '../../lib/email.js';
 import { createEmailCode, verifyEmailCode, normalizeEmail, demoCodes } from '../../lib/emailCodes.js';
@@ -20,8 +20,9 @@ import { livePosition, bestDistance, distanceKm } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
   endSession, appAuth, notifyApp, notifyMechanic, pushNewRequestToMechanics, registerDevice, unregisterDevice, sniffType, storeFile, addRequestMedia, mediaPath, nextRequestId, addRequestEvent,
-  BREAKDOWN_CATEGORIES, MAX_FILE_BYTES, smsConnected, CANCEL_LOCKED_MESSAGE,
+  BREAKDOWN_CATEGORIES, MAX_FILE_BYTES, smsConnected, CANCEL_LOCKED_MESSAGE, MEDIA_SCOPE, contactOpen,
 } from '../../lib/mobile.js';
+import { linkValid } from '../../lib/signedLinks.js';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_BYTES, files: 6 } });
@@ -73,6 +74,7 @@ function checkRegistration(fields) {
 
 router.post('/auth/register', phoneLogin, async (req, res) => {
   throttle(req, 30);
+  otpSendCap(req);
   const fields = registrationFields(req.body ?? {});
   checkRegistration(fields);
   if (await findUser(getDb(), fields.phone)) throw ALREADY();
@@ -81,6 +83,7 @@ router.post('/auth/register', phoneLogin, async (req, res) => {
 
 router.post('/auth/send-otp', phoneLogin, async (req, res) => {
   throttle(req, 30);
+  otpSendCap(req);
   const phone = str(req.body?.phone);
   const purpose = req.body?.purpose === 'REGISTER' ? 'REGISTER' : 'LOGIN';
   if (!isIndianMobile(phone)) throw invalid('Enter a valid 10-digit mobile number');
@@ -450,10 +453,13 @@ router.get('/files/:id', auth, async (req, res) => {
   if (!f || !(await sendStoredFile(res, f.file_path, f.mime_type))) throw notFoundApp('File');
 });
 
-// Request photos. The long random id is the permission: it is only given to the driver who
-// raised the request and to mechanics the request is offered or assigned to.
+// Request photos. Opened only with the signed, expiring link that the request responses carry (the apps load photos as
+// plain image URLs, so no token header is possible). The link is made only for the driver who raised the request and for
+// the assigned mechanic or an in-range mechanic looking at the open request.
 router.get('/media/:id', async (req, res) => {
-  const f = await getDb().prepare('SELECT * FROM request_media WHERE id = ?').get(req.params.id);
+  const id = str(req.params.id).slice(0, 80);
+  if (!linkValid(MEDIA_SCOPE, id, req.query.e, req.query.s)) throw new AppError(403, 'This photo link has expired. Open the request again.', 'LINK_EXPIRED');
+  const f = await getDb().prepare('SELECT * FROM request_media WHERE id = ?').get(id);
   if (!f || !(await sendStoredFile(res, f.file_path, f.mime_type))) throw notFoundApp('Photo');
 });
 
@@ -641,12 +647,12 @@ function isNoShow(r, app, events, mechanic) {
 }
 const ACTOR = { customer: 'DRIVER', mechanic: 'PROVIDER', staff: 'SYSTEM', system: 'SYSTEM' };
 
-async function providerOf(db, m) {
+async function providerOf(db, m, showPhone = true) {
   const rating = await db.prepare('SELECT ROUND(AVG(rating), 1) AS avg, COUNT(*) AS n FROM reviews WHERE mechanic_id = ? AND flagged = 0').get(m.id);
   const skills = (await db.prepare(`SELECT c.name FROM mechanic_categories mc JOIN service_categories c ON c.id = mc.category_id
                              WHERE mc.mechanic_id = ? ORDER BY c.sort_order`).all(m.id)).map((c) => c.name);
   return {
-    id: String(m.id), type: 'MECHANIC', name: m.business_name ? `${m.name} (${m.business_name})` : m.name, phone: phoneDigits(m.phone),
+    id: String(m.id), type: 'MECHANIC', name: m.business_name ? `${m.name} (${m.business_name})` : m.name, phone: showPhone ? phoneDigits(m.phone) : '',
     address: [m.area, m.city].filter(Boolean).join(', ') || null, skills, specialization: null, experienceYears: m.experience_years ?? null,
     serviceArea: m.area ?? null, brands: [], tyreSizes: [], verificationStatus: 'VERIFIED', isAvailable: m.availability === 'online',
     ratingAvg: rating.avg ?? null, ratingCount: rating.n, isSample: false, source: 'SAARTHIMITRA',
@@ -667,12 +673,13 @@ async function requestOf(db, r) {
     const live = livePosition(m);
     assignment = {
       id: `${r.id}-${m.id}`, status: 'ACCEPTED', distanceKm: bestDistance(m, r.lat, r.lng).km, etaMinutes: null,
-      sharedLocation: live?.fresh ? { lat: live.lat, lng: live.lng, at: live.updatedAt } : null, provider: await providerOf(db, m),
+      sharedLocation: live?.fresh ? { lat: live.lat, lng: live.lng, at: live.updatedAt } : null, provider: await providerOf(db, m, contactOpen(r)),
     };
   }
   const completion = app?.completion ? JSON.parse(app.completion) : null;
   const review = await db.prepare('SELECT rating, comment FROM reviews WHERE request_id = ?').get(r.id);
-  const paid = await db.prepare("SELECT id, amount_paise, method, received_at FROM transactions WHERE request_id = ? AND status = 'success'").get(r.id);
+  // A successful payment, or else the latest refunded one (so a refund shows as refunded, not as "never paid").
+  const paid = await db.prepare("SELECT id, status, amount_paise, method, received_at FROM transactions WHERE request_id = ? AND status IN ('success','refunded') ORDER BY (status = 'success') DESC, received_at DESC LIMIT 1").get(r.id);
   return {
     id: r.id, publicId: r.id, type: app?.type ?? 'BREAKDOWN', status, statusLabel,
     isTerminal: r.status === 'completed' || r.status === 'cancelled', canCancel: CANCELLABLE.includes(r.status) && !cancelLocked(r, app),
@@ -695,9 +702,9 @@ async function requestOf(db, r) {
       .map((m) => ({ id: m.id, mimeType: m.mime_type, description: m.description ?? null, url: mediaPath(m.id) })),
     cost: completion ? { amount: completion.amount, currency: 'INR' } : null,
     // No online payment exists: the driver pays the mechanic directly, and staff may record that payment in the console.
-    paymentStatus: r.status !== 'completed' || !completion ? 'NOT_APPLICABLE' : paid ? 'PAID' : 'Pay the mechanic directly',
+    paymentStatus: r.status !== 'completed' || !completion ? 'NOT_APPLICABLE' : paid ? (paid.status === 'refunded' ? 'REFUNDED' : 'PAID') : 'Pay the mechanic directly',
     payment: paid
-      ? { mode: paid.method.toUpperCase(), status: 'PAID', amount: paid.amount_paise / 100, transactionRef: paid.id, at: paid.received_at, isDemo: false }
+      ? { mode: paid.method.toUpperCase(), status: paid.status === 'refunded' ? 'REFUNDED' : 'PAID', amount: paid.amount_paise / 100, transactionRef: paid.id, at: paid.received_at, isDemo: false }
       : null,
     rating: review?.rating ?? null, feedback: review?.comment ?? null,
   };
@@ -863,6 +870,7 @@ router.post('/requests/:id/media', auth, upload.array('files', 5), async (req, r
   try { descriptions = JSON.parse(req.body?.descriptions ?? '[]'); } catch { /* optional */ }
   const out = await tx(async (db) => {
     const r = await loadRequest(db, req.user.id, req.params.id);
+    if (req.user.status !== 'active') throw new AppError(403, 'This account is inactive. Contact SaarthiMitra support.', 'ACCOUNT_INACTIVE');
     const have = (await db.prepare("SELECT COUNT(*) AS n FROM request_media WHERE request_id = ? AND kind = 'request'").get(r.id)).n;
     const files = req.files ?? [];
     if (!files.length) throw new AppError(400, 'Please choose a photo', 'FILE_REQUIRED');

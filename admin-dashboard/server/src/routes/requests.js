@@ -5,6 +5,7 @@ import {
   str, oneOf, pageParams, likeTerm, maskPhone, maskEmail, notFound, conflict, badRequest, intParam,
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
+import { toPaise, MAX_JOB_RUPEES } from '../lib/money.js';
 import { ACTIVE_STATUSES, UNASSIGNED_ALERT_HOURS } from '../lib/constants.js';
 import { sendStoredFile } from '../lib/storage.js';
 import { distanceKm, livePosition, bestDistance } from '../lib/location.js';
@@ -68,9 +69,9 @@ router.get('/', requirePermission('requests.view'), async (req, res) => {
   const priority = oneOf(req.query.priority, 'Priority', ['normal', 'high', 'emergency']);
   if (priority) { where.push('r.priority = ?'); params.push(priority); }
   const from = isoDate(req.query.from, 'From');
-  if (from) { where.push('r.created_at >= ?'); params.push(`${from}T00:00:00.000Z`); }
+  if (from) { where.push('r.created_at >= ?'); params.push(new Date(Date.parse(`${from}T00:00:00Z`) - 330 * 60000).toISOString()); } // India day: starts 18:30 UTC the day before
   const to = isoDate(req.query.to, 'To');
-  if (to) { where.push('r.created_at <= ?'); params.push(`${to}T23:59:59.999Z`); }
+  if (to) { where.push('r.created_at < ?'); params.push(new Date(Date.parse(`${to}T00:00:00Z`) + 86400000 - 330 * 60000).toISOString()); }
   const unassigned = req.query.unassigned === '1';
   if (unassigned) where.push('r.mechanic_id IS NULL');
   // "Waiting too long": still no mechanic after UNASSIGNED_ALERT_HOURS.
@@ -159,6 +160,8 @@ router.get('/:id', requirePermission('requests.view'), async (req, res) => {
       reassign: REASSIGNABLE.includes(r.status),
       cancel: ACTIVE.includes(r.status),
       nextStatuses: (NEXT_STATUS[r.status] ?? []).filter((s) => !(['on_the_way'].includes(s) && !r.mechanic_id)),
+      // Completing from the console needs the final amount unless the mechanic already sent a completion report.
+      needsFinalAmount: !(await db.prepare('SELECT completion FROM request_app WHERE request_id = ?').get(id))?.completion,
     },
   });
 });
@@ -253,10 +256,46 @@ router.post('/:id/assign', requirePermission('requests.manage'), async (req, res
   res.json({ ok: true, ...out });
 });
 
+/**
+ * Completing a job from the console must leave an amount behind, because the driver app shows it and finance records
+ * the payment against it. If the mechanic already sent a completion report it is kept as it is (the final amount cannot
+ * be changed here). Otherwise staff must enter the final amount, and a minimal report marked "entered by staff" is stored.
+ */
+async function staffCompletion(db, r, finalAmount, note, staffId) {
+  const app = await db.prepare('SELECT request_id, completion, timeline FROM request_app WHERE request_id = ?').get(r.id);
+  if (app?.completion) {
+    if (finalAmount != null) throw conflict('The mechanic already submitted a completion report with its own amount, which cannot be changed here.');
+    return;
+  }
+  if (finalAmount == null) {
+    throw conflict('This job has no completion report from the mechanic. Enter the final amount charged to complete it from the console.');
+  }
+  const amount = finalAmount / 100;
+  if (amount > MAX_JOB_RUPEES) throw badRequest(`The final amount is more than the Rs ${MAX_JOB_RUPEES} limit for one job.`);
+  const now = nowIso();
+  const completion = {
+    issues: [], description: 'Completed from the console by SaarthiMitra staff', partsUsed: '', items: [], labour: amount, amount,
+    completedAt: now, photos: [], enteredByStaff: true, enteredByStaffId: staffId, staffNote: note,
+  };
+  if (app) {
+    const timeline = JSON.parse(app.timeline || '[]');
+    timeline.push({ status: 'completed', at: now });
+    await db.prepare("UPDATE request_app SET job_status = 'completed', timeline = ?, completion = ? WHERE request_id = ?")
+      .run(JSON.stringify(timeline), JSON.stringify(completion), r.id);
+  } else {
+    // A request raised in the console has no app row yet: the app views and finance read the completion from it.
+    await db.prepare(`INSERT INTO request_app (request_id, user_id, client_request_id, type, category, job_status, timeline, completion)
+      VALUES (?,?,?,?,?,?,?,?)`).run(r.id, r.user_id, `staff-${r.id}`, 'BREAKDOWN', 'OTHER', 'completed', JSON.stringify([{ status: 'completed', at: now }]), JSON.stringify(completion));
+  }
+  if (r.mechanic_id) await notifyMechanic(db, r.mechanic_id, 'completed', `Request ${r.id} was marked completed by SaarthiMitra with an amount of Rs ${amount}.`, r.id);
+  if (!r.is_demo) await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Service completed', `Request ${r.id} was completed. Amount: Rs ${amount}. Pay the mechanic directly, then confirm and rate the service.`, r.id);
+}
+
 router.post('/:id/status', requirePermission('requests.manage'), async (req, res) => {
   const id = str(req.params.id, 'Request id', { required: true, max: 40 });
   const status = oneOf(req.body?.status, 'Status', REQUEST_STATUSES, { required: true });
   const note = str(req.body?.note, 'Note', { required: true, min: 5, max: 500 });
+  const finalAmount = req.body?.finalAmount == null || req.body.finalAmount === '' ? null : toPaise(req.body.finalAmount, 'Final amount');
 
   await tx(async (db) => {
     const r = await loadRequest(db, id);
@@ -266,6 +305,8 @@ router.post('/:id/status', requirePermission('requests.manage'), async (req, res
     if (['on_the_way', 'arrived', 'in_progress', 'completed'].includes(status) && !r.mechanic_id) {
       throw conflict('Assign a mechanic first.');
     }
+    if (status === 'completed') await staffCompletion(db, r, finalAmount, note, req.staff.id);
+    else if (finalAmount != null) throw badRequest('A final amount is only entered when completing a request.');
     const now = nowIso();
     await db.prepare(`UPDATE requests SET status = ?, updated_at = ?,
                 completed_at = CASE WHEN ? = 'completed' THEN ? ELSE completed_at END WHERE id = ?`)

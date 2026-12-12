@@ -183,7 +183,9 @@ test('request assign → progress → complete, and cancel', async () => {
   assert.equal((await call('POST', `/requests/${req.id}/status`, { cookie, body: { status: 'completed', note: 'skip ahead' } })).status, 409);
   assert.equal((await call('POST', `/requests/${req.id}/assign`, { cookie, body: { mechanicId: ok.id } })).status, 200);
   for (const s of ['on_the_way', 'arrived', 'in_progress', 'completed']) {
-    const r = await call('POST', `/requests/${req.id}/status`, { cookie, body: { status: s, note: 'Confirmed by phone' } });
+    // Completing from the console needs the final amount when the mechanic sent no completion report.
+    if (s === 'completed') assert.equal((await call('POST', `/requests/${req.id}/status`, { cookie, body: { status: s, note: 'Confirmed by phone' } })).status, 409, 'amount needed');
+    const r = await call('POST', `/requests/${req.id}/status`, { cookie, body: { status: s, note: 'Confirmed by phone', ...(s === 'completed' ? { finalAmount: 950 } : {}) } });
     assert.equal(r.status, 200, s);
   }
   assert.equal((await call('POST', `/requests/${req.id}/cancel`, { cookie, body: { reason: 'Too late to cancel' } })).status, 409);

@@ -5,16 +5,18 @@
 import express, { Router } from 'express';
 import { getDb, tx, nowIso } from '../../db/index.js';
 import { ACTIVE_STATUSES } from '../../lib/constants.js';
+import { istDay } from '../../lib/range.js';
+import { MAX_JOB_RUPEES, retryOnIdClash } from '../../lib/money.js';
 import { removeStoredFiles, sendStoredFile } from '../../lib/storage.js';
 import { settleSection, publicData, dropReplacedFiles, unusedPaths, LINK_SCOPE } from '../../lib/mechanicMedia.js';
 import { syncPending } from '../../lib/profileChange.js';
 import { linkValid } from '../../lib/signedLinks.js';
-import { throttle } from '../../lib/throttle.js';
+import { throttle, otpSendCap } from '../../lib/throttle.js';
 import { track } from '../../lib/analytics.js';
 import { distanceKm, livePosition, mechanicOrigin } from '../../lib/location.js';
 import {
   AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, issueSession, endSession,
-  appAuth, notifyApp, decodeDataUrl, addRequestMedia, mediaPath, addRequestEvent, addRequestEventOnce, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
+  appAuth, notifyApp, contactOpen, decodeDataUrl, addRequestMedia, mediaPath, addRequestEvent, addRequestEventOnce, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
   registerDevice, unregisterDevice, openCutoff,
 } from '../../lib/mobile.js';
 
@@ -135,6 +137,7 @@ async function viewOf(db, acc, req) {
 
 router.post('/mechanic/otp/send', small, async (req, res) => {
   throttle(req, 30);
+  otpSendCap(req);
   const mobile = str(req.body?.mobile, 10);
   if (!isIndianMobile(mobile)) throw invalid('Enter a valid 10-digit mobile number');
   const otp = await createOtp('mechanic', mobile, 'VERIFY');
@@ -174,7 +177,7 @@ router.post('/mechanic/login', small, async (req, res) => {
   if (!isIndianMobile(mobile)) throw invalid('Enter a valid 10-digit mobile number');
   const out = await tx(async (db) => {
     const acc = await db.prepare('SELECT * FROM mechanic_accounts WHERE mobile = ?').get(mobile);
-    if (!acc) throw fail(404, 'No account uses this mobile number. Please register first.', 'USER_NOT_FOUND');
+    if (!acc) throw fail(404, 'Check the number or register.', 'USER_NOT_FOUND'); // does not say whether a number is registered
     if (!await consumeVerifiedOtp('mechanic', mobile)) throw fail(400, 'Verify your mobile number with the OTP first.', 'OTP_REQUIRED');
     track('mechanic_app', acc.id, 'login', { method: 'otp' });
     return { token: (await issueSession('mechanic', acc.id)).accessToken, mechanic: await viewOf(db, acc, req) };
@@ -395,8 +398,8 @@ async function requestView(db, req, r, m) {
   const category = await db.prepare('SELECT name FROM service_categories WHERE id = ?').get(r.category_id);
   return {
     id: r.id, isDemo: false,
-    // Contact details are shared only with the mechanic who took the job.
-    driver: { name: u.name, phone: mine ? phoneDigits(u.phone) : '' },
+    // Contact details are shared only with the mechanic who took the job, and only while it is active or for a day after it ends.
+    driver: { name: u.name, phone: mine && contactOpen(r) ? phoneDigits(u.phone) : '' },
     truck: { registration: r.vehicle_number ?? truck?.registrationNumber ?? '', model: r.vehicle_model ?? '' },
     breakdownType: app?.type === 'TYRE' ? 'Tyre burst / replacement' : BREAKDOWN_CATEGORIES[app?.category]?.label ?? category?.name ?? 'Breakdown',
     location: { lat: r.lat, lng: r.lng, address: r.address ?? [r.city].filter(Boolean).join(', ') },
@@ -628,6 +631,7 @@ router.post('/mechanic/jobs/:id/complete', auth, async (req, res) => {
   if (!(labour >= 0) || labour > 1000000) throw invalid('Enter a valid labour charge.');
   const amount = money(items.reduce((s, l) => s + money(l.qty * l.unitPrice), 0) + labour); // totals are never taken from the phone
   if (!(amount > 0)) throw invalid('Add at least one item or a labour charge.');
+  if (amount > MAX_JOB_RUPEES) throw invalid(`The total of Rs ${amount} is more than the Rs ${MAX_JOB_RUPEES} limit for one job. Check the quantities and prices. If the bill is really this high, contact SaarthiMitra support.`);
   const photos = (Array.isArray(b.photos) ? b.photos : []).slice(0, 6).map((p) => decodeDataUrl(p));
   if (photos.some((p) => !p)) throw invalid('One of the photos could not be read. Please add it again.');
 
@@ -664,7 +668,8 @@ router.post('/mechanic/jobs/:id/complete', auth, async (req, res) => {
 
 // Receipt numbers are issued once per job: INV-YYYYMMDD-0001...
 router.post('/mechanic/jobs/:id/invoice', auth, async (req, res) => {
-  const out = await tx(async (db) => {
+  // Two jobs issuing a receipt at once can pick the same next number; the unique index rejects the second, which then retries.
+  const out = await retryOnIdClash(() => tx(async (db) => {
     const m = await mechanicRow(db, req.acc);
     const r = m ? await db.prepare('SELECT * FROM requests WHERE id = ? AND mechanic_id = ?').get(req.params.id, m.id) : null;
     if (!r) throw fail(403, 'This job is not assigned to you.', 'NOT_YOURS');
@@ -672,13 +677,13 @@ router.post('/mechanic/jobs/:id/invoice', auth, async (req, res) => {
     if (r.status !== 'completed' || !app?.completion) throw fail(409, 'Submit the completion report first.', 'NOT_COMPLETED');
     if (!app.invoice_number) {
       const now = new Date();
-      const prefix = `INV-${now.toISOString().slice(0, 10).replace(/-/g, '')}-`;
+      const prefix = `INV-${istDay(now.toISOString()).replace(/-/g, '')}-`;
       const last = (await db.prepare('SELECT invoice_number FROM request_app WHERE invoice_number LIKE ? ORDER BY invoice_number DESC LIMIT 1').get(`${prefix}%`))?.invoice_number;
       const number = `${prefix}${String((last ? Number(last.slice(prefix.length)) : 0) + 1).padStart(4, '0')}`;
       await db.prepare('UPDATE request_app SET invoice_number = ?, invoice_at = ? WHERE request_id = ?').run(number, now.toISOString(), r.id);
     }
     return requestView(db, req, r, m);
-  });
+  }));
   res.json(out);
 });
 

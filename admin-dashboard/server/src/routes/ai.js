@@ -3,7 +3,7 @@ import { getDb, tx, nowIso } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import { str, oneOf, pageParams, HttpError, badRequest } from '../lib/http.js';
 import { sha256 } from '../lib/security.js';
-import { dateRange, eachDay } from '../lib/range.js';
+import { dateRange, eachDay, sqlIstDay } from '../lib/range.js';
 
 export const LANGUAGES = { en: 'English', hi: 'Hindi', mr: 'Marathi', other: 'Other' };
 const OUTCOMES = ['answered', 'unresolved', 'escalated', 'failed'];
@@ -21,7 +21,7 @@ analyticsRouter.get('/analytics', async (req, res) => {
       COUNT(*) FILTER (WHERE outcome = 'answered') AS answered, COUNT(*) FILTER (WHERE outcome = 'unresolved') AS unresolved, COUNT(*) FILTER (WHERE outcome = 'escalated') AS escalated,
       COUNT(*) FILTER (WHERE outcome = 'failed') AS failed, ROUND(AVG(message_count), 1) AS avg_messages, SUM(is_demo) AS demo
     FROM ai_conversations WHERE ${W}`).get(...p);
-  const dailyRows = await db.prepare(`SELECT substr(started_at, 1, 10) AS day, COUNT(*) AS conversations,
+  const dailyRows = await db.prepare(`SELECT ${sqlIstDay('started_at')} AS day, COUNT(*) AS conversations,
       COUNT(*) FILTER (WHERE outcome IN ('unresolved','failed')) AS not_resolved FROM ai_conversations WHERE ${W} GROUP BY day`).all(...p);
   const dm = new Map(dailyRows.map((r) => [r.day, r]));
   const daily = eachDay(range).map((d) => ({ day: d, conversations: dm.get(d)?.conversations ?? 0, not_resolved: dm.get(d)?.not_resolved ?? 0 }));

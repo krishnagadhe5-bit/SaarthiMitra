@@ -149,8 +149,9 @@ test('reports: aggregates for analysts, row-level exports need permissions, expo
   const o = (await call('GET', '/reports/overview?from=2000-01-01&to=2000-12-31', { cookie: analyst })).json;
   assert.equal(o.totals.requests, 0);
   const full = (await call('GET', '/reports/overview', { cookie: analyst })).json;
-  const since = new Date(Date.now() - 29 * 86400e3).toISOString().slice(0, 10);
-  const n = (await getDb().prepare('SELECT COUNT(*) AS n FROM requests WHERE created_at >= ?').get(`${since}T00:00:00.000Z`)).n;
+  // The console's day is the India day: the 30-day window starts at midnight IST, 18:30 UTC the evening before.
+  const since = new Date(Date.now() + 330 * 60000 - 29 * 86400e3).toISOString().slice(0, 10);
+  const n = (await getDb().prepare('SELECT COUNT(*) AS n FROM requests WHERE created_at >= ?').get(new Date(Date.parse(`${since}T00:00:00Z`) - 330 * 60000).toISOString())).n;
   assert.equal(full.totals.requests, n);
   assert.equal((await call('GET', '/reports/overview?from=2026-01-10&to=2026-01-01', { cookie: analyst })).status, 400);
   const perf = (await call('GET', '/reports/performance', { cookie: analyst })).json;

@@ -107,7 +107,7 @@ export interface RequestDetail {
   events: { id: number; status: RequestStatus; note: string | null; actor_type: string; actor_name: string | null; created_at: string }[];
   review: { id: number; rating: number; comment: string | null; created_at: string; flagged: number } | null;
   photos: { id: string; kind: 'request' | 'completion'; description: string | null; created_at: string }[];
-  allowed: { assign: boolean; reassign: boolean; cancel: boolean; nextStatuses: RequestStatus[] };
+  allowed: { assign: boolean; reassign: boolean; cancel: boolean; nextStatuses: RequestStatus[]; needsFinalAmount?: boolean };
 }
 
 export interface Candidate {
