@@ -1,9 +1,10 @@
 // Shared pieces of the mobile app API (/api/v1): phone numbers, one-time passwords,
 // app sessions, in-app notifications, stored photos and request numbering.
 import { randomInt, timingSafeEqual } from 'node:crypto';
-import { getDb, nowIso, afterCommit } from '../db/index.js';
+import { getDb, tx, nowIso, afterCommit } from '../db/index.js';
 import { HttpError } from './http.js';
-import { distanceKm, livePosition } from './location.js';
+import { distanceKm, mechanicOrigin } from './location.js';
+import { OPEN_REQUEST_TTL_MINUTES, EXPIRED_REASON } from './constants.js';
 import { pushTo, saveDevice, removeDevice, validPushToken, pushConfigured, CHANNEL } from './push.js';
 import { randomToken, sha256 } from './security.js';
 import { storage } from './storage.js';
@@ -191,27 +192,58 @@ export async function notifyMechanic(db, mechanicId, kind, body, requestId = nul
 const NEW_REQUEST_FANOUT = 50; // most mechanics told about one new request (the nearest ones)
 
 /**
- * Tells approved mechanics who are Available, free and close enough that a new request is waiting.
- * A push only: the request already shows in their New Requests list, so no in-app row is added.
- * Distance is measured the way that list measures it (garage pin, else the last shared position).
+ * Tells approved mechanics who are Available, free and close enough that a new request is waiting, and
+ * returns how many that is. A push only: the request already shows in their New Requests list, so no
+ * in-app row is added. Distance is measured the way that list measures it (mechanicOrigin: fresh live
+ * position, else the garage pin); a mechanic with no origin cannot see the request and is not counted.
  */
 export async function pushNewRequestToMechanics(db, request, label) {
-  if (!pushConfigured() || request.lat == null) return;
+  if (request.lat == null) return 0;
   const rows = await db.prepare(`SELECT m.*, a.id AS account_id FROM mechanics m JOIN mechanic_accounts a ON a.mechanic_id = m.id
     WHERE m.is_demo = 0 AND m.verification_status = 'verified' AND m.availability = 'online'
       AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.mechanic_id = m.id AND r.status IN ('mechanic_assigned','on_the_way','arrived','in_progress'))`).all();
   const near = rows.map((m) => {
-    const live = livePosition(m);
-    const from = m.lat != null && m.lng != null ? m : live ? { lat: live.lat, lng: live.lng } : null;
+    const from = mechanicOrigin(m);
     return { id: m.account_id, km: from ? distanceKm(from.lat, from.lng, request.lat, request.lng) : null, radius: m.service_radius_km };
-  }).filter((m) => m.km == null || m.km <= m.radius)
-    .sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9)).slice(0, NEW_REQUEST_FANOUT);
-  if (!near.length) return;
-  const place = request.city ? ` in ${request.city}` : '';
-  afterCommit(() => pushTo('mechanic', near.map((m) => m.id), {
-    title: 'New breakdown request', body: `${label}${place}. Open SaarthiMitra to see it.`,
-    data: { type: 'sos', requestId: request.id }, channel: CHANNEL.sos,
-  }));
+  }).filter((m) => m.km != null && m.km <= m.radius)
+    .sort((a, b) => a.km - b.km).slice(0, NEW_REQUEST_FANOUT);
+  if (!near.length) return 0;
+  if (pushConfigured()) {
+    const place = request.city ? ` in ${request.city}` : '';
+    afterCommit(() => pushTo('mechanic', near.map((m) => m.id), {
+      title: 'New breakdown request', body: `${label}${place}. Open SaarthiMitra to see it.`,
+      data: { type: 'sos', requestId: request.id }, channel: CHANNEL.sos,
+    }));
+  }
+  return near.length;
+}
+
+/** Open requests (no mechanic yet) older than this are expired; ISO text, so it compares with created_at. */
+export const openCutoff = () => new Date(Date.now() - OPEN_REQUEST_TTL_MINUTES * 60000).toISOString();
+
+/**
+ * Cancels requests that no mechanic accepted within OPEN_REQUEST_TTL_MINUTES and tells the driver.
+ * Safe to run repeatedly and from several servers: each row is claimed by its own conditional update.
+ * Returns the number of requests expired.
+ */
+export async function expireOpenRequests() {
+  const db = getDb();
+  const stale = await db.prepare(`SELECT id FROM requests WHERE is_demo = 0 AND mechanic_id IS NULL AND status IN ('pending','accepted') AND created_at <= ? LIMIT 200`).all(openCutoff());
+  let n = 0;
+  for (const { id } of stale) {
+    await tx(async (t) => {
+      const now = nowIso();
+      const done = await t.prepare(`UPDATE requests SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, cancelled_by = 'system', updated_at = ?
+        WHERE id = ? AND mechanic_id IS NULL AND status IN ('pending','accepted')`).run(now, EXPIRED_REASON, now, id);
+      if (!done.changes) return;
+      const r = await t.prepare('SELECT user_id FROM requests WHERE id = ?').get(id);
+      await addRequestEvent(t, id, 'cancelled', `${EXPIRED_REASON}. The request was closed automatically after ${OPEN_REQUEST_TTL_MINUTES} minutes.`, 'system', null);
+      await notifyApp(t, 'driver', r.user_id, 'request_expired', 'No mechanic found',
+        `No mechanic accepted your request ${id} in time, so it was closed. You can raise a new request.`, id);
+      n += 1;
+    });
+  }
+  return n;
 }
 
 /* ---------------- push registration ---------------- */

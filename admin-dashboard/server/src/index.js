@@ -7,6 +7,7 @@ import { storage } from './lib/storage.js';
 import { assertSmsReady } from './lib/sms.js';
 import { demoLoginStatus } from './lib/demoLogin.js';
 import { runMigrations } from './db/migrations.js';
+import { expireOpenRequests } from './lib/mobile.js';
 import { migrateMechanicMedia } from './lib/mechanicMedia.js';
 
 const port = Number(process.env.PORT) || 4000;
@@ -25,6 +26,11 @@ const app = createApp();
 await ensureAdminFromEnv();
 const push = await initPush();
 const analytics = initAnalytics();
+
+// Requests nobody accepted within OPEN_REQUEST_TTL_MINUTES are closed here (started only by the real server, never by tests).
+const sweep = async () => { try { await expireOpenRequests(); } catch (err) { console.error(`[expiry] ${err.message}`); } };
+setInterval(sweep, 2 * 60000).unref();
+sweep();
 
 app.listen(port, host, () => {
   console.log(`SaarthiMitra Admin API listening on http://${host}:${port}  (db: ${dbTarget()})`);

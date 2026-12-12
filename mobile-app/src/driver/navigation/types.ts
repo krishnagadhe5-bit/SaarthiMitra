@@ -13,7 +13,7 @@ export type MainStackParams = {
   Notifications: undefined;
   Sos: undefined;
   TyreBurst: undefined;
-  RequestSent: { id: string };
+  RequestSent: { id: string; publicId?: string };
   RequestDetail: { id: string };
   Chat: { id: string; publicId: string };
   Feedback: { id: string };

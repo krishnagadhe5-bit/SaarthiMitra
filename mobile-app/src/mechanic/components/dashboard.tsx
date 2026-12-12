@@ -177,7 +177,7 @@ export function DispatchPanel({ feed, maxKm, busy, onView, onGoAvailable, onRang
   return (
     <View style={panel}>
       <View accessible accessibilityRole="summary"
-        accessibilityLabel={`${n} ${headline} within ${maxKm} kilometres. Nearest is ${near.distanceKm} kilometres away: ${near.breakdownType}, ${timeAgo(near.createdAt)}${near.isDemo ? ". Demo sample, not a real request" : ""}.`}
+        accessibilityLabel={`${n} ${headline} within ${maxKm} kilometres. Nearest is ${near.distanceKm === null ? "at an unknown distance" : `${near.distanceKm} kilometres away`}: ${near.breakdownType}, ${timeAgo(near.createdAt)}${near.isDemo ? ". Demo sample, not a real request" : ""}.`}
         style={{ gap: space.md }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
           <Text style={[{ fontSize: 44, lineHeight: 50, fontWeight: "800", color: colors.ink }, NUM]}>{n}</Text>
@@ -193,7 +193,7 @@ export function DispatchPanel({ feed, maxKm, busy, onView, onGoAvailable, onRang
           <View style={{ flex: 1, gap: 4 }}>
             <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 6, flexWrap: "wrap" }}>
               <Text style={{ fontSize: font.sm, color: colors.orangeInk, fontWeight: "700" }}>Nearest</Text>
-              <Text style={[{ fontSize: font.lg + 2, lineHeight: 26, fontWeight: "800", color: colors.ink }, NUM]}>{near.distanceKm} km</Text>
+              <Text style={[{ fontSize: font.lg + 2, lineHeight: 26, fontWeight: "800", color: colors.ink }, NUM]}>{near.distanceKm === null ? "Distance unknown" : `${near.distanceKm} km`}</Text>
             </View>
             <Text style={{ fontSize: font.sm, lineHeight: 20, color: colors.ink, fontWeight: "600" }}>
               {near.breakdownType}<Text style={{ color: colors.muted, fontWeight: "400" }}>  ·  {timeAgo(near.createdAt)}</Text>
@@ -360,7 +360,7 @@ export interface ActivityItem { id: string; kind: Kind; text: string; at: string
 /** Stored notices plus currently open requests, newest first. No events are created here. */
 export function toActivity(notes: Notice[], feed: RequestFeed, limit = 6): ActivityItem[] {
   const fromNotes: ActivityItem[] = notes.map((n) => ({ id: n.id, kind: n.kind ?? "info", text: n.text, at: n.at, unread: !n.read }));
-  const fromFeed: ActivityItem[] = feed.state === "ok" ? feed.requests.map((r) => ({ id: "req-" + r.id, kind: "request", text: `${r.breakdownType}, ${r.distanceKm} km away`, at: r.createdAt, unread: false, demo: r.isDemo })) : [];
+  const fromFeed: ActivityItem[] = feed.state === "ok" ? feed.requests.map((r) => ({ id: "req-" + r.id, kind: "request", text: `${r.breakdownType}, ${r.distanceKm === null ? "distance unknown" : `${r.distanceKm} km away`}`, at: r.createdAt, unread: false, demo: r.isDemo })) : [];
   return [...fromNotes, ...fromFeed].sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
 }
 

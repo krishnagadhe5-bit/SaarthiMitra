@@ -298,5 +298,8 @@ const loc = { lat: LAT, lng: LNG, source: 'GPS', address: 'Test spot' };
   // Place-name lookup (OpenStreetMap Nominatim) – scripts/driver/place-selftest.ts
   await require('./place-selftest.ts').run(assert, (name, fn) => step(name, async () => { await fn(); }));
 
+  // Emergency rules (30-minute re-send rule, GPS freshness, SMS fallback recipient) – scripts/driver/emergency-selftest.ts
+  await require('./emergency-selftest.ts').run(assert, (name, fn) => step(name, async () => { await fn(); }));
+
   console.log(`\n${process.exitCode ? 'Some checks FAILED' : `All ${passed} local checks passed`}.`);
 })();

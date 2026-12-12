@@ -6,7 +6,8 @@ import * as api from "../../../mechanic/lib/api";
 import { Body, Button, Card, ErrorState, H1, Notice, PhotoGallery, Row, Screen, Spinner } from "../../../mechanic/components/ui";
 import { ContactRow, DemoBadge, KV } from "../../../mechanic/components/RequestCard";
 import { useLoad } from "../../../mechanic/components/useLoad";
-import { formatDateTime, placeLabel, truckLabel } from "../../../mechanic/lib/geo";
+import { acceptSafely } from "../../../mechanic/lib/retry";
+import { distanceNote, formatDateTime, kmLabel, placeLabel, truckLabel } from "../../../mechanic/lib/geo";
 import { callNumber, openDirections } from "../../../mechanic/lib/media";
 
 export default function RequestDetail() {
@@ -24,7 +25,7 @@ export default function RequestDetail() {
 
   const accept = async () => {
     setBusy(true);
-    try { await api.acceptRequest(r.id); toast.ok("Request accepted"); router.replace(`/mechanic/job/${r.id}` as Href); }
+    try { await acceptSafely(r.id); toast.ok("Request accepted"); router.replace(`/mechanic/job/${r.id}` as Href); }
     catch (e) { toast.error((e as Error).message); router.back(); } finally { setBusy(false); }
   };
 
@@ -38,7 +39,7 @@ export default function RequestDetail() {
         <KV label="Driver"><ContactRow r={r} /></KV>
         <KV label="Truck">{truckLabel(r.truck)}</KV>
         <KV label="Requested">{formatDateTime(r.createdAt)}</KV>
-        <KV label="Distance from you">{`${r.distanceKm} km`}</KV>
+        <KV label="Distance">{r.distanceKm === null ? kmLabel(null) : `${kmLabel(r.distanceKm)}, ${distanceNote(r.distanceFrom)}`}</KV>
         <KV label="Breakdown location">{placeLabel(r.location)}</KV>
         <KV label="Problem described">{r.description}</KV>
         <KV label="Damage photos"><PhotoGallery uris={r.photos} /></KV>

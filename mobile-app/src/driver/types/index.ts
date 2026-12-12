@@ -173,6 +173,12 @@ export interface ServiceRequest {
   /** true once the mechanic is within 1 km or has arrived: the request can no longer be cancelled from the app. */
   cancelLocked?: boolean;
   canRetrySearch: boolean;
+  /** Server: no mechanic accepted in time. Absent on older servers / local mode. */
+  expired?: boolean;
+  /** Server: how many nearby mechanics the request was sent to (0 = none online in range). Absent on older servers. */
+  mechanicsNotified?: number;
+  /** Server: the mechanic accepted but is not coming, so the driver may cancel even when cancelLocked. */
+  canCancelNoShow?: boolean;
   description: string | null;
   submittedVia: string;
   createdAt: string;

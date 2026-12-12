@@ -8,10 +8,11 @@ import * as SMS from 'expo-sms';
 import { Alert } from '../components/T';
 import { api, type BreakdownInput, type TyreInput } from '../api/endpoints';
 import { ApiError } from '../api/client';
-import { SOS_SMS_NUMBER } from '../config/env';
+import { SOS_SMS_NUMBER, EMERGENCY_HELPLINE } from '../config/env';
+import { isPendingTooOld, smsRecipient } from './emergencyRules';
 import { getJson, setJson, KEYS } from './storage';
 import { appendImage, type PickedImage } from './upload';
-import { mapsLink } from './location';
+import { getCurrentLocation, mapsLink } from './location';
 import { labelOf, BREAKDOWN_CATEGORIES } from '../constants/options';
 import type { DriverProfile, ServiceRequest } from '../types';
 
@@ -107,11 +108,18 @@ export async function submitEmergency(kind: 'BREAKDOWN' | 'TYRE', input: Breakdo
   }
 }
 
-/** Retry all locally saved emergencies (idempotent on the server). */
+/** True when this queued request is too old to be re-sent automatically (30 minutes). */
+export const isTooOld = (p: PendingEmergency) => isPendingTooOld(p.createdAt);
+
+/**
+ * Retry locally saved emergencies (idempotent on the server). A request older than 30 minutes is NOT re-sent
+ * automatically: the driver may have moved, so it waits for "Send again with my current location".
+ */
 export async function retryPending(): Promise<ServiceRequest[]> {
   const items = await listPending();
   const done: ServiceRequest[] = [];
   for (const p of items) {
+    if (isTooOld(p)) continue;
     const r = await submitEmergency(p.kind, p.input, p.images, p.truckLabel);
     if (r.request) done.push(r.request);
     else if (r.error && !r.error.isNetworkError) {
@@ -121,6 +129,20 @@ export async function retryPending(): Promise<ServiceRequest[]> {
     if (r.error?.isNetworkError) break;
   }
   return done;
+}
+
+/**
+ * Re-sends a saved request after taking a fresh GPS fix. The request details are kept; only the location
+ * and the saved time are replaced. Returns locationError when no fresh location could be read.
+ */
+export async function resendWithCurrentLocation(localId: string): Promise<SubmitOutcome & { locationError?: string }> {
+  const p = (await listPending()).find((x) => x.localId === localId);
+  if (!p) return { error: new ApiError('This request is no longer saved on the phone.', 0, 'UNKNOWN') };
+  const fix = await getCurrentLocation(true, { maxAgeMs: 2 * 60 * 1000, timeoutMs: 15000 });
+  if (!fix.payload) return { locationError: fix.error || 'Could not get your current location. Turn on GPS and try again.' };
+  const input = { ...p.input, location: fix.payload } as BreakdownInput | TyreInput;
+  await updatePending(localId, { input, createdAt: new Date().toISOString(), state: 'NOT_SENT' });
+  return submitEmergency(p.kind, input, p.images, p.truckLabel);
 }
 
 export function buildSmsText(p: PendingEmergency, profile: DriverProfile | null) {
@@ -145,11 +167,8 @@ export function buildSmsText(p: PendingEmergency, profile: DriverProfile | null)
  * The app can only report that the SMS app was opened; it cannot confirm delivery or server receipt.
  */
 export async function sendSmsFallback(p: PendingEmergency, profile: DriverProfile | null): Promise<boolean> {
-  const recipient = SOS_SMS_NUMBER || profile?.emergencyContact;
-  if (!recipient) {
-    Alert.alert('No SMS number', 'Add an emergency contact number in Profile → Personal information so SOS SMS can be sent.');
-    return false;
-  }
+  // Never "no number": with no SOS number and no emergency contact the text goes to the national helpline.
+  const { number: recipient } = smsRecipient(SOS_SMS_NUMBER, profile?.emergencyContact, EMERGENCY_HELPLINE);
   const available = await SMS.isAvailableAsync().catch(() => false);
   if (!available) {
     Alert.alert('SMS not available', 'This device cannot send SMS. Please call 112 or your emergency contact.');

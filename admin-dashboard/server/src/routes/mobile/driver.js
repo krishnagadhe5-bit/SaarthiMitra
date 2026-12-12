@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { getDb, tx, nowIso } from '../../db/index.js';
-import { ACTIVE_STATUSES } from '../../lib/constants.js';
+import { ACTIVE_STATUSES, EXPIRED_REASON, NO_SHOW_MINUTES } from '../../lib/constants.js';
 import { sendStoredFile } from '../../lib/storage.js';
 import { pushConfigured } from '../../lib/push.js';
 import { devCodesAllowed } from '../../lib/sms.js';
@@ -16,7 +16,7 @@ import { emailConfigured } from '../../lib/email.js';
 import { createEmailCode, verifyEmailCode, normalizeEmail, demoCodes } from '../../lib/emailCodes.js';
 import { demoLoginFor, startDemoLogin, isDemoAttempt, verifyDemoPassword } from '../../lib/demoLogin.js';
 import { startSupabaseEmail, confirmedEmailOf, pendingRegistration, finishSupabaseEmail } from '../../lib/supabaseEmail.js';
-import { livePosition, bestDistance } from '../../lib/location.js';
+import { livePosition, bestDistance, distanceKm } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
   endSession, appAuth, notifyApp, notifyMechanic, pushNewRequestToMechanics, registerDevice, unregisterDevice, sniffType, storeFile, addRequestMedia, mediaPath, nextRequestId, addRequestEvent,
@@ -625,6 +625,20 @@ const TYRE_POSITIONS = {
 // The driver may cancel until the mechanic is close: see CANCEL_LOCK_KM. Arrival always ends it.
 const CANCELLABLE = ['pending', 'accepted', 'mechanic_assigned', 'on_the_way'];
 const cancelLocked = (r, app) => !!app?.cancel_locked_at || ['arrived', 'in_progress'].includes(r.status);
+/**
+ * "The mechanic did not come": the driver may cancel an accepted request (even one that is locked, or marked
+ * arrived without the phone ever being near) when NO_SHOW_MINUTES have passed since the mechanic accepted, and the
+ * mechanic has neither a proximity-checked arrival nor a fresh position within 2 km of the breakdown.
+ */
+function isNoShow(r, app, events, mechanic) {
+  if (!r.mechanic_id || !['mechanic_assigned', 'on_the_way', 'arrived'].includes(r.status)) return false;
+  const timeline = app?.timeline ? JSON.parse(app.timeline) : [];
+  if (timeline.some((t) => t.status === 'arrived' && t.verified)) return false;
+  const live = mechanic ? livePosition(mechanic) : null;
+  if (live?.fresh && r.lat != null && distanceKm(live.lat, live.lng, r.lat, r.lng) <= 2) return false;
+  const accepted = [...events].reverse().find((e) => e.status === 'mechanic_assigned')?.created_at ?? r.updated_at;
+  return Date.now() - Date.parse(accepted) >= NO_SHOW_MINUTES * 60000;
+}
 const ACTOR = { customer: 'DRIVER', mechanic: 'PROVIDER', staff: 'SYSTEM', system: 'SYSTEM' };
 
 async function providerOf(db, m) {
@@ -647,8 +661,9 @@ async function requestOf(db, r) {
   const loc = app?.location ? JSON.parse(app.location) : {};
   const events = await db.prepare('SELECT status, note, actor_type, created_at FROM request_events WHERE request_id = ? ORDER BY created_at, id').all(r.id);
   let assignment = null;
+  const assigned = r.mechanic_id ? await db.prepare('SELECT * FROM mechanics WHERE id = ?').get(r.mechanic_id) : null;
   if (r.mechanic_id && r.status !== 'cancelled') {
-    const m = await db.prepare('SELECT * FROM mechanics WHERE id = ?').get(r.mechanic_id);
+    const m = assigned;
     const live = livePosition(m);
     assignment = {
       id: `${r.id}-${m.id}`, status: 'ACCEPTED', distanceKm: bestDistance(m, r.lat, r.lng).km, etaMinutes: null,
@@ -661,7 +676,8 @@ async function requestOf(db, r) {
   return {
     id: r.id, publicId: r.id, type: app?.type ?? 'BREAKDOWN', status, statusLabel,
     isTerminal: r.status === 'completed' || r.status === 'cancelled', canCancel: CANCELLABLE.includes(r.status) && !cancelLocked(r, app),
-    cancelLocked: cancelLocked(r, app), canRetrySearch: false,
+    cancelLocked: cancelLocked(r, app), canRetrySearch: false, canCancelNoShow: isNoShow(r, app, events, assigned),
+    expired: r.status === 'cancelled' && r.cancel_reason === EXPIRED_REASON, mechanicsNotified: app?.mechanics_notified ?? 0,
     description: r.description ?? null, submittedVia: 'APP', createdAt: r.created_at, updatedAt: r.updated_at, completedAt: r.completed_at ?? null,
     driverConfirmedAt: app?.driver_confirmed_at ?? null, cancelReason: r.cancel_reason ?? null,
     location: r.lat == null ? null : { lat: r.lat, lng: r.lng, address: r.address ?? null, city: r.city ?? null, state: loc.state ?? null, source: loc.source ?? 'GPS' },
@@ -742,7 +758,8 @@ async function createRequest(req, res, { type, category, categoryId, priority, d
     await notifyApp(db, 'driver', u.id, 'REQUEST', notice[0], notice[1].replace('{id}', id), id);
     track('driver_app', u.id, 'service_request_created', { request_type: type, category, priority });
     // Tyre requests are offered to nearby mechanics just like breakdown SOS; staff can still assign one.
-    await pushNewRequestToMechanics(db, { id, lat: loc.lat, lng: loc.lng, city: loc.city }, type === 'TYRE' ? 'Tyre burst / replacement' : BREAKDOWN_CATEGORIES[category]?.label ?? 'Breakdown');
+    const notified = await pushNewRequestToMechanics(db, { id, lat: loc.lat, lng: loc.lng, city: loc.city }, type === 'TYRE' ? 'Tyre burst / replacement' : BREAKDOWN_CATEGORIES[category]?.label ?? 'Breakdown');
+    await db.prepare('UPDATE request_app SET mechanics_notified = ? WHERE request_id = ?').run(notified, id);
     return requestOf(db, await loadRequest(db, u.id, id));
   });
   res.json(out);
@@ -808,17 +825,29 @@ router.get('/requests/:id', auth, async (req, res) => {
 });
 
 router.post('/requests/:id/cancel', auth, async (req, res) => {
-  const reason = optStr(req.body?.reason, 300) ?? 'Cancelled by driver';
+  const said = optStr(req.body?.reason, 300);
   const out = await tx(async (db) => {
     const r = await loadRequest(db, req.user.id, req.params.id);
-    if (cancelLocked(r, await db.prepare('SELECT cancel_locked_at FROM request_app WHERE request_id = ?').get(r.id))) throw new AppError(409, CANCEL_LOCKED_MESSAGE, 'CANCEL_LOCKED');
-    if (!CANCELLABLE.includes(r.status)) throw new AppError(409, 'This request can no longer be cancelled.', 'NOT_CANCELLABLE');
+    const app = await db.prepare('SELECT * FROM request_app WHERE request_id = ?').get(r.id);
+    const events = await db.prepare('SELECT status, created_at FROM request_events WHERE request_id = ? ORDER BY created_at, id').all(r.id);
+    const noShow = isNoShow(r, app, events, r.mechanic_id ? await db.prepare('SELECT * FROM mechanics WHERE id = ?').get(r.mechanic_id) : null);
+    if (!noShow) {
+      if (cancelLocked(r, app)) throw new AppError(409, CANCEL_LOCKED_MESSAGE, 'CANCEL_LOCKED');
+      if (!CANCELLABLE.includes(r.status)) throw new AppError(409, 'This request can no longer be cancelled.', 'NOT_CANCELLABLE');
+    }
+    const reason = noShow ? 'mechanic_no_show' : said ?? 'Cancelled by driver';
     const now = nowIso();
     await db.prepare(`UPDATE requests SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, cancelled_by = 'customer', updated_at = ? WHERE id = ?`)
       .run(now, reason, now, r.id);
-    await addRequestEvent(db, r.id, 'cancelled', `Cancelled by the driver. Reason: ${reason}`, 'customer', req.user.id);
-    if (r.mechanic_id) await notifyMechanic(db, r.mechanic_id, 'info', `The driver cancelled request ${r.id}.`, r.id);
-    track('driver_app', req.user.id, 'service_request_cancelled', { had_mechanic: r.mechanic_id ? 'yes' : 'no' });
+    await addRequestEvent(db, r.id, 'cancelled', noShow
+      ? `Cancelled by the driver because the mechanic did not arrive (mechanic_no_show).${said ? ` Driver's note: ${said}` : ''}`
+      : `Cancelled by the driver. Reason: ${reason}`, 'customer', req.user.id);
+    if (r.mechanic_id) {
+      await notifyMechanic(db, r.mechanic_id, 'cancelled', noShow
+        ? `The driver cancelled request ${r.id} because you did not reach the breakdown in time.`
+        : `The driver cancelled request ${r.id}.`, r.id);
+    }
+    track('driver_app', req.user.id, 'service_request_cancelled', { had_mechanic: r.mechanic_id ? 'yes' : 'no', ...(noShow ? { no_show: 'yes' } : {}) });
     return requestOf(db, await loadRequest(db, req.user.id, r.id));
   });
   res.json(out);

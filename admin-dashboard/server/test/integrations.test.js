@@ -153,9 +153,9 @@ test('request life cycle: each event is pushed once, to the right phones', async
   assert.equal(sent.length, 0);
 
   assert.equal((await app('POST', `/mechanic/jobs/${id}/trip`, { token: near.token, body: { to: 'travelling', by: 'manual' } })).status, 200);
-  assert.equal((await app('POST', `/mechanic/jobs/${id}/trip`, { token: near.token, body: { to: 'arrived', by: 'manual' } })).status, 200);
+  assert.equal((await app('POST', `/mechanic/jobs/${id}/trip`, { token: near.token, body: { to: 'arrived', by: 'manual', lat: 18.4501, lng: 73.8601 } })).status, 200);
   await settle();
-  assert.deepEqual(to(T.driver).map((m) => m.title), ['Mechanic on the way', 'Mechanic arrived']);
+  assert.deepEqual(to(T.driver).map((m) => m.title), ['Mechanic on the way', 'Mechanic is nearby', 'Mechanic arrived']); // the arrival reports a position within 1 km
 
   sent.length = 0;
   const done = await app('POST', `/mechanic/jobs/${id}/complete`, { token: near.token, body: { issues: ['Engine repair'], items: [], labour: 500, partsUsed: '', photos: [] } });
@@ -335,7 +335,7 @@ test('analytics: off without settings; events carry no personal data and only sa
   }
 
   setAnalyticsSender(async () => { throw new Error('Google Analytics is unreachable'); });
-  assert.equal((await app('POST', `/mechanic/jobs/${r.json.id}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual' } })).status, 200);
+  assert.equal((await app('POST', `/mechanic/jobs/${r.json.id}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual', lat: 18.4501, lng: 73.8601 } })).status, 200);
   const done = await app('POST', `/mechanic/jobs/${r.json.id}/complete`, { token: mech.token, body: { issues: ['Engine repair'], items: [], labour: 500, partsUsed: '', photos: [] } });
   assert.equal(done.status, 200, 'the job is saved even when analytics cannot be reached');
   await settle();

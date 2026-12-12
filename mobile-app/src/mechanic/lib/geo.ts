@@ -18,6 +18,12 @@ export function distanceM(a: LatLng, b: LatLng): number {
   return 2 * 6371000 * Math.asin(Math.sqrt(h));
 }
 
+/** Straight-line distance for display; never "0 km" when the distance is simply unknown. */
+export const kmLabel = (km: number | null | undefined) => (typeof km === "number" ? `${km} km` : "Distance unknown");
+/** What a request's distance is measured from, in few words. */
+export const distanceNote = (from?: "location" | "garage") =>
+  from === "garage" ? "straight-line km from your garage" : from === "location" ? "straight-line km from your current location" : "straight-line km";
+
 export const distanceLabel = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
 
 export const directionsUrl = (to: LatLng) =>

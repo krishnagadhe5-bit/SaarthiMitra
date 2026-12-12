@@ -484,6 +484,7 @@ CREATE TABLE IF NOT EXISTS request_app (
   invoice_at          TEXT,
   driver_confirmed_at TEXT,
   cancel_locked_at    TEXT,              -- set when the mechanic came within 1 km: the driver can no longer cancel
+  mechanics_notified  INTEGER NOT NULL DEFAULT 0, -- how many mechanics the new request was offered to
   UNIQUE (user_id, client_request_id)
 );
 

@@ -7,6 +7,7 @@ import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { showMessage } from "../lib/media";
 import { File, Paths } from "expo-file-system";
+import { completeSafely } from "../lib/retry";
 import * as api from "../lib/api";
 import { useToast } from "../context/Toast";
 import type { RequestView } from "../types";
@@ -197,7 +198,7 @@ export function FinishSheet({ job, visible, onClose, onDone }: { job: RequestVie
     setErr(e);
     if (Object.keys(e).length) { toast.error("Please fill in the required fields."); return; }
     setBusy(true);
-    try { onDone(await api.completeJob(job.id, { issues, otherIssue: issues.includes(OTHER_ISSUE) ? other : undefined, partsUsed, items, labour: lab, photos, completedAt: whenToIso(when) })); }
+    try { onDone(await completeSafely(job.id, { issues, otherIssue: issues.includes(OTHER_ISSUE) ? other : undefined, partsUsed, items, labour: lab, photos, completedAt: whenToIso(when) })); }
     catch (x) { toast.error((x as Error).message); } finally { setBusy(false); }
   };
 

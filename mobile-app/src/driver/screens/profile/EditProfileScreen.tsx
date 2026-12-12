@@ -53,7 +53,14 @@ export function EditProfileScreen({ navigation }: MainScreen<'EditProfile'>) {
       const body = { ...f, fullName: f.fullName.trim(), email: f.email.trim(), emergencyContact: ec };
       const r = await runOrQueue<DriverProfile>('Update profile', 'PUT', '/drivers/me', body);
       setLang(f.preferredLanguage);
-      if (r.queued) Alert.alert('Saved on phone', 'No internet. Your changes will be sent automatically when you are online.');
+      if (r.queued) {
+        // Offline: use the edit on this phone right away (the emergency contact is needed for SOS SMS), and sync later.
+        setProfile({
+          ...profile, fullName: body.fullName, email: body.email || null, address: body.address || null, city: body.city || null,
+          state: body.state || null, emergencyContact: ec || null, preferredLanguage: body.preferredLanguage,
+        });
+        Alert.alert('Saved on phone', 'No internet. Your changes will be sent automatically when you are online.');
+      }
       else if (r.result) setProfile(r.result);
       navigation.goBack();
     } catch (err) {

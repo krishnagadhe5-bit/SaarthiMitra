@@ -5,8 +5,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { MainStackParams } from '../../navigation/types';
 import { Alert, Text } from '../../components/T';
 import { colors, spacing } from '../../constants/theme';
-import { Badge, Button, Card, confirmDialog, Icon, Screen, SectionHeader, Toggle } from '../../components/ui';
+import { Badge, Button, Card, Icon, Screen, SectionHeader, Toggle } from '../../components/ui';
 import { useApp } from '../../context/AppContext';
+import { useConfirmLogout } from '../../hooks/useConfirmLogout';
 import { useAuth } from '../../context/AuthContext';
 import { runOrQueue, flushQueue, removeAction } from '../../services/offlineQueue';
 import { openSettings, type PermissionState } from '../../services/location';
@@ -23,6 +24,7 @@ const PERMISSION_LABEL: Record<PermissionState, string> = { granted: 'Allowed', 
 export function SettingsScreen() {
   const { t, locationPermission, refreshLocation, queue, serverConfig, isOnline } = useApp();
   const { profile, setProfile, signOut } = useAuth();
+  const confirmLogout = useConfirmLogout();
   const navigation = useNavigation<NativeStackNavigationProp<MainStackParams>>();
   if (!profile) return null;
 
@@ -118,7 +120,7 @@ export function SettingsScreen() {
         <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: 4 }}>Requests: {serverConfig?.requestsEnabled === false ? 'cannot be sent yet – saved on this phone only' : 'sent to the SaarthiMitra service'}</Text>
         {LOCAL_MODE ? (
           <Button small title="Delete local data" icon="delete-outline" variant="secondary" style={{ marginTop: spacing.md }}
-            onPress={() => confirmDialog('Delete local data?', 'This removes your account, trucks, documents, saved requests, fuel log, journeys, FASTag and toll entries from this phone and logs you out.', 'Delete', async () => { await resetLocalDb(); await clearAllDriverData(); await signOut(); }, true)} />
+            onPress={() => confirmLogout('Delete local data?', 'This removes your account, trucks, documents, saved requests, fuel log, journeys, FASTag and toll entries from this phone and logs you out.', 'Delete', async () => { await resetLocalDb(); await clearAllDriverData(); await signOut(); })} />
         ) : null}
       </Card>
     </Screen>

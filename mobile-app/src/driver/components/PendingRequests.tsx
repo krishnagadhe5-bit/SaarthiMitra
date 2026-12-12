@@ -4,6 +4,7 @@ import { Text } from './T';
 import { colors, font, radius, spacing } from '../constants/theme';
 import { Badge, Button, Card, Icon, KeyValue } from './ui';
 import { formatDateTime, timeAgo } from '../utils/format';
+import { isPendingTooOld } from '../services/emergencyRules';
 import type { PendingEmergency } from '../services/emergency';
 import type { BreakdownInput, TyreInput } from '../api/endpoints';
 import { labelOf, BREAKDOWN_CATEGORIES } from '../constants/options';
@@ -17,10 +18,16 @@ export function reasonOf(p: PendingEmergency): string {
   return 'It could not be delivered yet.';
 }
 
+/** Queued requests older than 30 minutes are not re-sent automatically. */
+const tooOld = (p: PendingEmergency) => isPendingTooOld(p.createdAt);
+const TOO_OLD_TEXT = 'Not sent: older than 30 minutes';
+
 export const pendingTitle = (p: PendingEmergency) => (p.kind === 'BREAKDOWN' ? 'SOS Request Not Sent' : 'Tyre Request Not Sent');
 
 export interface PendingActions {
   onRetry: () => void;
+  /** Takes a fresh GPS fix and sends the saved request again (for requests older than 30 minutes). */
+  onResend: () => void;
   onSms: () => void;
   onDiscard: () => void;
   retrying: boolean;
@@ -65,12 +72,13 @@ export function PendingBanner({ items, actionsFor, retrying, onRetry }: {
         <Icon name="alert-circle-outline" size={20} color={colors.warningText} />
         <View style={{ flex: 1, marginHorizontal: spacing.sm }}>
           <Text style={st.title} numberOfLines={1}>{many ? `${items.length} requests not sent` : pendingTitle(items[0])}</Text>
-          <Text style={st.text} numberOfLines={1}>{many ? tx('Saved on this device. None has been delivered.') : tx(reasonOf(items[0]))}</Text>
+          <Text style={st.text} numberOfLines={2}>{many ? tx('Saved on this device. None has been delivered.') : `${tooOld(items[0]) ? tx(TOO_OLD_TEXT) : tx(reasonOf(items[0]))} · ${tx(timeAgo(items[0].createdAt))}`}</Text>
         </View>
         <Pressable onPress={() => setHidden(true)} hitSlop={12} accessibilityLabel="Dismiss"><Icon name="close" size={18} color={colors.textMuted} /></Pressable>
       </View>
       <View style={st.actions}>
-        <Pressable onPress={onRetry} disabled={retrying} accessibilityRole="button" hitSlop={6}><Text style={st.action}>{retrying ? '…' : 'Retry'}</Text></Pressable>
+        {items.some((p) => !tooOld(p)) ? <Pressable onPress={onRetry} disabled={retrying} accessibilityRole="button" hitSlop={6}><Text style={st.action}>{retrying ? '…' : 'Retry'}</Text></Pressable> : null}
+        {items.some(tooOld) ? <Pressable onPress={() => actionsFor(items.find(tooOld)!).onResend()} accessibilityRole="button" hitSlop={6}><Text style={st.action}>Send again with my current location</Text></Pressable> : null}
         <Pressable onPress={() => setExpanded((e) => !e)} accessibilityRole="button" accessibilityState={{ expanded }} hitSlop={6} style={st.detailsBtn}>
           <Text style={st.action}>Details</Text>
           <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.primary} />
@@ -85,9 +93,10 @@ export function PendingBanner({ items, actionsFor, retrying, onRetry }: {
               <View key={p.localId} style={st.item}>
                 <Text style={st.itemTitle}>{p.kind === 'BREAKDOWN' ? 'Emergency SOS' : 'Tyre Burst'} · {summaryOf(p)}</Text>
                 <Text style={st.itemMeta}>{formatDateTime(p.createdAt)} ({timeAgo(p.createdAt)})</Text>
-                <Text style={st.itemMeta}>{tx('Status')}: {tx('Not sent')} · {tx(reasonOf(p))}</Text>
+                <Text style={st.itemMeta}>{tx('Status')}: {tooOld(p) ? tx(TOO_OLD_TEXT) : `${tx('Not sent')} · ${tx(reasonOf(p))}`}</Text>
                 {p.state === 'SMS_OPENED' ? <Text style={st.itemMeta}>{tx('SMS app was opened. Delivery is not confirmed.')}</Text> : null}
                 <View style={st.itemActions}>
+                  {tooOld(p) ? <Pressable onPress={a.onResend} accessibilityRole="button" hitSlop={6}><Text style={st.action}>Send again with my current location</Text></Pressable> : null}
                   <Pressable onPress={a.onSms} accessibilityRole="button" hitSlop={6}><Text style={st.action}>Send by SMS</Text></Pressable>
                   <Pressable onPress={a.onDiscard} accessibilityRole="button" hitSlop={6}><Text style={[st.action, { color: colors.danger }]}>Discard</Text></Pressable>
                 </View>
@@ -107,7 +116,7 @@ function PendingDetails({ p }: { p: PendingEmergency }) {
       <KeyValue label="Request type" value={p.kind === 'BREAKDOWN' ? 'Emergency SOS' : 'Tyre Burst'} />
       <KeyValue label="Details" value={summaryOf(p)} />
       <KeyValue label="Saved" value={`${formatDateTime(p.createdAt)} (${timeAgo(p.createdAt)})`} />
-      <KeyValue label="Status" value="Not sent – saved on this phone" />
+      <KeyValue label="Status" value={tooOld(p) ? TOO_OLD_TEXT : 'Not sent – saved on this phone'} />
       <KeyValue label="Reason" value={reasonOf(p)} />
       {p.attempts > 1 ? <KeyValue label="Attempts" value={String(p.attempts)} /> : null}
       {p.state === 'SMS_OPENED' ? <KeyValue label="SMS" value="SMS app was opened. Delivery is not confirmed." /> : null}
@@ -128,12 +137,18 @@ export function PendingRequestCard({ p, actions }: { p: PendingEmergency; action
       </View>
       <Text style={st.text}>{summaryOf(p)} · {formatDateTime(p.createdAt)}</Text>
       <Text style={st.text}>{reasonOf(p)}</Text>
+      <Text style={st.text}>{timeAgo(p.createdAt)}</Text>
       <Pressable onPress={() => setOpen((o) => !o)} style={{ marginTop: 6, alignSelf: 'flex-start' }}>
         <Text style={st.action}>{open ? 'Hide details' : 'View Details →'}</Text>
       </Pressable>
       {open ? <PendingDetails p={p} /> : null}
       <View style={{ gap: spacing.sm, marginTop: spacing.md }}>
-        <Button small title="Try sending again" icon="send" loading={actions.retrying} onPress={actions.onRetry} />
+        {tooOld(p) ? (
+          <>
+            <Text style={st.text}>{TOO_OLD_TEXT}. Your location may have changed, so it is not sent automatically.</Text>
+            <Button small title="Send again with my current location" icon="crosshairs-gps" onPress={actions.onResend} />
+          </>
+        ) : <Button small title="Try sending again" icon="send" loading={actions.retrying} onPress={actions.onRetry} />}
         <Button small title="Send by SMS" icon="message-text" variant="secondary" onPress={actions.onSms} />
         <Button small title="Discard Request" icon="delete-outline" variant="ghost" onPress={actions.onDiscard} />
       </View>

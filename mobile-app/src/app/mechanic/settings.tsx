@@ -41,7 +41,6 @@ export default function SettingsScreen() {
 
   const rows: [keyof Settings, string, string][] = [
     ["notifyPush", "App notifications", "New requests and job updates"],
-    ["notifySound", "Alert sound", "Play a loud sound for emergency requests"],
   ];
 
   return (

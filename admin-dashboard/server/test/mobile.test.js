@@ -226,7 +226,7 @@ test('completion, confirmation, rating and what the console records', async () =
   const mechanicId = await submitAndApprove(mech);
   const id = (await sos(token, 'client-ref-1001')).json.id;
   await app('POST', `/mechanic/requests/${id}/accept`, { token: mech.token });
-  await app('POST', `/mechanic/jobs/${id}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual' } });
+  await app('POST', `/mechanic/jobs/${id}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual', lat: 18.4501, lng: 73.8601 } });
   const done = await app('POST', `/mechanic/jobs/${id}/complete`, {
     token: mech.token,
     body: { issues: ['Radiator hose'], partsUsed: 'Hose', items: [{ name: 'Radiator hose', qty: 2, unitPrice: 350.5 }], labour: 800, completedAt: new Date().toISOString(), photos: [PNG] },
@@ -254,7 +254,7 @@ test('completion, confirmation, rating and what the console records', async () =
   assert.equal(detail.request.is_demo, 0);
   assert.equal(detail.mechanic.id, mechanicId);
   assert.deepEqual(detail.events.map((e) => [e.status, e.actor_type]),
-    [['pending', 'customer'], ['mechanic_assigned', 'mechanic'], ['on_the_way', 'mechanic'], ['arrived', 'mechanic'], ['completed', 'mechanic']]);
+    [['pending', 'customer'], ['mechanic_assigned', 'mechanic'], ['mechanic_assigned', 'mechanic'] /* within 1 km */, ['on_the_way', 'mechanic'], ['arrived', 'mechanic'], ['completed', 'mechanic']]);
   assert.equal(detail.review.rating, 4);
   const ticket = await getDb().prepare("SELECT type, channel, category, mechanic_id, is_demo FROM support_tickets WHERE request_id = ?").get(id);
   assert.deepEqual({ ...ticket }, { type: 'complaint', channel: 'app', category: 'service_quality', mechanic_id: mechanicId, is_demo: 0 });
@@ -334,7 +334,7 @@ test('data export and deletion: Excel by day with driver/mechanic filters; perma
   const otherId = (await sos(other.accessToken, 'client-ref-4002')).json.id;
   await app('POST', `/requests/${id}/media`, { token: driver.accessToken, form: photoForm({}, 'files') });
   await app('POST', `/mechanic/requests/${id}/accept`, { token: mech.token });
-  await app('POST', `/mechanic/jobs/${id}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual' } });
+  await app('POST', `/mechanic/jobs/${id}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual', lat: 18.4501, lng: 73.8601 } });
   await app('POST', `/mechanic/jobs/${id}/complete`, { token: mech.token, body: { issues: ['Clutch'], items: [], labour: 900, completedAt: new Date().toISOString(), photos: [], partsUsed: '' } });
   const userId = Number((await app('GET', '/drivers/me', { token: driver.accessToken })).json.id);
 
@@ -426,11 +426,14 @@ test('cancel lock: the driver can cancel until the mechanic is within 1 km or ha
   const ops = await login('operations_manager');
   assert.equal((await call('POST', `/requests/${second}/cancel`, { cookie: ops, body: { reason: 'Driver reported the mechanic asked for cash outside the app.' } })).status, 200);
 
-  // No GPS: marking arrival by hand locks it as well.
+  // Marking arrival by hand needs a recent position near the breakdown (it used to work from anywhere, which was the bug).
   const third = (await sos(token, 'client-ref-5003')).json.id;
   await app('POST', `/mechanic/requests/${third}/accept`, { token: mech.token });
   assert.equal((await view(third)).canCancel, true);
-  await app('POST', `/mechanic/jobs/${third}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual' } });
+  const tooFar = await app('POST', `/mechanic/jobs/${third}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual' } });
+  assert.deepEqual([tooFar.status, tooFar.json.error.code], [409, 'TOO_FAR']);
+  assert.equal((await view(third)).canCancel, true, 'a refused arrival changes nothing');
+  await app('POST', `/mechanic/jobs/${third}/trip`, { token: mech.token, body: { to: 'arrived', by: 'manual', lat: 18.4501, lng: 73.8601 } });
   assert.deepEqual([(await view(third)).canCancel, (await view(third)).cancelLocked], [false, true]);
   assert.equal((await app('POST', `/requests/${third}/cancel`, { token })).status, 409);
 });

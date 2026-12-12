@@ -40,7 +40,7 @@ export function MechanicDetailScreen({ route, navigation }: MainScreen<'Mechanic
     setSending(true);
     try {
       const r = await api.requestMechanic({ mechanicId: m.id, clientRequestId, category, description: description.trim() || undefined, location });
-      navigation.replace('RequestSent', { id: r.id });
+      navigation.replace('RequestSent', { id: r.id, publicId: r.publicId });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'ACTIVE_REQUEST_EXISTS') {
         const rid = (e.details as { requestId?: string })?.requestId;

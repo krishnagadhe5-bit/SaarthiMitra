@@ -17,7 +17,8 @@ export const unregisterFromPush = (): Promise<void> => disablePush("mechanic", a
 /** Where a tapped notification should take the mechanic. */
 export function handleNotificationTap(data: PushData | undefined): string {
   if (data?.requestId && data.type === "sos") return `/mechanic/request/${data.requestId}`; // a request waiting to be accepted
-  if (data?.requestId && data.type === "accepted") return `/mechanic/job/${data.requestId}`; // accepted by, or assigned to, this mechanic
+  // accepted by, or assigned to, this mechanic; a cancelled request is shown (with its banner) on the same job screen
+  if (data?.requestId && (data.type === "accepted" || data.type === "cancelled")) return `/mechanic/job/${data.requestId}`;
   return "/mechanic/notifications";
 }
 

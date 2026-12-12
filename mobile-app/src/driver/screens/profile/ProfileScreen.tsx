@@ -4,10 +4,11 @@ import { Text } from '../../components/T';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { colors, spacing } from '../../constants/theme';
-import { Badge, Card, confirmDialog, Icon, Loader, Notice, Screen, SectionHeader } from '../../components/ui';
+import { Badge, Card, Icon, Loader, Notice, Screen, SectionHeader } from '../../components/ui';
 import { DriverProfileCard, Logo } from '../../components/cards';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
+import { useConfirmLogout } from '../../hooks/useConfirmLogout';
 import type { MainStackParams } from '../../navigation/types';
 import type { IconName } from '../../constants/options';
 import { KYC_LABEL, toneOf } from '../../utils/format';
@@ -38,6 +39,7 @@ export function ProfileScreen() {
   const navigation = useNavigation<Nav>();
   const { profile, refreshProfile, signOut, profileFromCache } = useAuth();
   const { t, queue } = useApp();
+  const confirmLogout = useConfirmLogout();
   const [refreshing, setRefreshing] = useState(false);
 
   useFocusEffect(useCallback(() => {
@@ -87,7 +89,7 @@ export function ProfileScreen() {
       </Group>
 
       <Card>
-        <Row icon="logout" label={t('logout')} danger onPress={() => confirmDialog('Log out?', 'You will need a verification code to log in again. Unsent offline data on this phone will be removed.', 'Log out', signOut, true)} />
+        <Row icon="logout" label={t('logout')} danger onPress={() => confirmLogout('Log out?', 'You will need a verification code to log in again. Unsent offline data on this phone will be removed.', 'Log out', signOut)} />
       </Card>
       <View style={{ alignItems: 'center', marginTop: spacing.lg }}>
         <Logo size={44} />

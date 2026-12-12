@@ -291,7 +291,7 @@ router.post('/:id/cancel', requirePermission('requests.manage'), async (req, res
     await db.prepare(`UPDATE requests SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, cancelled_by = 'staff',
                 updated_at = ? WHERE id = ?`).run(now, reason, now, id);
     await addEvent(db, id, 'cancelled', `Cancelled by staff. Reason: ${reason}`, req.staff.id);
-    if (r.mechanic_id) await notifyMechanic(db, r.mechanic_id, 'info', `Request ${id} was cancelled by SaarthiMitra.`, id);
+    if (r.mechanic_id) await notifyMechanic(db, r.mechanic_id, 'cancelled', `Request ${id} was cancelled by SaarthiMitra.`, id);
     if (!r.is_demo) await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Request cancelled', `Your request ${id} was cancelled by SaarthiMitra. Reason: ${reason}`, id);
     await audit(req, 'request.cancel', {
       entityType: 'request', entityId: id, summary: `Cancelled request ${id}`, details: { from: r.status, reason },

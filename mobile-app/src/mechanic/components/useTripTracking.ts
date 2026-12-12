@@ -21,14 +21,17 @@ export type TripState =
   | { kind: "ask" } // permission not decided yet
   | { kind: "denied"; canAskAgain: boolean }
   | { kind: "gps_off" }
-  | { kind: "searching" }
-  | { kind: "watching"; distanceM: number; accuracyM: number }
+  | { kind: "searching"; since: number }
+  | { kind: "watching"; distanceM: number; accuracyM: number; at: number } // `at`: when this fix arrived
   | { kind: "error"; message: string };
+
+/** No fix for this long counts as a stale position (the mechanic may then mark arrival by hand). */
+export const STALE_FIX_MS = 60000;
 
 /**
  * Foreground-only trip tracking for one job. Watches the phone's real location ONLY while the job screen
- * is open and the app is in front, and stops otherwise. No background tracking, nothing is sent anywhere:
- * the result only moves this job's local status forward (accepted -> travelling -> arrived).
+ * is open and the app is in front, and stops otherwise. There is no background tracking: that needs
+ * expo-task-manager and the expo-location plugin's background/foreground-service flags, neither of which is set up.
  */
 export function useTripTracking(
   dest: LatLng | null, step: "accepted" | "travelling" | null, onReach: (to: "travelling" | "arrived") => Promise<boolean>,
@@ -64,14 +67,14 @@ export function useTripTracking(
         if (!perm.granted) { setState(perm.canAskAgain && perm.status !== "denied" ? { kind: "ask" } : { kind: "denied", canAskAgain: perm.canAskAgain }); return; }
         if (!(await Location.hasServicesEnabledAsync())) { if (!dead) setState({ kind: "gps_off" }); return; }
         if (dead) return;
-        setState({ kind: "searching" });
+        setState({ kind: "searching", since: Date.now() });
         sub = await Location.watchPositionAsync(
           { accuracy: Location.Accuracy.High, timeInterval: 5000, distanceInterval: 10 },
           (pos) => {
             if (dead) return;
             const d = distanceM({ lat: pos.coords.latitude, lng: pos.coords.longitude }, { lat, lng });
             const acc = pos.coords.accuracy ?? 9999;
-            setState({ kind: "watching", distanceM: d, accuracyM: acc });
+            setState({ kind: "watching", distanceM: d, accuracyM: acc, at: Date.now() });
             if (acc > MAX_ACCURACY_M) return;
             const near = d <= NEAR_M;
             if (Date.now() - reported.current.at >= REPORT_EVERY_MS || (near && !reported.current.near)) {

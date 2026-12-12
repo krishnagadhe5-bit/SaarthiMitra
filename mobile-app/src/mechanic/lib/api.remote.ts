@@ -10,6 +10,7 @@ import { Platform } from "react-native";
 import { MECHANIC_API_URL } from "../config";
 import type { JobStatus, LatLng, Mechanic, MechanicView, Notice, RequestView, ShopView } from "../types";
 import type { CompletionInput, RequestFeed } from "./api.local";
+import { HttpError } from "./errors";
 
 const TOKEN_KEY = "sm_mechanic_token";
 const TIMEOUT_MS = 20000;
@@ -26,9 +27,6 @@ const tokens = {
   },
 };
 
-class HttpError extends Error {
-  constructor(message: string, public status: number) { super(message); }
-}
 
 async function call<T>(method: "GET" | "POST" | "PATCH" | "PUT", path: string, body?: unknown, opts: { auth?: boolean; timeoutMs?: number } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -48,10 +46,10 @@ async function call<T>(method: "GET" | "POST" | "PATCH" | "PUT", path: string, b
   } finally {
     clearTimeout(timer);
   }
-  const json = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  const json = (await res.json().catch(() => null)) as { error?: { message?: string; code?: string } } | null;
   if (!res.ok) {
     if (res.status === 401 && opts.auth !== false) await tokens.clear();
-    throw new HttpError(json?.error?.message || "Something went wrong. Please try again.", res.status);
+    throw new HttpError(json?.error?.message || "Something went wrong. Please try again.", res.status, json?.error?.code);
   }
   return json as T;
 }
@@ -139,7 +137,12 @@ export async function demoSetStatus(): Promise<MechanicView> {
 // ---------- requests & jobs ----------
 export async function listOpenRequests(): Promise<RequestFeed> {
   const p = await knownPosition();
-  return call("GET", `/requests${p ? `?lat=${p.lat}&lng=${p.lng}` : ""}`);
+  const r = await call<{ state?: string; reason?: string; blocked?: string; activeJobId?: string; distanceFrom?: "location" | "garage"; requests?: RequestFeed["requests"] }>("GET", `/requests${p ? `?lat=${p.lat}&lng=${p.lng}` : ""}`);
+  // `blocked` may say why the list is empty ("not_approved", "unavailable") or a condition on a normal list ("no_location", "busy").
+  const why = r.blocked ?? (r.state === "blocked" ? r.reason : undefined);
+  if (why === "not_approved" || why === "unavailable") return { state: "blocked", reason: why, requests: [] };
+  const flag = why === "no_location" || why === "busy" ? why : undefined;
+  return { state: "ok", requests: r.requests ?? [], blocked: flag, activeJobId: r.activeJobId, distanceFrom: r.distanceFrom };
 }
 
 export async function getRequest(id: string): Promise<RequestView | null> {

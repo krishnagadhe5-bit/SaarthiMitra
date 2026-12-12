@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { RequestView } from "../types";
-import { placeLabel, timeAgo } from "../lib/geo";
+import { kmLabel, placeLabel, timeAgo } from "../lib/geo";
 import { callNumber } from "../lib/media";
 import { Badge, PhotoGallery, Stack } from "./ui";
 import { colors, font, space } from "../theme";
@@ -30,7 +30,7 @@ export function RequestSummary({ r, full, actions }: { r: RequestView; full?: bo
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space.lg, rowGap: 4 }}>
         <Meta icon="person-outline">{r.driver.name}</Meta>
         {r.truck.registration ? <Meta icon="bus-outline">{r.truck.registration}</Meta> : null}
-        <Meta icon="navigate-outline">{r.distanceKm} km away</Meta>
+        <Meta icon="navigate-outline">{r.distanceKm === null ? kmLabel(null) : `${kmLabel(r.distanceKm)} away`}</Meta>
         <Meta icon="time-outline">{timeAgo(r.createdAt)}</Meta>
       </View>
       <Meta icon="location-outline">{placeLabel(r.location)}</Meta>

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { RequestView } from "../types";
-import { placeLabel, timeAgo } from "../lib/geo";
+import { distanceNote, placeLabel, timeAgo } from "../lib/geo";
 import { Button, PhotoGallery } from "./ui";
 import { DemoTag, LivePulse, Plate } from "./dashboard";
 import { colors, elevated, font, radius, space } from "../theme";
@@ -38,17 +38,21 @@ function MetaLine({ icon, children }: { icon: IconName; children: string }) {
 }
 
 /** Distance block: the number decides the job, so it leads the card. */
-function Distance({ km, nearest }: { km: number; nearest: boolean }) {
+function Distance({ km, nearest }: { km: number | null; nearest: boolean }) {
   return (
     <View style={{ minWidth: 72, paddingVertical: space.sm, paddingHorizontal: space.sm, borderRadius: radius.md, alignItems: "center", backgroundColor: nearest ? colors.orangeSoft : colors.greySoft }}>
-      <Text style={[{ fontSize: 22, lineHeight: 26, fontWeight: "800", color: colors.ink }, NUM]}>{km}</Text>
-      <Text style={{ fontSize: font.xs, lineHeight: 15, fontWeight: "700", color: nearest ? colors.orangeInk : colors.greyInk }}>km away</Text>
+      {km === null
+        ? <Text style={{ fontSize: font.xs, lineHeight: 15, fontWeight: "700", color: colors.greyInk, textAlign: "center" }}>Distance unknown</Text>
+        : <>
+          <Text style={[{ fontSize: 22, lineHeight: 26, fontWeight: "800", color: colors.ink }, NUM]}>{km}</Text>
+          <Text style={{ fontSize: font.xs, lineHeight: 15, fontWeight: "700", color: nearest ? colors.orangeInk : colors.greyInk }}>km away</Text>
+        </>}
     </View>
   );
 }
 
-export function RequestListCard({ r, nearest, accepting, locked, onView, onAccept }: {
-  r: RequestView; nearest: boolean; accepting: boolean; locked: boolean; onView: () => void; onAccept: () => void;
+export function RequestListCard({ r, nearest, accepting, locked, distanceFrom, onView, onAccept }: {
+  r: RequestView; nearest: boolean; accepting: boolean; locked: boolean; distanceFrom?: "location" | "garage"; onView: () => void; onAccept: () => void;
 }) {
   const { fontScale } = useWindowDimensions();
   const stackActions = fontScale >= STACK_AT_FONT_SCALE;
@@ -56,7 +60,7 @@ export function RequestListCard({ r, nearest, accepting, locked, onView, onAccep
   return (
     <View style={[{ backgroundColor: colors.card, borderRadius: radius.lg, borderWidth: 1, borderColor: nearest ? colors.orangeLine : colors.line, padding: space.md, gap: space.md }, nearest && elevated]}>
       <View accessible style={{ gap: space.md }}
-        accessibilityLabel={`${r.isDemo ? "Demo sample, not a real request. " : ""}${nearest ? "Nearest. " : ""}${r.breakdownType}, ${r.distanceKm} kilometres away, ${timeAgo(r.createdAt)}. Driver ${r.driver.name}. Truck ${r.truck.registration}. ${placeLabel(r.location)}. ${excerpt}`}>
+        accessibilityLabel={`${r.isDemo ? "Demo sample, not a real request. " : ""}${nearest ? "Nearest. " : ""}${r.breakdownType}, ${r.distanceKm === null ? "distance unknown" : `${r.distanceKm} kilometres away, ${distanceNote(r.distanceFrom ?? distanceFrom)}`}, ${timeAgo(r.createdAt)}. Driver ${r.driver.name}. Truck ${r.truck.registration}. ${placeLabel(r.location)}. ${excerpt}`}>
         <View style={{ flexDirection: "row", gap: space.md, alignItems: "flex-start" }}>
           <Distance km={r.distanceKm} nearest={nearest} />
           <View style={{ flex: 1, gap: 4 }}>
@@ -70,6 +74,7 @@ export function RequestListCard({ r, nearest, accepting, locked, onView, onAccep
             </View>
             <Text style={{ fontSize: font.lg, lineHeight: 24, fontWeight: "800", color: colors.ink }}>{r.breakdownType}</Text>
             <Text style={{ fontSize: font.sm - 1, lineHeight: 18, color: colors.muted }}>{timeAgo(r.createdAt)}  ·  Request {r.id}</Text>
+            {r.distanceKm !== null && <Text style={{ fontSize: font.xs, lineHeight: 16, color: colors.muted }}>{distanceNote(r.distanceFrom ?? distanceFrom)}</Text>}
           </View>
         </View>
 

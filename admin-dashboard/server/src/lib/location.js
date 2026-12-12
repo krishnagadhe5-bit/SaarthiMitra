@@ -26,3 +26,11 @@ export function bestDistance(m, lat, lng) {
   if (live?.fresh) return { km: distanceKm(lat, lng, live.lat, live.lng), basis: 'live' };
   return { km: distanceKm(lat, lng, m.lat, m.lng), basis: 'base' };
 }
+
+/** Where a mechanic's distance to requests is measured from: the live position when fresh, else the garage pin, else null. */
+export function mechanicOrigin(m) {
+  const live = livePosition(m);
+  if (live?.fresh) return { lat: live.lat, lng: live.lng, basis: 'live' };
+  if (m.lat != null && m.lng != null) return { lat: m.lat, lng: m.lng, basis: 'base' };
+  return null;
+}

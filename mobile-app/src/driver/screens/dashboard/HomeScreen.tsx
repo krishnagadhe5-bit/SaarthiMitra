@@ -17,6 +17,7 @@ import type { ServiceRequest } from '../../types';
 import type { MainStackParams } from '../../navigation/types';
 import { requestTypeLabel } from '../../utils/format';
 import { useNow } from '../../hooks/useNow';
+import { resendWithLocation } from '../../hooks/usePendingActions';
 import { useDriverLogs } from '../../hooks/useDriverLogs';
 import { DriverLogsSections } from '../../components/DriverLogsSections';
 
@@ -83,6 +84,7 @@ export function HomeScreen() {
   const actionsFor = (p: PendingEmergency) => ({
     retrying,
     onRetry: retry,
+    onResend: () => { resendWithLocation(p.localId, (r) => { load(); navigation.navigate('RequestDetail', { id: r.id }); }); },
     onSms: () => { sendSmsFallback(p, profile); },
     onDiscard: () => confirmDialog('Discard request?', 'This request was never received by anyone. Discard it only if you no longer need help.', 'Discard', () => { removePending(p.localId); }, true),
   });

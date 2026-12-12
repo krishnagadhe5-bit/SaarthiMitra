@@ -2,9 +2,27 @@ import { useCallback, useState } from 'react';
 import { Alert } from '../components/T';
 import { confirmDialog } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { removePending, retryPending, sendSmsFallback, type PendingEmergency } from '../services/emergency';
+import { removePending, resendWithCurrentLocation, retryPending, sendSmsFallback, type PendingEmergency } from '../services/emergency';
 import { requestTypeLabel } from '../utils/format';
 import type { ServiceRequest } from '../types';
+
+/**
+ * "Send again with my current location" for a request that waited more than 30 minutes. Takes a fresh GPS fix,
+ * keeps the saved request details, and tells the driver plainly what happened.
+ */
+export async function resendWithLocation(localId: string, onSent?: (r: ServiceRequest) => void): Promise<void> {
+  const out = await resendWithCurrentLocation(localId);
+  if (out.request) {
+    Alert.alert('Request sent', `${requestTypeLabel(out.request.type)} ${out.request.publicId} was received.`);
+    onSent?.(out.request);
+  } else if (out.locationError) {
+    Alert.alert('Location needed', out.locationError);
+  } else if (out.pending) {
+    Alert.alert('Still not sent', 'The request is still saved on this phone. Nothing has been delivered. If it is urgent, send it by SMS or call 112.');
+  } else {
+    Alert.alert('Could not send', out.error?.message || 'Please try again.');
+  }
+}
 
 /**
  * Actions for requests that are saved on the phone but were never delivered.
@@ -29,6 +47,7 @@ export function usePendingActions(onSent: (r: ServiceRequest) => void, onChanged
   const actionsFor = useCallback((p: PendingEmergency) => ({
     retrying,
     onRetry: retry,
+    onResend: () => { resendWithLocation(p.localId, onSent); },
     onSms: () => { sendSmsFallback(p, profile); },
     onDiscard: () => confirmDialog(
       'Discard request?',
@@ -37,7 +56,7 @@ export function usePendingActions(onSent: (r: ServiceRequest) => void, onChanged
       () => { removePending(p.localId).then(() => onChanged?.()); },
       true,
     ),
-  }), [retrying, retry, profile, onChanged]);
+  }), [retrying, retry, profile, onChanged, onSent]);
 
   return { retrying, retry, actionsFor };
 }

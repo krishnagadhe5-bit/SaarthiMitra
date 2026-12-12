@@ -8,7 +8,7 @@ import { LangProvider } from '../i18n/LangContext';
 import { tx as translatePhrase } from '../i18n/phrases';
 import { setAlertLanguage } from '../components/T';
 import { getJson, setJson, KEYS } from '../services/storage';
-import { getCurrentLocation, getPermissionState, distanceKm, type PermissionState } from '../services/location';
+import { getCurrentLocation, getPermissionState, distanceKm, type PermissionState, type LocationOptions } from '../services/location';
 import { flushQueue, getQueue, subscribeQueue, type QueuedAction, runOrQueue } from '../services/offlineQueue';
 import { listPending, retryPending, subscribePending, type PendingEmergency } from '../services/emergency';
 import type { Lang, LocationPayload, SafetyZone, ServerConfig } from '../types';
@@ -38,7 +38,7 @@ interface AppState_ {
   gpsEnabled: boolean;
   locationError: string | null;
   locating: boolean;
-  refreshLocation: (ask?: boolean) => Promise<LocationPayload | null>;
+  refreshLocation: (ask?: boolean, opts?: LocationOptions) => Promise<LocationPayload | null>;
   /** The driver picked a place by hand (GPS unavailable or denied). Marked source: 'MANUAL'. */
   setManualLocation: (l: LocationPayload) => void;
   unread: number;
@@ -155,17 +155,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshLocation = useCallback(async (ask = true) => {
+  const refreshLocation = useCallback(async (ask = true, opts?: LocationOptions) => {
     setLocating(true);
     try {
-      const r = await getCurrentLocation(ask);
+      const r = await getCurrentLocation(ask, opts);
       setPermission(r.permission);
       setGpsEnabled(r.gpsEnabled);
       setLocationError(r.error ?? null);
       if (r.payload) {
         setLocation(r.payload);
-        const ts = new Date().toISOString();
-        setLocationUpdatedAt(ts);
+        // The time of the GPS fix itself (a last-known fix is older than "now").
+        setLocationUpdatedAt(new Date(r.fixedAt ?? Date.now()).toISOString());
         setJson(KEYS.lastLocation, r.payload);
         if (status === 'signedIn') loadZones(r.payload);
       }

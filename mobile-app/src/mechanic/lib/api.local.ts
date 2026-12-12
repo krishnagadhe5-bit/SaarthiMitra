@@ -20,6 +20,7 @@ import type {
   ChargeLine, JobStatus, LatLng, Mechanic, MechanicView, Notice, NoticeKind, RequestView, ServiceRequest, Shop, ShopView, VerificationStatus,
 } from "../types";
 import { haversineKm } from "./geo";
+import { HttpError } from "./errors";
 import { isUpi, validateAll } from "./validation";
 
 const K = { mechanics: "sm_mechanics", session: "sm_session", requests: "sm_requests", notices: "sm_notices", invoiceSeq: "sm_invoice_seq" };
@@ -100,7 +101,8 @@ async function patchMe(fn: (m: Mechanic) => void): Promise<Mechanic> {
     return me;
   });
 }
-const originOf = (m: Mechanic): LatLng => m.garage.location ?? DEFAULT_CENTER;
+/** Where distances are measured from: the pinned garage. Local mode has no live position, and an unpinned garage means "no location" (nothing is invented). */
+const originOf = (m: Mechanic): LatLng | null => m.garage.location ?? null;
 
 async function notify(mechanicId: string, text: string, kind: NoticeKind = "info") {
   const list = await read<Notice[]>(K.notices, []);
@@ -235,7 +237,7 @@ export async function demoSetStatus(status: VerificationStatus, note?: string): 
 async function seedDemoRequests(m: Mechanic) {
   const list = await read<ServiceRequest[]>(K.requests, []);
   if (list.some((r) => r.demoFor === m.id)) return;
-  const o = originOf(m);
+  const o = originOf(m) ?? DEFAULT_CENTER; // only where the sample requests are placed; distances stay unknown without a pin
   const mk = (dLat: number, dLng: number, mins: number, d: Partial<ServiceRequest>, label: string, colour: string): ServiceRequest => ({
     id: "SOS-" + crypto().randomUUID().slice(0, 6).toUpperCase(), isDemo: true, demoFor: m.id,
     driver: { name: "", phone: "" }, truck: { registration: "", model: "" }, breakdownType: "", description: "",
@@ -255,24 +257,28 @@ async function seedDemoRequests(m: Mechanic) {
 
 // ---------- requests & jobs ----------
 const allRequests = () => read<ServiceRequest[]>(K.requests, []);
-const withDistance = (r: ServiceRequest, from: LatLng): RequestView => ({ ...r, distanceKm: haversineKm(from, r.location) });
+const withDistance = (r: ServiceRequest, from: LatLng | null): RequestView => ({ ...r, distanceKm: from ? haversineKm(from, r.location) : null, distanceFrom: from ? "garage" : undefined });
+const activeJobOf = (list: ServiceRequest[], m: Mechanic) => list.find((r) => r.mechanicId === m.id && r.status === "accepted");
 const visibleTo = (r: ServiceRequest, m: Mechanic) => !r.demoFor || r.demoFor === m.id;
 
 export type RequestFeed =
   | { state: "blocked"; reason: "not_approved" | "unavailable"; requests: [] }
-  | { state: "ok"; requests: RequestView[] };
+  | { state: "ok"; requests: RequestView[]; blocked?: "no_location" | "busy"; activeJobId?: string; distanceFrom?: "location" | "garage" };
 
 export async function listOpenRequests(): Promise<RequestFeed> {
   const me = await requireMe();
   if (me.status !== "approved") return { state: "blocked", reason: "not_approved", requests: [] };
   if (!me.availability.available) return { state: "blocked", reason: "unavailable", requests: [] };
   const o = originOf(me);
-  const requests = (await allRequests())
+  if (!o) return { state: "ok", requests: [], blocked: "no_location" };
+  const all = await allRequests();
+  const busy = activeJobOf(all, me);
+  const requests = all
     .filter((r) => r.status === "open" && visibleTo(r, me))
     .map((r) => withDistance(r, o))
-    .filter((r) => r.distanceKm <= me.availability.maxDistanceKm)
-    .sort((a, b) => a.distanceKm - b.distanceKm);
-  return { state: "ok", requests };
+    .filter((r) => (r.distanceKm ?? Infinity) <= me.availability.maxDistanceKm)
+    .sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+  return { state: "ok", requests, distanceFrom: "garage", ...(busy ? { blocked: "busy" as const, activeJobId: busy.id } : {}) };
 }
 
 export async function getRequest(id: string): Promise<RequestView | null> {
@@ -286,12 +292,18 @@ export async function getRequest(id: string): Promise<RequestView | null> {
 
 export async function acceptRequest(id: string): Promise<RequestView> {
   const me = await requireApproved();
-  if (!me.availability.available) throw new Error("Switch to Available before accepting requests.");
+  if (!me.availability.available) throw new HttpError("Switch to Available before accepting requests.", 409, "OFFLINE");
   return locked(async () => {
     const list = await allRequests();
     const r = list.find((x) => x.id === id);
-    if (!r || !visibleTo(r, me)) throw new Error("This request no longer exists.");
-    if (r.status !== "open") throw new Error("Sorry, another mechanic already accepted this request."); // backend: atomic check-and-set
+    if (!r || !visibleTo(r, me)) throw new HttpError("This request no longer exists.", 404, "NOT_FOUND");
+    if (r.status === "cancelled") throw new HttpError("The driver cancelled this request.", 409, "CANCELLED");
+    if (r.status !== "open") throw new HttpError(r.mechanicId === me.id ? "You already accepted this request." : "Sorry, another mechanic already accepted this request.", 409, "REQUEST_TAKEN"); // backend: atomic check-and-set
+    const busy = activeJobOf(list, me);
+    if (busy) throw new HttpError(`Finish your current job (${busy.id}) before accepting another.`, 409, "BUSY");
+    const o = originOf(me);
+    if (!o) throw new HttpError("Set your garage location on the map before accepting requests.", 409, "NO_LOCATION");
+    if (haversineKm(o, r.location) > me.availability.maxDistanceKm) throw new HttpError(`This request is outside your ${me.availability.maxDistanceKm} km service range.`, 409, "OUT_OF_RANGE");
     r.status = "accepted"; r.mechanicId = me.id; r.jobStatus = "accepted"; r.timeline = [{ status: "accepted", at: new Date().toISOString() }];
     await write(K.requests, list);
     await notify(me.id, `You accepted request ${r.id}. The driver has been informed.`, "accepted");
@@ -327,7 +339,7 @@ export async function updateJobStatus(id: string, next: JobStatus): Promise<Requ
   return locked(async () => {
     const list = await allRequests();
     const r = myJob(list, id, me);
-    if (r.status !== "accepted" || !r.jobStatus) throw new Error("This job is already closed.");
+    if (r.status !== "accepted" || !r.jobStatus) throw new HttpError("This job is already closed.", 409, "CLOSED");
     if (next === "completed") throw new Error("Use the completion form to finish the repair.");
     const cur = ORDER.indexOf(r.jobStatus);
     const nxt = ORDER.indexOf(next);
@@ -355,7 +367,7 @@ export async function advanceTrip(id: string, to: "travelling" | "arrived", by: 
   return locked(async () => {
     const list = await allRequests();
     const r = myJob(list, id, me);
-    if (r.status !== "accepted" || !r.jobStatus) throw new Error("This job is already closed.");
+    if (r.status !== "accepted" || !r.jobStatus) throw new HttpError("This job is already closed.", 409, "CLOSED");
     const cur = ORDER.indexOf(r.jobStatus);
     if (cur >= ORDER.indexOf(to)) return withDistance(r, originOf(me)); // already there: nothing to do
     const at = new Date().toISOString();
@@ -403,7 +415,7 @@ export async function completeJob(id: string, input: CompletionInput): Promise<R
   return locked(async () => {
     const list = await allRequests();
     const r = myJob(list, id, me);
-    if (r.status !== "accepted") throw new Error("This job is already closed.");
+    if (r.status !== "accepted") throw new HttpError(r.status === "cancelled" ? "The driver cancelled this request." : "This job is already closed.", 409, "CLOSED");
     if (!["arrived", "inspecting", "repairing", "waiting_parts"].includes(r.jobStatus ?? "")) throw new Error("Reach the breakdown location before completing the job.");
     const issues = input.issues.map((s) => s.trim()).filter(Boolean).slice(0, 10);
     if (!issues.length) throw new Error("Select at least one repair issue.");
@@ -486,6 +498,7 @@ const SAMPLE_SHOPS: { name: string; address: string; phone: string; off: [number
 export async function searchShops(query: string): Promise<ShopView[]> {
   const me = await requireApproved();
   const o = originOf(me);
+  if (!o) return [];
   const q = query.trim().toLowerCase();
   // Demo directory. Production: query registered spare-part shops by geo + part keyword.
   const shops: Shop[] = DEMO_MODE

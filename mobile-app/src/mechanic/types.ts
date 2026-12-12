@@ -174,7 +174,8 @@ export interface ServiceRequest {
   payment: { status: "not_due" | "awaiting_driver" | "paid"; rating?: number; feedback?: string; paidAt?: string; amount?: number };
 }
 
-export type RequestView = ServiceRequest & { distanceKm: number };
+/** `distanceKm` is straight-line km, or null when the mechanic's position is unknown. `distanceFrom` says what it was measured from. */
+export type RequestView = ServiceRequest & { distanceKm: number | null; distanceFrom?: "location" | "garage" };
 
 export interface Shop {
   id: string;

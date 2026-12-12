@@ -7,20 +7,23 @@ import { useApp } from '../context/AppContext';
 import { geocodePlace, openSettings, placeSearchMessage } from '../services/location';
 import type { LocationPayload } from '../types';
 import { timeAgo } from '../utils/format';
+import { useNow } from '../hooks/useNow';
+import { fixProblem, FIX_MAX_AGE_MS } from '../services/emergencyRules';
 
 /**
  * Location block used on request forms: the real GPS reading (latitude, longitude, accuracy, last update),
  * Refresh GPS, and Enter Manually (a place the driver types, turned into coordinates). Reports the chosen
  * location to the parent. A location is never invented.
  */
-export function LocationSection({ value, onChange }: { value: LocationPayload | null; onChange: (l: LocationPayload | null) => void }) {
+export function LocationSection({ value, onChange, emergency }: { value: LocationPayload | null; onChange: (l: LocationPayload | null) => void; /** SOS forms: warn when the GPS fix is old or inaccurate and only accept a recent last-known fix. */ emergency?: boolean }) {
   const { refreshLocation, locating, locationPermission, gpsEnabled, locationError, locationUpdatedAt, tx } = useApp();
+  const now = useNow(15000);
   const [manual, setManual] = useState(false);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
 
   const useGps = async () => {
-    const l = await refreshLocation(true);
+    const l = await refreshLocation(true, emergency ? { maxAgeMs: FIX_MAX_AGE_MS } : undefined);
     if (l) {
       onChange(l);
       setManual(false);
@@ -76,6 +79,18 @@ export function LocationSection({ value, onChange }: { value: LocationPayload | 
           )}
         </View>
       )}
+
+      {emergency && value?.source === 'GPS' ? (() => {
+        const problem = fixProblem(locationUpdatedAt, value.accuracy, now);
+        if (!problem) return null;
+        return (
+          <View style={{ marginTop: spacing.sm }}>
+            <Notice tone="warning" title="Check your location" text={problem === 'old'
+              ? 'This GPS reading is more than 2 minutes old. Tap Refresh GPS so help is sent to where you are now.'
+              : 'The GPS reading is not very accurate (more than 200 m). Move to an open area and tap Refresh GPS.'} />
+          </View>
+        );
+      })() : null}
 
       <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
         {locationPermission === 'blocked' ? (

@@ -1,5 +1,6 @@
-import { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, AppState, Pressable, Text, View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import type { Href } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -12,14 +13,19 @@ import { Badge, Body, Button, Card, ErrorState, H1, H2, Notice, PhotoGallery, Ro
 import { ContactRow, DemoBadge, KV, PaymentBadge } from "../../../mechanic/components/RequestCard";
 import { CompletionReport, FinishSheet, ReceiptSheet } from "../../../mechanic/components/completion";
 import { useLoad } from "../../../mechanic/components/useLoad";
-import { ARRIVE_M, useTripTracking } from "../../../mechanic/components/useTripTracking";
+import { ARRIVE_M, STALE_FIX_MS, useTripTracking } from "../../../mechanic/components/useTripTracking";
 import type { TripState } from "../../../mechanic/components/useTripTracking";
 import { callNumber, openAppSettings, openDirections } from "../../../mechanic/lib/media";
-import { distanceLabel, formatDateTime, placeLabel, truckLabel } from "../../../mechanic/lib/geo";
+import { distanceLabel, distanceNote, formatDateTime, kmLabel, placeLabel, truckLabel } from "../../../mechanic/lib/geo";
+import { errorCode } from "../../../mechanic/lib/errors";
 import { buildReceipt } from "../../../mechanic/lib/receipt";
 import type { Receipt } from "../../../mechanic/lib/receipt";
 import { DEMO_MODE, LOCAL_MODE } from "../../../mechanic/config";
 import { colors, font, radius, space } from "../../../mechanic/theme";
+
+/** How often an open job screen re-reads the job, so a cancellation or change shows without a manual refresh. */
+const POLL_MS = 12000;
+const KEEP_OPEN_KEY = "sm_mechanic_keep_open_notice";
 
 /** Jobs saved before the simplified workflow may be in an on-site stage; they count as "arrived". */
 const onSite = (s?: JobStatus) => s === "arrived" || s === "inspecting" || s === "repairing" || s === "waiting_parts";
@@ -31,9 +37,12 @@ export default function JobDetail() {
   const toast = useToast();
   const router = useRouter();
   const loader = useCallback(() => api.getJob(id), [id]);
-  const { data: job, error, loaded, reload, setData } = useLoad(loader);
   const [finish, setFinish] = useState(false);
   const [partsOpen, setPartsOpen] = useState(false);
+  // Polling pauses while a form is open, so a refresh never lands in the middle of typing.
+  const { data: job, error, loaded, reload, setData } = useLoad(loader, finish || partsOpen ? undefined : POLL_MS);
+  // Coming back to the app re-reads the job at once (a cancellation may have happened meanwhile).
+  useEffect(() => { const s = AppState.addEventListener("change", (a) => { if (a === "active") reload(); }); return () => s.remove(); }, [reload]);
   const [manualBusy, setManualBusy] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [receiptBusy, setReceiptBusy] = useState(false);
@@ -43,14 +52,27 @@ export default function JobDetail() {
       setData(await api.advanceTrip(id, to, by));
       toast.ok(to === "arrived" ? (by === "gps" ? "You have arrived at the breakdown location." : "Marked as arrived.") : "On the way: travelling to the location.");
       return true;
-    } catch (e) { toast.error((e as Error).message); return false; }
-  }, [id, setData, toast]);
+    } catch (e) {
+      // TOO_FAR: the server says the mechanic is not near enough to mark arrival; show its message. CLOSED: the job ended meanwhile.
+      toast.error((e as Error).message);
+      if (errorCode(e) === "CLOSED") reload();
+      return false;
+    }
+  }, [id, setData, toast, reload]);
 
   // Location tracking runs only for an open job that is not yet on site, and only while this screen is in front.
   const tripStep = job && job.status === "accepted" && (job.jobStatus === "accepted" || job.jobStatus === "travelling") ? job.jobStatus : null;
   const onReach = useCallback((to: "travelling" | "arrived") => advance(to, "gps"), [advance]);
-  const onPosition = useCallback((position: { lat: number; lng: number }) => { api.reportJobPosition(id, position).catch(() => undefined); }, [id]);
+  // If the job was closed (cancelled or completed) the report is refused with CLOSED: re-read the job, which stops tracking.
+  const onPosition = useCallback((position: { lat: number; lng: number }) => { api.reportJobPosition(id, position).catch((e) => { if (errorCode(e) === "CLOSED") reload(); }); }, [id, reload]);
   const trip = useTripTracking(job ? { lat: job.location.lat, lng: job.location.lng } : null, tripStep, onReach, onPosition);
+
+  // Position is only shared while this screen is open and the phone is in front: say so once.
+  const watching = trip.state.kind === "watching";
+  useEffect(() => {
+    if (!watching) return;
+    AsyncStorage.getItem(KEEP_OPEN_KEY).then((v) => { if (!v) { toast.info("Keep the app open while travelling so the driver can see you"); AsyncStorage.setItem(KEEP_OPEN_KEY, "1").catch(() => undefined); } }).catch(() => undefined);
+  }, [watching, toast]);
 
   if (error && !loaded) return <Screen><ErrorState message={error} onRetry={reload} /></Screen>;
   if (!loaded) return <Screen scroll={false}><Spinner /></Screen>;
@@ -85,7 +107,7 @@ export default function JobDetail() {
         <Row><DemoBadge r={job} />{closed && <PaymentBadge r={job} />}{cancelled && <Badge tone="orange">Cancelled</Badge>}</Row>
         <KV label="Driver">{active || closed ? <ContactRow r={job} /> : job.driver.name}</KV>
         <KV label="Truck">{truckLabel(job.truck)}</KV>
-        <KV label="Breakdown location">{`${placeLabel(job.location)}\n${job.distanceKm} km from your base`}</KV>
+        <KV label="Breakdown location">{`${placeLabel(job.location)}\n${typeof job.distanceKm === "number" ? `${kmLabel(job.distanceKm)}, ${distanceNote(job.distanceFrom ?? "garage")}` : "Distance unknown"}`}</KV>
         <KV label="Problem">{job.description}</KV>
         <KV label="Damage photos"><PhotoGallery uris={job.photos} /></KV>
         {active && (
@@ -176,8 +198,16 @@ function TripPanel({ state, sample, onStart, onManual, manualBusy }: { state: Tr
   let text = "";
   let action: { label: string; onPress: () => void } | null = null;
   let spin = false;
+  // Manual arrival is a fallback: only when GPS is unavailable or denied, the fix has gone stale, or this is a sample job.
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    const check = () => setStale((state.kind === "searching" && Date.now() - state.since > STALE_FIX_MS) || (state.kind === "watching" && Date.now() - state.at > STALE_FIX_MS));
+    const t = setInterval(check, 10000);
+    return () => { clearInterval(t); setStale(false); };
+  }, [state]);
+  const manualOk = sample || stale || state.kind === "denied" || state.kind === "gps_off" || state.kind === "error";
   switch (state.kind) {
-    case "idle": case "searching": spin = true; text = "Travelling and Arrived update by themselves once your phone has a GPS fix."; break;
+    case "idle": case "searching": spin = true; text = "Travelling and Arrived update by themselves once your phone has a GPS fix. Keep the app open while travelling so the driver can see you."; break;
     case "ask": icon = "location-outline"; title = "Turn on arrival detection"; text = "Allow location so the app can mark Travelling and Arrived for you. It is checked only while this screen is open."; action = { label: "Use my location", onPress: onStart }; break;
     case "denied": icon = "location-outline"; title = "Location permission is off"; text = "Travelling and Arrived cannot update by themselves. Allow location for this app, or mark your arrival yourself below."; action = state.canAskAgain ? { label: "Allow location", onPress: onStart } : { label: "Open phone settings", onPress: openAppSettings }; break;
     case "gps_off": icon = "warning-outline"; title = "Phone location (GPS) is off"; text = "Turn on location in your phone's quick settings, then try again."; action = { label: "Try again", onPress: onStart }; break;
@@ -186,7 +216,7 @@ function TripPanel({ state, sample, onStart, onManual, manualBusy }: { state: Tr
       const weak = state.accuracyM > 100;
       icon = "navigate";
       title = `${distanceLabel(state.distanceM)} to the breakdown`;
-      text = weak ? `Weak GPS signal (±${Math.round(state.accuracyM)} m). Waiting for a better fix before updating the status.` : `Arrival is marked automatically within ${ARRIVE_M} m.`;
+      text = weak ? `Weak GPS signal (±${Math.round(state.accuracyM)} m). Waiting for a better fix before updating the status.` : `Arrival is marked automatically within ${ARRIVE_M} m. Keep the app open while travelling so the driver can see you.`;
       break;
     }
   }
@@ -201,10 +231,10 @@ function TripPanel({ state, sample, onStart, onManual, manualBusy }: { state: Tr
       </View>
       {action && <Button title={action.label} small onPress={action.onPress} />}
       {sample && <Text style={{ fontSize: font.sm - 1, lineHeight: 18, color: colors.orangeInk, fontWeight: "600" }}>DEMO: this sample job&apos;s location is not a real place, so your phone cannot arrive there. Use &quot;Mark arrived manually&quot; to continue.</Text>}
-      <Pressable onPress={onManual} disabled={manualBusy} accessibilityRole="button" accessibilityHint="Use only if location cannot detect your arrival" style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }}>
+      {manualOk && <Pressable onPress={onManual} disabled={manualBusy} accessibilityRole="button" accessibilityHint="Use only if location cannot detect your arrival" style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }}>
         {manualBusy ? <ActivityIndicator color={colors.blue} /> : <Ionicons name="hand-left-outline" size={18} color={colors.blue} />}
         <Text style={{ fontSize: font.sm + 1, fontWeight: "700", color: colors.blue }}>Mark arrived manually</Text>
-      </Pressable>
+      </Pressable>}
     </View>
   );
 }

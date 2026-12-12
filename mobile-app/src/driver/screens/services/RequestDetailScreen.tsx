@@ -4,7 +4,7 @@ import { Alert, Text } from '../../components/T';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors, spacing } from '../../constants/theme';
 import {
-  AuthImage, Badge, Button, Card, confirmDialog, Divider, ErrorState, KeyValue, Loader, Notice, SampleBadge, Screen, SectionHeader, StatusBadge,
+  AuthImage, Badge, Button, Card, ChipSelect, confirmDialog, Divider, ErrorState, KeyValue, Loader, Notice, SampleBadge, Screen, SectionHeader, StatusBadge,
 } from '../../components/ui';
 import { ContactActions, ProviderCard } from '../../components/cards';
 import { StatusTimeline } from '../../components/StatusTimeline';
@@ -17,10 +17,21 @@ import { getJson, setJson } from '../../services/storage';
 import { BREAKDOWN_CATEGORIES, labelOf, TYRE_POSITIONS } from '../../constants/options';
 import { formatDateTime, formatKm, formatMoney, PAYMENT_LABEL, requestTypeLabel, timeAgo, toneOf } from '../../utils/format';
 import { EMERGENCY_HELPLINE } from '../../config/env';
+import { useNow } from '../../hooks/useNow';
+import { STILL_WAITING_MS } from '../../services/emergencyRules';
 import type { ServiceRequest, ShopResponse } from '../../types';
 import type { MainScreen } from '../../navigation/types';
 
 const cacheKey = (id: string) => `sm_cache_request_${id}`;
+
+/** Cancel reasons sent to the server (kept in English so the team reads one language). */
+const CANCEL_REASONS = [
+  { value: 'Mechanic did not come', label: 'Mechanic did not come' },
+  { value: 'Got help elsewhere', label: 'Got help elsewhere' },
+  { value: 'Wrong request', label: 'Wrong request' },
+  { value: 'Other', label: 'Other' },
+];
+const callHelpline = () => Linking.openURL(`tel:${EMERGENCY_HELPLINE}`).catch(() => undefined);
 
 export function RequestDetailScreen({ route, navigation }: MainScreen<'RequestDetail'>) {
   const { id } = route.params;
@@ -30,6 +41,9 @@ export function RequestDetailScreen({ route, navigation }: MainScreen<'RequestDe
   const [stale, setStale] = useState(false);
   const [lastSync, setLastSync] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState<string | null>(null);
+  const now = useNow(30000);
 
   const apply = useCallback((x: ServiceRequest) => {
     setR(x);
@@ -80,11 +94,45 @@ export function RequestDetailScreen({ route, navigation }: MainScreen<'RequestDe
     }
   };
 
+  /** Starts a new request of the same kind (the old one ended without a mechanic). */
+  const sendNewRequest = (type: ServiceRequest['type']) => {
+    if (type === 'BREAKDOWN') navigation.replace('Sos');
+    else if (type === 'TYRE') navigation.replace('TyreBurst');
+    else navigation.replace('Mechanics');
+  };
+
+  const cancelWith = async (req: ServiceRequest, reason: string, thenNew: boolean) => {
+    setBusy('cancel');
+    try {
+      apply(await api.cancelRequest(req.id, reason));
+      setCancelOpen(false);
+      if (thenNew) sendNewRequest(req.type);
+    } catch (e) {
+      Alert.alert('Action failed', isNetworkError(e) ? 'No internet. Please try again when you are online.' : errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (error && !r) return <ErrorState text={error} onRetry={load} />;
   if (!r) return <Loader />;
 
   const assignment = r.assignment;
   const provider = assignment?.provider;
+  const expired = r.expired === true;
+  const unanswered = !provider && !r.isTerminal && !expired && (r.status === 'REQUESTED' || r.status === 'SEARCHING_FOR_MECHANIC');
+  const notified = r.mechanicsNotified;
+  const waitedMs = Math.max(0, now - new Date(r.createdAt).getTime());
+  const stillWaiting = unanswered && waitedMs >= STILL_WAITING_MS;
+  const noMechanicOnline = unanswered && notified === 0;
+  const noShow = r.canCancelNoShow === true && !r.isTerminal;
+  const helpButtons = (withNew: boolean) => (
+    <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
+      <Button title={`Call ${EMERGENCY_HELPLINE}`} icon="phone" variant="danger" onPress={callHelpline} />
+      <Button title="Call nearby garage" icon="car-wrench" variant="secondary" onPress={() => navigation.navigate('Mechanics')} />
+      {withNew ? <Button title="Send a new request" icon="send" onPress={() => sendNewRequest(r.type)} /> : null}
+    </View>
+  );
   const selectedShop = r.shopResponses.find((x) => x.status === 'SELECTED');
   const pins: MapPin[] = [];
   if (assignment?.sharedLocation && provider) pins.push({ id: 'mech', title: provider.name, description: 'Shared location', ...assignment.sharedLocation, color: 'blue' });
@@ -112,13 +160,32 @@ export function RequestDetailScreen({ route, navigation }: MainScreen<'RequestDe
       </Card>
       {stale || !isOnline ? <Notice tone="warning" text="You are offline. This status may be old. It will refresh automatically when you are back online." /> : null}
 
-      {/* No provider found */}
-      {r.canRetrySearch ? (
+      {/* Nobody accepted in time (server: expired) */}
+      {expired ? (
         <Card tone="danger">
-          <Text style={{ fontWeight: '800', fontSize: 16, color: colors.text }}>{r.type === 'TYRE' ? 'No tyre shop could help right now' : 'No mechanic is available nearby right now'}</Text>
-          <Text style={{ color: colors.textMuted, marginTop: 4 }}>You can search again in a few minutes, call your fleet owner, or call {EMERGENCY_HELPLINE} if anyone is in danger.</Text>
-          <Button title="Search again" icon="refresh" loading={busy === 'retry'} onPress={() => act('retry', () => api.retrySearch(r.id))} style={{ marginTop: spacing.md }} />
-          <Button title={`Call ${EMERGENCY_HELPLINE}`} icon="phone" variant="danger" onPress={() => Linking.openURL(`tel:${EMERGENCY_HELPLINE}`)} style={{ marginTop: spacing.sm }} />
+          <Text style={{ fontWeight: '800', fontSize: 16, color: colors.text }}>No mechanic accepted in time</Text>
+          <Text style={{ color: colors.textMuted, marginTop: 4 }}>
+            {notified === 0
+              ? `No mechanic was online within range. If anyone is in danger call ${EMERGENCY_HELPLINE}. You can also call a nearby garage or send a new request.`
+              : `The mechanics we asked did not accept. If anyone is in danger call ${EMERGENCY_HELPLINE}. You can also call a nearby garage or send a new request.`}
+          </Text>
+          {helpButtons(true)}
+        </Card>
+      ) : null}
+
+      {/* Still waiting: how many mechanics were asked, honestly */}
+      {unanswered ? (
+        notified == null ? <Notice tone="warning" text="Searching for the nearest available mechanic…" />
+          : notified > 0 ? <Notice tone="info" text={notified === 1 ? 'Sent to 1 nearby mechanic' : `Sent to ${notified} nearby mechanics`} />
+            : <Notice tone="danger" title="No mechanic online" text={`No mechanic is online within range right now: call ${EMERGENCY_HELPLINE} or a nearby garage`} />
+      ) : null}
+      {stillWaiting || noMechanicOnline ? (
+        <Card tone="warning">
+          <Text style={{ fontWeight: '800', fontSize: 16, color: colors.text }}>Still waiting</Text>
+          <Text style={{ color: colors.textMuted, marginTop: 4 }}>
+            {stillWaiting ? 'No mechanic has accepted yet. You do not have to keep waiting: you can call for help now. This request stays open.' : 'You can call for help now. This request stays open in case a mechanic comes online.'}
+          </Text>
+          {helpButtons(false)}
         </Card>
       ) : null}
 
@@ -133,17 +200,18 @@ export function RequestDetailScreen({ route, navigation }: MainScreen<'RequestDe
           <ProviderCard provider={provider} footer={
             <View>
               <Divider />
-              {assignment.status === 'ASSIGNED' ? <Notice tone="warning" text="Waiting for the mechanic to accept. You will be notified." /> : null}
+              {/* The server reports an accepted mechanic as ACCEPTED; only a request still in MECHANIC_ASSIGNED is waiting. */}
+              {assignment.status === 'ASSIGNED' || r.status === 'MECHANIC_ASSIGNED' ? <Notice tone="warning" text="Waiting for the mechanic to accept. You will be notified." /> : null}
               <KeyValue label="Service category" value={r.breakdown ? labelOf(BREAKDOWN_CATEGORIES, r.breakdown.category) : 'Tyre fitting'} />
               <KeyValue label="Distance" value={assignment.distanceKm != null ? `${formatKm(assignment.distanceKm)}${assignment.sharedLocation ? ' (live)' : ' (from base)'}` : null} />
-              <KeyValue label="Estimated arrival" value={assignment.etaMinutes != null ? `${assignment.etaMinutes} min (from mechanic)` : 'Not shared yet'} />
+              {assignment.etaMinutes != null ? <KeyValue label="Estimated arrival" value={`${assignment.etaMinutes} min (from mechanic)`} /> : null}
               <KeyValue label="Mechanic location" value={assignment.sharedLocation ? `Shared ${timeAgo(assignment.sharedLocation.at)}` : 'Not shared'} />
               <ContactActions phone={provider.phone} location={assignment.sharedLocation} label={provider.name} />
               <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: spacing.sm }}>In-app messages are not available yet. Please call the mechanic.</Text>
             </View>
           } />
         </>
-      ) : r.status === 'SEARCHING_FOR_MECHANIC' ? <Notice tone="warning" text="Searching for the nearest available mechanic…" /> : null}
+      ) : null}
 
       {/* Tyre shop responses */}
       {r.type === 'TYRE' ? (
@@ -251,11 +319,33 @@ export function RequestDetailScreen({ route, navigation }: MainScreen<'RequestDe
       </Card>
 
       <Button title="Report a problem" icon="alert-circle" variant="ghost" onPress={() => navigation.navigate('Report', { requestId: r.id })} />
+      {noShow ? (
+        <Card tone="warning">
+          <Text style={{ fontWeight: '800', fontSize: 16, color: colors.text }}>Mechanic not coming?</Text>
+          <Text style={{ color: colors.textMuted, marginTop: 4 }}>If your mechanic has not reached you, you can cancel this request and send a new one.</Text>
+          <Button title="Mechanic not coming? Cancel and send a new request" icon="refresh" variant="danger" loading={busy === 'cancel'} style={{ marginTop: spacing.md }}
+            onPress={() => confirmDialog('Cancel and send a new request?', 'This mechanic will be told you cancelled. You will go to a new request.', 'Cancel and send new',
+              () => cancelWith(r, 'Mechanic did not come', true), true)} />
+        </Card>
+      ) : null}
       {r.canCancel ? (
-        <Button title="Cancel request" icon="close" variant="secondary" loading={busy === 'cancel'} style={{ marginTop: spacing.sm, borderColor: colors.danger }}
-          onPress={() => confirmDialog('Cancel this request?', 'The mechanic / shop will be informed. You can raise a new request later.', 'Cancel request',
-            () => act('cancel', () => api.cancelRequest(r.id, 'Cancelled by driver')), true)} />
-      ) : r.cancelLocked && !r.isTerminal ? (
+        cancelOpen ? (
+          <Card>
+            <Text style={{ fontWeight: '800', fontSize: 16, color: colors.text }}>Why are you cancelling?</Text>
+            {provider ? (
+              <View style={{ marginTop: spacing.sm }}>
+                <Notice tone="warning" title="Your mechanic is on the way" text={`${provider.name} has accepted this request and may already be coming to you. Cancelling wastes their trip. Please call them first if you can.`} />
+              </View>
+            ) : null}
+            <ChipSelect options={CANCEL_REASONS} value={cancelReason} onChange={setCancelReason} />
+            <Button title="Cancel request" icon="close" variant="danger" disabled={!cancelReason} loading={busy === 'cancel'}
+              onPress={() => cancelReason && cancelWith(r, cancelReason, false)} />
+            <Button title="Keep request" variant="ghost" onPress={() => { setCancelOpen(false); setCancelReason(null); }} style={{ marginTop: spacing.sm }} />
+          </Card>
+        ) : (
+          <Button title="Cancel request" icon="close" variant="secondary" style={{ marginTop: spacing.sm, borderColor: colors.danger }} onPress={() => setCancelOpen(true)} />
+        )
+      ) : r.cancelLocked && !r.isTerminal && !noShow ? (
         <Notice tone="info" title="This request can no longer be cancelled"
           text="Your mechanic has reached you or is less than 1 km away. If the mechanic has not come, or asks you to cancel and pay outside SaarthiMitra, tap Report a problem." />
       ) : null}

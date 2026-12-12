@@ -11,6 +11,7 @@ import { api } from '../../api/endpoints';
 import { COMMON_TYRE_SIZES, TUBE_TYPES, TYRE_POSITIONS, TYRE_TYPES } from '../../constants/options';
 import { getJson, setJson, remove, KEYS } from '../../services/storage';
 import { sendSmsFallback, submitEmergency } from '../../services/emergency';
+import { FIX_MAX_AGE_MS } from '../../services/emergencyRules';
 import type { PickedImage } from '../../services/upload';
 import { formatKm, uid } from '../../utils/format';
 import type { LocationPayload, Provider, Truck } from '../../types';
@@ -39,7 +40,7 @@ const emptyDraft = (): Draft => ({
 });
 
 export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
-  const { t, location: appLocation, locationUpdatedAt, isOnline, serverConfig } = useApp();
+  const { t, location: appLocation, locationUpdatedAt, isOnline, serverConfig, refreshLocation } = useApp();
   const { profile } = useAuth();
   const [d, setD] = useState<Draft>(emptyDraft);
   // The driver's chosen location; until they choose, use this session's GPS reading (never a stale cache).
@@ -70,6 +71,11 @@ export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
       setD(base.truckId ? base : applyTruck(tr.find((x) => x.isPrimary) || tr[0], base));
       loaded.current = true;
     })();
+  }, []);
+  // A fresh GPS fix as soon as the screen opens (an old reading must not decide where help is sent).
+  useEffect(() => {
+    refreshLocation(true, { maxAgeMs: FIX_MAX_AGE_MS }).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the screen opens
   }, []);
   useEffect(() => {
     if (loaded.current) setJson(KEYS.tyreDraft, d);
@@ -107,18 +113,24 @@ export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
       return;
     }
     setSending(true);
+    // Read GPS again right now, unless the driver typed the place themselves.
+    let loc = location!;
+    if (loc.source !== 'MANUAL') {
+      const f = await refreshLocation(true, { maxAgeMs: FIX_MAX_AGE_MS, timeoutMs: 10000 }).catch(() => null);
+      if (f) { loc = f; setLocation(f); }
+    }
     const truck = trucks.find((x) => x.id === d.truckId);
     const out = await submitEmergency('TYRE', {
       clientRequestId: d.clientRequestId, truckId: d.truckId, tyreSize: d.tyreSize.trim(), brandPreference: d.brandPreference.trim() || null,
       tyreType: d.tyreType || null, tubeType: d.tubeType || null, quantityRequired: d.quantityRequired, damagedCount: d.damagedCount,
       positions: d.positions, otherSpecs: d.otherSpecs.trim() || null, needsFitting: !!d.needsFitting, description: d.description.trim() || null, preferredShop: d.shop ?? null,
-      location: location!,
+      location: loc,
     }, d.images, truck?.registrationNumber ?? null);
     setSending(false);
     if (out.request) {
       await remove(KEYS.tyreDraft);
       if (out.photoUploadFailed) Alert.alert('Request sent', `${out.photoUploadFailed} photo(s) could not be uploaded.`);
-      navigation.replace('RequestSent', { id: out.request.id });
+      navigation.replace('RequestSent', { id: out.request.id, publicId: out.request.publicId });
       return;
     }
     if (out.pending) {
@@ -193,7 +205,7 @@ export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
       {renderFitOption(false, t('noFitting'))}
       {errors.fitting ? <Text style={{ color: colors.danger, marginBottom: spacing.md }}>{errors.fitting}</Text> : null}
 
-      <LocationSection value={location} onChange={setLocation} />
+      <LocationSection emergency value={location} onChange={setLocation} />
 
       <SectionHeader title={`Tyre shops within ${serverConfig?.serviceRadiusKm ?? 10} km`} />
       {!location ? <Text style={{ color: colors.textMuted }}>Share your location to see nearby shops.</Text>

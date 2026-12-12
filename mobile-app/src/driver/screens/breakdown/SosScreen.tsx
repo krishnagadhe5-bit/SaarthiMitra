@@ -11,6 +11,7 @@ import { api } from '../../api/endpoints';
 import { BREAKDOWN_CATEGORIES, labelOf } from '../../constants/options';
 import { getJson, setJson, remove, KEYS } from '../../services/storage';
 import { sendSmsFallback, submitEmergency } from '../../services/emergency';
+import { FIX_MAX_AGE_MS, fixProblem } from '../../services/emergencyRules';
 import type { PickedImage } from '../../services/upload';
 import { uid } from '../../utils/format';
 import type { LocationPayload, Truck } from '../../types';
@@ -25,7 +26,7 @@ interface Draft {
 }
 
 export function SosScreen({ navigation }: MainScreen<'Sos'>) {
-  const { t, location: appLocation, locationUpdatedAt, isOnline } = useApp();
+  const { t, location: appLocation, locationUpdatedAt, isOnline, refreshLocation, tx } = useApp();
   const { profile } = useAuth();
   const [draft, setDraft] = useState<Draft>({ clientRequestId: uid(), category: null, description: '', images: [], truckId: null });
   // The driver's chosen location; until they choose, use this session's GPS reading (never a stale cache).
@@ -50,6 +51,11 @@ export function SosScreen({ navigation }: MainScreen<'Sos'>) {
       if (!d?.truckId) setDraft((p) => ({ ...p, truckId: p.truckId ?? (tr.find((x) => x.isPrimary) || tr[0])?.id ?? null }));
     })();
   }, []);
+  // A fresh GPS fix as soon as the screen opens (an old reading must not decide where help is sent).
+  useEffect(() => {
+    refreshLocation(true, { maxAgeMs: FIX_MAX_AGE_MS }).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the screen opens
+  }, []);
   useEffect(() => {
     if (loaded.current) setJson(KEYS.sosDraft, draft);
   }, [draft]);
@@ -72,20 +78,26 @@ export function SosScreen({ navigation }: MainScreen<'Sos'>) {
       return;
     }
     setSending(true);
+    // Read GPS again right now, unless the driver typed the place themselves.
+    let loc = location!;
+    if (loc.source !== 'MANUAL') {
+      const f = await refreshLocation(true, { maxAgeMs: FIX_MAX_AGE_MS, timeoutMs: 10000 }).catch(() => null);
+      if (f) { loc = f; setLocation(f); }
+    }
     const truck = trucks.find((x) => x.id === draft.truckId);
     const out = await submitEmergency('BREAKDOWN', {
       clientRequestId: draft.clientRequestId,
       truckId: draft.truckId,
       category: draft.category!,
       description: draft.description.trim() || null,
-      location: location!,
+      location: loc,
     }, draft.images, truck?.registrationNumber ?? null);
     setSending(false);
 
     if (out.request) {
       await remove(KEYS.sosDraft);
       if (out.photoUploadFailed) Alert.alert('SOS sent', `Your SOS ${out.request.publicId} was received. ${out.photoUploadFailed} photo(s) could not be uploaded – you can continue without them.`);
-      navigation.replace('RequestSent', { id: out.request.id });
+      navigation.replace('RequestSent', { id: out.request.id, publicId: out.request.publicId });
       return;
     }
     if (out.pending) {
@@ -119,7 +131,8 @@ export function SosScreen({ navigation }: MainScreen<'Sos'>) {
     if (busy.current) return;
     busy.current = true;
     if (!draft.category || !location) return send();
-    Alert.alert('Send SOS request?', `${labelOf(BREAKDOWN_CATEGORIES, draft.category)}\n${location.address || `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`}`, [
+    const warn = location.source === 'GPS' && fixProblem(locationUpdatedAt, location.accuracy) ? `\n\n${tx('The GPS reading may be old or inaccurate. The app will read GPS again when you send.')}` : '';
+    Alert.alert('Send SOS request?', `${labelOf(BREAKDOWN_CATEGORIES, draft.category)}\n${location.address || `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`}${warn}`, [
       { text: 'Cancel', style: 'cancel', onPress: release },
       { text: 'Send SOS', style: 'destructive', onPress: send },
     ], { cancelable: true, onDismiss: release });
@@ -130,7 +143,7 @@ export function SosScreen({ navigation }: MainScreen<'Sos'>) {
       <Notice tone="danger" icon="alert-circle" title={t('sosTitle')} text={t('sosSafety')} />
       {!isOnline ? <Notice tone="warning" text="No internet. Your SOS will be saved on this phone and you can send it by SMS. It is NOT received by SaarthiMitra until it is sent." /> : null}
 
-      <LocationSection value={location} onChange={(l) => { setLocation(l); setErrors((x) => ({ ...x, location: undefined })); }} />
+      <LocationSection emergency value={location} onChange={(l) => { setLocation(l); setErrors((x) => ({ ...x, location: undefined })); }} />
       {errors.location ? <Text style={{ color: colors.danger, marginTop: -spacing.sm, marginBottom: spacing.md }}>{errors.location}</Text> : null}
 
       <SectionHeader title={t('whatHappened')} />

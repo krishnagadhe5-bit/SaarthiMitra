@@ -137,6 +137,7 @@ const handle = {
 // untouched, so databases created earlier get these columns here.
 const ADDED_COLUMNS = [
   ['request_app', 'cancel_locked_at', 'TEXT'],
+  ['request_app', 'mechanics_notified', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'deleted_at', 'TEXT'], // set when the driver deleted their account (the row is then anonymised)
   ['users', 'email_verified_at', 'TEXT'], // set once a code sent to users.email was entered
   ['mechanics', 'pending_change', 'TEXT'], // JSON: name/garage/city/ID changes an approved mechanic made in the app, waiting for staff

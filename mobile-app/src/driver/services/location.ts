@@ -10,6 +10,15 @@ export interface LocationResult {
   permission: PermissionState;
   gpsEnabled: boolean;
   error?: string;
+  /** When the GPS fix itself was taken (ms since epoch); earlier than "now" when a last-known fix was used. */
+  fixedAt?: number;
+}
+
+export interface LocationOptions {
+  /** Oldest last-known fix to accept when a fresh one cannot be read (default 10 min; emergencies pass 2 min). */
+  maxAgeMs?: number;
+  /** How long to wait for a fresh fix (default 15 s). */
+  timeoutMs?: number;
 }
 
 export async function getPermissionState(): Promise<PermissionState> {
@@ -41,7 +50,7 @@ async function reverseGeocode(lat: number, lng: number) {
 }
 
 /** Reads the real device GPS. Never returns invented coordinates. */
-export async function getCurrentLocation(askPermission = true): Promise<LocationResult> {
+export async function getCurrentLocation(askPermission = true, opts: LocationOptions = {}): Promise<LocationResult> {
   let permission = await getPermissionState();
   if (permission !== 'granted' && askPermission && permission !== 'blocked') permission = await requestPermission();
   if (permission !== 'granted') return { payload: null, permission, gpsEnabled: true, error: 'Location permission not given' };
@@ -54,17 +63,17 @@ export async function getCurrentLocation(askPermission = true): Promise<Location
     try {
       pos = await Promise.race([
         Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), opts.timeoutMs ?? 15000)),
       ]);
     } catch {
       pos = null;
     }
     // Fall back to the last known fix (still a real reading from this device).
-    if (!pos) pos = await Location.getLastKnownPositionAsync({ maxAge: 10 * 60 * 1000 });
+    if (!pos) pos = await Location.getLastKnownPositionAsync({ maxAge: opts.maxAgeMs ?? 10 * 60 * 1000 });
     if (!pos) return { payload: null, permission, gpsEnabled, error: 'Could not get a GPS fix. Move to an open area and try again.' };
     const { latitude: lat, longitude: lng, accuracy } = pos.coords;
     const geo = await reverseGeocode(lat, lng);
-    return { payload: { lat, lng, accuracy: accuracy ?? null, ...geo, source: 'GPS' }, permission, gpsEnabled };
+    return { payload: { lat, lng, accuracy: accuracy ?? null, ...geo, source: 'GPS' }, permission, gpsEnabled, fixedAt: pos.timestamp || Date.now() };
   } catch (e) {
     return { payload: null, permission, gpsEnabled, error: e instanceof Error ? e.message : 'Location error' };
   }

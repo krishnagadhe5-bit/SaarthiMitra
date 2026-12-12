@@ -11,7 +11,7 @@ import type { MainScreen } from '../../navigation/types';
 
 /** Confirmation shown right after an SOS / tyre / mechanic request is sent. */
 export function RequestSentScreen({ route, navigation }: MainScreen<'RequestSent'>) {
-  const { id } = route.params;
+  const { id, publicId } = route.params;
   const { t } = useApp();
   const [r, setR] = useState<ServiceRequest | null>(null);
   const [failed, setFailed] = useState(false);
@@ -26,8 +26,15 @@ export function RequestSentScreen({ route, navigation }: MainScreen<'RequestSent
   if (failed && !r) {
     return (
       <Screen edges={['left', 'right', 'bottom']}>
-        <ErrorState text="The request details could not be loaded. Check My Services for its status." onRetry={load} />
-        <Button title={t('home')} variant="ghost" onPress={() => navigation.popToTop()} />
+        {/* The submit itself succeeded; only the details screen could not load. */}
+        <View style={st.hero}>
+          <View style={[st.circle, { backgroundColor: colors.success }]}><Icon name="check" size={44} color={colors.textInverse} /></View>
+          <Text style={st.title}>{publicId ? `Your SOS was received (ID ${publicId})` : 'Your request was received'}</Text>
+          <Text style={st.sub}>Details could not be loaded right now. Check My Services for its status.</Text>
+        </View>
+        <ErrorState text="Request details are not available yet." onRetry={load} />
+        <Button title="Track this request" icon="map-marker-path" onPress={() => navigation.replace('RequestDetail', { id })} />
+        <Button title={t('home')} variant="ghost" onPress={() => navigation.popToTop()} style={{ marginTop: spacing.sm }} />
       </Screen>
     );
   }

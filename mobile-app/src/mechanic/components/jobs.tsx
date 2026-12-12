@@ -130,7 +130,7 @@ export function ActiveJobCard({ j, onPress }: { j: RequestView; onPress: () => v
 
       <View style={{ flexDirection: "row", gap: 6, alignItems: "flex-start" }}>
         <Ionicons name="location-outline" size={15} color={colors.muted} style={{ marginTop: 2 }} />
-        <Text style={{ flex: 1, fontSize: font.sm, lineHeight: 20, color: colors.muted }}>{placeLabel(j.location)}  ·  {j.distanceKm} km from your base</Text>
+        <Text style={{ flex: 1, fontSize: font.sm, lineHeight: 20, color: colors.muted }}>{placeLabel(j.location)}  ·  {j.distanceKm === null ? "Distance unknown" : `${j.distanceKm} km from your garage`}</Text>
       </View>
 
       <View style={{ gap: 6 }}>
