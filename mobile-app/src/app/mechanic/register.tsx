@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BackHandler, Pressable, Text, View } from "react-native";
+import { Alert, BackHandler, Pressable, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import type { Href } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -9,6 +9,8 @@ import { useAuth } from "../../mechanic/context/Auth";
 import { useToast } from "../../mechanic/context/Toast";
 import { Logo } from "../../mechanic/components/Brand";
 import { Body, Button, Card, H1, Notice, Row, Screen, Spinner, Stack, StatusBadge } from "../../mechanic/components/ui";
+import { EmailCodeEntry } from "../../mechanic/components/EmailCode";
+import { errorCode } from "../../mechanic/lib/errors";
 import { ONBOARDING_STEPS } from "../../mechanic/lib/constants";
 import * as api from "../../mechanic/lib/api";
 import { validateAll, validateAvailability, validateDocuments, validateGarage, validatePersonal, validateSkills } from "../../mechanic/lib/validation";
@@ -38,6 +40,8 @@ export default function Register() {
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  // Set while the mechanic enters the code emailed to verify their address (step 1, before the account exists).
+  const [codeSent, setCodeSent] = useState<{ email: string; demoCode?: string; resendAfter: number } | null>(null);
 
   // Restore: server-side record first, then any unsaved local draft from AsyncStorage.
   useEffect(() => {
@@ -53,7 +57,7 @@ export default function Register() {
         const raw = await AsyncStorage.getItem(DRAFT_KEY(me?.id));
         if (raw) {
           const saved = JSON.parse(raw) as SavedDraft;
-          d = { ...base, ...saved.draft, personal: { ...base.personal, ...saved.draft.personal, mobile: me?.mobile ?? saved.draft.personal.mobile } };
+          d = { ...base, ...saved.draft, personal: { ...base.personal, ...saved.draft.personal, mobile: me?.mobile ?? saved.draft.personal.mobile, email: me?.personal.email || saved.draft.personal.email } };
           if (!me || saved.step > start) start = me ? Math.max(start, Math.min(saved.step, 6)) : 1;
         }
       } catch { /* unreadable draft: start from the saved record */ }
@@ -74,11 +78,12 @@ export default function Register() {
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (done) return false;
+      if (codeSent) { setCodeSent(null); return true; }
       if (step > 1) { go(fromReview ? 6 : step - 1); return true; }
       return false;
     });
     return () => sub.remove();
-  }, [step, fromReview, done, go]);
+  }, [step, fromReview, done, go, codeSent]);
 
   if (loading || !ready || !draft) return <View style={{ flex: 1, justifyContent: "center", backgroundColor: colors.bg }}><Spinner /></View>;
   const d = draft;
@@ -86,11 +91,7 @@ export default function Register() {
 
   const validate = (n: number): Errors => {
     switch (n) {
-      case 1: {
-        const e = validatePersonal(d.personal);
-        if (!me && !api.isMobileVerified(d.personal.mobile)) e.mobile = e.mobile ?? "Confirm this number first: send the OTP, enter it, then tap Verify OTP.";
-        return e;
-      }
+      case 1: return validatePersonal(d.personal);
       case 2: return validateGarage(d.garage);
       case 3: return validateSkills(d.skills);
       case 4: return validateAvailability(d.availability);
@@ -106,12 +107,39 @@ export default function Register() {
     setBusy(true);
     try {
       if (step === 1 && !me) {
-        const created = await api.registerMechanic(d.personal);
-        await AsyncStorage.removeItem(DRAFT_KEY(undefined));
-        setMe(created);
+        // First the email is verified with a code (the same as the driver app), then the account is created.
+        if (!api.isEmailVerified(d.personal.email)) {
+          const r = await api.sendEmailCode(d.personal.email, "REGISTER", d.personal.mobile);
+          setCodeSent({ email: d.personal.email.trim().toLowerCase(), ...r });
+          return;
+        }
+        await createAccount();
       } else setMe(await api.updateMe({ [SLICE[step - 1]]: d[SLICE[step - 1]] }, step));
       go(fromReview ? 6 : step + 1); setFromReview(false);
-    } catch (err) { toast.error((err as Error).message); } finally { setBusy(false); }
+    } catch (err) {
+      if (errorCode(err) === "ALREADY_REGISTERED") {
+        Alert.alert("Already registered", (err as Error).message, [
+          { text: "Cancel", style: "cancel" },
+          { text: "Log in", onPress: () => router.replace("/mechanic/login" as Href) },
+        ]);
+      } else toast.error((err as Error).message);
+    } finally { setBusy(false); }
+  };
+
+  const createAccount = async () => {
+    const created = await api.registerMechanic(d.personal);
+    await AsyncStorage.removeItem(DRAFT_KEY(undefined));
+    setMe(created);
+  };
+
+  // A wrong code stays on the code screen. Once the email is verified, a failed save returns to the form,
+  // where "Verify email and continue" saves again without a new code.
+  const verifyCode = async (code: string) => {
+    if (!codeSent) return;
+    await api.verifyEmailCode(codeSent.email, code);
+    setCodeSent(null);
+    try { await createAccount(); go(2); }
+    catch (err) { toast.error((err as Error).message); }
   };
 
   const saveExit = async () => {
@@ -161,11 +189,11 @@ export default function Register() {
   const isReview = step === 6;
   const hasPhotos = !!d.personal.photo && (d.garage.photos.length > 0 || d.garage.type === "independent");
 
-  const footer = (
+  const footer = codeSent ? undefined : (
     <>
       {step > 1 && <Button title="Back" variant="ghost" disabled={busy} onPress={() => go(fromReview || isReview ? (isReview ? 5 : 6) : step - 1)} style={{ flexGrow: 0, paddingHorizontal: space.xl }} />}
       {!isReview
-        ? <Button title={fromReview ? "Save and return to review" : step === 5 ? "Save and review" : "Save and continue"} variant="cta" loading={busy} onPress={next} />
+        ? <Button title={step === 1 && !me ? "Verify email and continue" : fromReview ? "Save and return to review" : step === 5 ? "Save and review" : "Save and continue"} variant="cta" loading={busy} onPress={next} />
         : <Button title="Submit for verification" variant="cta" loading={busy} onPress={submit} />}
     </>
   );
@@ -174,7 +202,7 @@ export default function Register() {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <SafeAreaView edges={["top"]} style={{ backgroundColor: "#fff", borderBottomWidth: 1, borderBottomColor: colors.line }}>
         <Row wrap={false} style={{ paddingHorizontal: space.sm, paddingTop: space.xs, alignItems: "center" }}>
-          <Pressable onPress={() => (step > 1 ? go(step - 1) : me ? saveExit() : router.replace("/mechanic/login" as Href))} disabled={busy}
+          <Pressable onPress={() => (codeSent ? setCodeSent(null) : step > 1 ? go(step - 1) : me ? saveExit() : router.replace("/mechanic/login" as Href))} disabled={busy}
             accessibilityRole="button" accessibilityLabel={step > 1 ? "Back to previous step" : "Back to login"}
             style={{ flexDirection: "row", alignItems: "center", minHeight: 48, paddingRight: space.md }}>
             <Ionicons name="chevron-back" size={24} color={colors.blue} />
@@ -194,11 +222,22 @@ export default function Register() {
       <Screen footer={footer}>
         <Stack gap={4}>
           <Text style={{ color: colors.muted, fontSize: font.sm, fontWeight: "600" }}>Step {step} of 6 · {ONBOARDING_STEPS[step - 1]}</Text>
-          <H1>{TITLES[step - 1]}</H1>
+          <H1>{codeSent ? "Verify your email" : TITLES[step - 1]}</H1>
         </Stack>
         {me && me.status !== "profile_incomplete" && me.statusNote ? <Notice tone="orange" title="Message from the SaarthiMitra review team">{me.statusNote}</Notice> : null}
 
-        {step === 1 && <PersonalStep value={d.personal} onChange={(v) => patch("personal", v)} errors={errors} accountExists={!!me} onVerified={() => setErrors({})} />}
+        {codeSent && (
+          <EmailCodeEntry
+            key={codeSent.email}
+            email={codeSent.email}
+            demoCode={codeSent.demoCode}
+            resendAfter={codeSent.resendAfter}
+            onVerify={verifyCode}
+            onResend={() => api.resendEmailCode(codeSent.email)}
+            onChangeEmail={() => setCodeSent(null)}
+          />
+        )}
+        {step === 1 && !codeSent && <PersonalStep value={d.personal} onChange={(v) => patch("personal", v)} errors={errors} accountExists={!!me} />}
         {step === 2 && <GarageStep value={d.garage} onChange={(v) => patch("garage", v)} errors={errors} />}
         {step === 3 && <SkillsStep value={d.skills} onChange={(v) => patch("skills", v)} errors={errors} />}
         {step === 4 && <AvailabilityStep value={d.availability} onChange={(v) => patch("availability", v)} errors={errors} />}

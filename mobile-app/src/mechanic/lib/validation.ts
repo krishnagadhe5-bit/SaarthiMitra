@@ -14,7 +14,7 @@ export function validatePersonal(p: Mechanic["personal"]): Errors {
   if (p.fullName.trim().length < 3) e.fullName = "Enter your full name";
   if (!p.photo) e.photo = "Please add a clear photo of your face";
   if (!isMobile(p.mobile)) e.mobile = "Enter a valid 10-digit mobile number";
-  if (p.email && !isEmail(p.email)) e.email = "This email address does not look right";
+  if (!isEmail(p.email)) e.email = p.email.trim() ? "This email address does not look right" : "Enter your email address";
   if (!p.language) e.language = "Choose your preferred language";
   if (p.experienceYears && (isNaN(Number(p.experienceYears)) || Number(p.experienceYears) < 0 || Number(p.experienceYears) > 60))
     e.experienceYears = "Enter years between 0 and 60";

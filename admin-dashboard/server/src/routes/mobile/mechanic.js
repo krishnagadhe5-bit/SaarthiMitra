@@ -13,6 +13,8 @@ import { syncPending } from '../../lib/profileChange.js';
 import { linkValid } from '../../lib/signedLinks.js';
 import { throttle, otpSendCap } from '../../lib/throttle.js';
 import { track } from '../../lib/analytics.js';
+import { normalizeEmail } from '../../lib/emailCodes.js';
+import { startSupabaseEmail, confirmedEmailOf, finishSupabaseEmail } from '../../lib/supabaseEmail.js';
 import { distanceKm, livePosition, mechanicOrigin } from '../../lib/location.js';
 import {
   AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, issueSession, endSession,
@@ -61,8 +63,9 @@ const latLng = (v) => (v && typeof v.lat === 'number' && typeof v.lng === 'numbe
 
 // Each section is rebuilt field by field, so nothing unexpected from the phone is stored.
 const clean = {
-  personal: (p, mobile) => ({
-    fullName: str(p.fullName, 100), photo: photo(p.photo), mobile, email: str(p.email, 160), language: str(p.language, 40),
+  // An account with a sign-in email always shows that email; it changes only by signing in again.
+  personal: (p, mobile, email) => ({
+    fullName: str(p.fullName, 100), photo: photo(p.photo), mobile, email: email || str(p.email, 160), language: str(p.language, 40),
     experienceYears: str(p.experienceYears, 4), bio: str(p.bio, 300),
   }),
   garage: (g) => ({
@@ -153,20 +156,77 @@ router.post('/mechanic/otp/verify', small, async (req, res) => {
   res.json({ ok: true });
 });
 
+// Email sign-in, as for drivers: the app asks Supabase to email a 6-digit code and checks it there, then sends
+// Supabase's access token here. Supabase is asked which email that token confirmed (lib/supabaseEmail.js);
+// nothing else proves an email. The mobile number is then only a contact number.
+const isEmail = (s) => s.length <= 160 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+const MOBILE_TAKEN = () => fail(409, 'This mobile number is already registered. Please log in.', 'ALREADY_REGISTERED');
+const EMAIL_TAKEN = () => fail(409, 'This email is already registered. Please log in.', 'ALREADY_REGISTERED');
+
+/**
+ * The account that signs in with this email: the one whose sign-in email it is, else an older account (registered
+ * with a mobile number) that saved this email in its profile. The saved email is trusted only once Supabase confirmed it.
+ */
+async function accountByEmail(db, email) {
+  const own = await db.prepare('SELECT * FROM mechanic_accounts WHERE email = ?').get(email);
+  if (own) return own;
+  const saved = await db.prepare("SELECT * FROM mechanic_accounts WHERE email IS NULL AND lower(trim(data::jsonb #>> '{personal,email}')) = ?").all(email);
+  if (saved.length > 1) throw fail(409, 'This email is saved on more than one account. Please contact SaarthiMitra support.', 'EMAIL_SHARED');
+  if (!saved.length) throw fail(404, 'No mechanic account uses this email. New mechanics can register.', 'USER_NOT_FOUND');
+  return saved[0];
+}
+
+router.post('/mechanic/auth/email/start', small, async (req, res) => {
+  throttle(req, 30);
+  const purpose = req.body?.purpose === 'REGISTER' ? 'REGISTER' : 'LOGIN';
+  const email = normalizeEmail(req.body?.email);
+  if (!isEmail(email)) throw invalid('Enter a valid email address');
+  const db = getDb();
+  // A clear answer before any email is sent.
+  if (purpose === 'LOGIN') await accountByEmail(db, email);
+  else {
+    if (await db.prepare('SELECT 1 FROM mechanic_accounts WHERE email = ?').get(email)) throw EMAIL_TAKEN();
+    const mobile = str(req.body?.mobile, 10);
+    if (mobile && !isIndianMobile(mobile)) throw invalid('Enter a valid 10-digit mobile number');
+    if (mobile && await db.prepare('SELECT 1 FROM mechanic_accounts WHERE mobile = ?').get(mobile)) throw MOBILE_TAKEN();
+  }
+  res.json(await startSupabaseEmail(email, `MECHANIC_${purpose}`));
+});
+
+router.post('/mechanic/auth/email/finish', small, async (req, res) => {
+  throttle(req, 60);
+  const email = await confirmedEmailOf(req.body?.accessToken);
+  const out = await tx(async (db) => {
+    const acc = await accountByEmail(db, email);
+    if (!acc.email) await db.prepare('UPDATE mechanic_accounts SET email = ? WHERE id = ?').run(email, acc.id);
+    await finishSupabaseEmail(db, email);
+    track('mechanic_app', acc.id, 'login', { method: 'supabase_email' });
+    return { token: (await issueSession('mechanic', acc.id)).accessToken, mechanic: await viewOf(db, await reloadAcc(db, acc.id), req) };
+  });
+  res.json(out);
+});
+
 router.post('/mechanic/register', small, async (req, res) => {
   const mobile = str(req.body?.personal?.mobile, 10);
   if (!isIndianMobile(mobile)) throw invalid('Enter a valid 10-digit mobile number');
+  // With an access token the email was confirmed by Supabase; without one the mobile number needs a verified SMS code.
+  const withEmail = req.body?.accessToken !== undefined;
+  if (withEmail) throttle(req, 60);
+  const email = withEmail ? await confirmedEmailOf(req.body.accessToken) : null;
   const out = await tx(async (db) => {
-    if (await db.prepare('SELECT 1 FROM mechanic_accounts WHERE mobile = ?').get(mobile)) throw fail(409, 'This mobile number is already registered. Please log in.', 'ALREADY_REGISTERED');
-    if (!await consumeVerifiedOtp('mechanic', mobile)) throw fail(400, 'Verify your mobile number with OTP first.', 'OTP_REQUIRED');
-    const personal = clean.personal(req.body.personal, mobile);
+    if (await db.prepare('SELECT 1 FROM mechanic_accounts WHERE mobile = ?').get(mobile)) throw MOBILE_TAKEN();
+    if (email) {
+      if (await db.prepare('SELECT 1 FROM mechanic_accounts WHERE email = ?').get(email)) throw EMAIL_TAKEN();
+    } else if (!await consumeVerifiedOtp('mechanic', mobile)) throw fail(400, 'Verify your mobile number with OTP first.', 'OTP_REQUIRED');
+    const personal = clean.personal(req.body.personal, mobile, email);
     const data = emptyData({ ...personal, photo: undefined });
-    const id = Number((await db.prepare('INSERT INTO mechanic_accounts (mobile, data, progress, created_at) VALUES (?,?,1,?) RETURNING id')
-      .run(mobile, JSON.stringify(data), nowIso())).lastInsertRowid);
+    const id = Number((await db.prepare('INSERT INTO mechanic_accounts (mobile, email, data, progress, created_at) VALUES (?,?,?,1,?) RETURNING id')
+      .run(mobile, email, JSON.stringify(data), nowIso())).lastInsertRowid);
     data.personal = await settleSection(db, id, 'personal', personal); // the photo is stored as a file of this account
     await db.prepare('UPDATE mechanic_accounts SET data = ? WHERE id = ?').run(JSON.stringify(data), id);
     const acc = await db.prepare('SELECT * FROM mechanic_accounts WHERE id = ?').get(id);
-    track('mechanic_app', id, 'sign_up', { method: 'otp' });
+    if (email) await finishSupabaseEmail(db, email);
+    track('mechanic_app', id, 'sign_up', { method: email ? 'supabase_email' : 'otp' });
     return { token: (await issueSession('mechanic', id)).accessToken, mechanic: await viewOf(db, acc, req) };
   });
   res.status(201).json(out);
@@ -179,6 +239,8 @@ router.post('/mechanic/login', small, async (req, res) => {
     const acc = await db.prepare('SELECT * FROM mechanic_accounts WHERE mobile = ?').get(mobile);
     if (!acc) throw fail(404, 'Check the number or register.', 'USER_NOT_FOUND'); // does not say whether a number is registered
     if (!await consumeVerifiedOtp('mechanic', mobile)) throw fail(400, 'Verify your mobile number with the OTP first.', 'OTP_REQUIRED');
+    // Its mobile number was never verified (the email was), so it does not open the account.
+    if (acc.email) throw fail(400, 'This account signs in with its email address.', 'USE_EMAIL');
     track('mechanic_app', acc.id, 'login', { method: 'otp' });
     return { token: (await issueSession('mechanic', acc.id)).accessToken, mechanic: await viewOf(db, acc, req) };
   });
@@ -233,7 +295,7 @@ router.patch('/mechanic/me', auth, async (req, res) => {
       if (patch[key] && typeof patch[key] === 'object') data[key] = await settleSection(db, acc.id, key, clean[key](patch[key]));
     }
     // the mobile changes only through OTP
-    if (patch.personal && typeof patch.personal === 'object') data.personal = await settleSection(db, acc.id, 'personal', clean.personal(patch.personal, acc.mobile));
+    if (patch.personal && typeof patch.personal === 'object') data.personal = await settleSection(db, acc.id, 'personal', clean.personal(patch.personal, acc.mobile, acc.email));
     const progress = step && !m ? Math.max(acc.progress, step) : acc.progress;
     await db.prepare('UPDATE mechanic_accounts SET data = ?, progress = ? WHERE id = ?').run(JSON.stringify(data), progress, acc.id);
     const replaced = await dropReplacedFiles(db, acc.id, data); // photos the mechanic removed or replaced

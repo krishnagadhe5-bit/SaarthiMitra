@@ -8,6 +8,7 @@ import * as Location from "expo-location";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { MECHANIC_API_URL } from "../config";
+import { supabaseEmailEnabled, supabaseSend, supabaseVerify } from "../../driver/auth/emailCode";
 import type { JobStatus, LatLng, Mechanic, MechanicView, Notice, RequestView, ShopView } from "../types";
 import type { CompletionInput, RequestFeed } from "./api.local";
 import { HttpError } from "./errors";
@@ -66,32 +67,65 @@ async function knownPosition(): Promise<LatLng | null> {
 }
 
 // ---------- auth ----------
-let otpOk: string | null = null;
+// Email codes, as in the driver app: Supabase Auth emails the 6-digit code and checks it, and the server
+// confirms Supabase's access token. The mobile number is only a contact number.
+let confirmed: { email: string; token: string } | null = null;
+const norm = (email: string) => email.trim().toLowerCase();
 
-export async function sendOtp(mobile: string): Promise<{ demoCode?: string }> {
-  otpOk = null;
-  return call("POST", "/otp/send", { mobile }, { auth: false });
+/** Supabase errors arrive as the driver app's ApiError; screens here read HttpError. */
+async function viaSupabase<T>(p: Promise<T>): Promise<T> {
+  try {
+    return await p;
+  } catch (e) {
+    const err = e as { message?: string; status?: number; code?: string };
+    throw new HttpError(err.message || "Something went wrong. Please try again.", err.status ?? 0, err.code);
+  }
 }
 
-export async function verifyOtp(mobile: string, code: string): Promise<void> {
-  await call("POST", "/otp/verify", { mobile, code: code.trim() }, { auth: false });
-  otpOk = mobile;
+/** The server checks first (an account for LOGIN; a free email and mobile for REGISTER), then Supabase emails the code. */
+export async function sendEmailCode(email: string, purpose: "LOGIN" | "REGISTER", mobile?: string): Promise<{ demoCode?: string; resendAfter: number }> {
+  confirmed = null;
+  if (!supabaseEmailEnabled()) throw new HttpError("Email codes are not set up in this app.", 0, "EMAIL_NOT_CONFIGURED");
+  const r = await call<{ resendAfterSeconds?: number }>("POST", "/auth/email/start", { purpose, email: norm(email), mobile }, { auth: false }).catch((e) => {
+    // A server from before mechanic email sign-in has no such route.
+    if (e instanceof HttpError && e.code === "NOT_FOUND") throw new HttpError("Email sign-in is not available on the SaarthiMitra server yet. The server needs to be updated.", 404, "SERVER_OUTDATED");
+    throw e;
+  });
+  await viaSupabase(supabaseSend(norm(email)));
+  return { resendAfter: r.resendAfterSeconds ?? 60 };
 }
-export const isMobileVerified = (mobile: string) => otpOk === mobile;
+
+/** A new code for the same sign-in. Only Supabase is asked, as in the driver app, so it is not a new start on the server. */
+export async function resendEmailCode(email: string): Promise<{ demoCode?: string; resendAfter: number }> {
+  confirmed = null;
+  await viaSupabase(supabaseSend(norm(email)));
+  return { resendAfter: 60 };
+}
+
+export async function verifyEmailCode(email: string, code: string): Promise<void> {
+  confirmed = null;
+  const token = await viaSupabase(supabaseVerify(norm(email), code.trim()));
+  confirmed = { email: norm(email), token };
+}
+export const isEmailVerified = (email: string) => confirmed?.email === norm(email);
 
 async function startSession(r: { token: string; mechanic: MechanicView }): Promise<MechanicView> {
-  otpOk = null; // the OTP proves one sign-in only
+  confirmed = null; // the code proves one sign-in only
   await tokens.set(r.token);
   return r.mechanic;
 }
 
+const notVerified = () => new HttpError("Verify your email address with the code first.", 400, "EMAIL_NOT_VERIFIED");
+
 export async function registerMechanic(personal: Mechanic["personal"]): Promise<MechanicView> {
-  return startSession(await call("POST", "/register", { personal }, { auth: false, timeoutMs: UPLOAD_TIMEOUT_MS }));
+  if (!confirmed || confirmed.email !== norm(personal.email)) throw notVerified();
+  return startSession(await call("POST", "/register", { personal, accessToken: confirmed.token }, { auth: false, timeoutMs: UPLOAD_TIMEOUT_MS }));
 }
 
-/** Log in with the mobile number. The mobile must have just been verified with an OTP. */
-export async function login(mobile: string): Promise<MechanicView> {
-  return startSession(await call("POST", "/login", { mobile }, { auth: false }));
+/** Log in with the email address. It must have just been verified with a code. */
+export async function login(email: string): Promise<MechanicView> {
+  if (!confirmed || confirmed.email !== norm(email)) throw notVerified();
+  return startSession(await call("POST", "/auth/email/finish", { accessToken: confirmed.token }, { auth: false }));
 }
 
 export async function logout() {

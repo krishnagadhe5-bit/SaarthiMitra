@@ -147,6 +147,7 @@ const ADDED_COLUMNS = [
   ['app_otps', 'fails_in_window', 'INTEGER NOT NULL DEFAULT 0'],
   ['transactions', 'expected_paise', 'INTEGER'], // what the mechanic's completion report charged, when the payment was recorded
   ['transactions', 'mismatch_reason', 'TEXT'], // why the recorded amount differs from expected_paise
+  ['mechanic_accounts', 'email', 'TEXT'], // lower case; the sign-in email, set only once Supabase confirmed it
 ];
 
 // Unique indexes added after tables shipped. Each is created on its own and skipped (with a warning) when
@@ -156,6 +157,8 @@ const ADDED_INDEXES = [
   ['uq_tx_one_success_per_request', "CREATE UNIQUE INDEX IF NOT EXISTS uq_tx_one_success_per_request ON transactions(request_id) WHERE status = 'success'"],
   // Receipt numbers are unique across jobs.
   ['uq_request_app_invoice_number', 'CREATE UNIQUE INDEX IF NOT EXISTS uq_request_app_invoice_number ON request_app(invoice_number) WHERE invoice_number IS NOT NULL'],
+  // One mechanic account per sign-in email.
+  ['uq_mechanic_accounts_email', 'CREATE UNIQUE INDEX IF NOT EXISTS uq_mechanic_accounts_email ON mechanic_accounts(email) WHERE email IS NOT NULL'],
 ];
 
 /** Opens the database, creates missing tables and the built-in service categories. Safe to call again. */

@@ -54,7 +54,14 @@ async function supabaseCall<T>(path: string, body: unknown): Promise<T> {
 }
 
 /** Asks Supabase to email a 6-digit code. New addresses are created in Supabase Auth on the way. */
-const supabaseSend = (email: string) => supabaseCall<object>('otp', { email, create_user: true });
+export const supabaseSend = (email: string) => supabaseCall<object>('otp', { email, create_user: true });
+
+/** Checks the code with Supabase and returns its access token, which the SaarthiMitra server confirms. */
+export async function supabaseVerify(email: string, code: string): Promise<string> {
+  const session = await supabaseCall<{ access_token?: string }>('verify', { type: 'email', email, token: code });
+  if (!session?.access_token) throw new ApiError('That code is not correct or has expired.', 400, 'OTP_INVALID');
+  return session.access_token;
+}
 
 /** Starts a registration: checks the form with the server, then sends the code. */
 export async function startRegistration(form: RegisterInput): Promise<OtpResponse & { channel?: CodeChannel }> {
@@ -82,7 +89,5 @@ export async function resendCode(email: string, purpose: Purpose, channel?: Code
 /** Checks the code (with Supabase, or with the server) and returns the SaarthiMitra session. */
 export async function verifyCode(email: string, code: string, purpose: Purpose, channel?: CodeChannel): Promise<AuthTokens & { isNewUser: boolean }> {
   if (channel !== 'supabase') return api.verifyEmailCode(email, code, purpose);
-  const session = await supabaseCall<{ access_token?: string }>('verify', { type: 'email', email, token: code });
-  if (!session?.access_token) throw new ApiError('That code is not correct or has expired.', 400, 'OTP_INVALID');
-  return api.supabaseEmailFinish(session.access_token, purpose);
+  return api.supabaseEmailFinish(await supabaseVerify(email, code), purpose);
 }

@@ -11,7 +11,7 @@ interface AuthApi {
   loading: boolean;
   setMe: (m: MechanicView | null) => void;
   refresh: () => Promise<void>;
-  login: (mobile: string) => Promise<MechanicView>;
+  login: (email: string) => Promise<MechanicView>;
   logout: () => Promise<void>;
 }
 /** The last profile the server sent, so a brief loss of network does not sign the mechanic out. */
@@ -50,7 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [id, wantsPush, approved]);
   const value = useMemo<AuthApi>(() => ({
     me, loading, setMe, refresh,
-    login: async (mobile) => { const m = await api.login(mobile); setMe(m); return m; },
+    login: async (email) => { const m = await api.login(email); setMe(m); return m; },
     // The phone is unregistered first: that call needs the session that logout ends.
     logout: async () => { await unregisterFromPush(); await api.logout(); await AsyncStorage.removeItem(ME_KEY).catch(() => undefined); setMe(null); },
   }), [me, loading, refresh]);

@@ -1,15 +1,12 @@
-import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { Mechanic, SkillId } from "../types";
 import { DISTANCES } from "../lib/validation";
 import type { Errors } from "../lib/validation";
 import { DAYS, ID_TYPES, LANGUAGES, SKILLS, STATES, VEHICLE_TYPES } from "../lib/constants";
-import { isMobileVerified, sendOtp, verifyOtp } from "../lib/api";
-import { Badge, Body, Button, Card, ChoiceChips, Chips, LabelBlock, Notice, PhotoPicker, SelectField, Stack, SwitchRow, TextField } from "../components/ui";
+import { Badge, Body, Card, ChoiceChips, Chips, LabelBlock, Notice, PhotoPicker, SelectField, Stack, SwitchRow, TextField } from "../components/ui";
 import { LocationPicker } from "../components/LocationPicker";
 import { SkillIcon } from "../components/skillIcons";
-import { useToast } from "../context/Toast";
 import { colors, font, radius, space } from "../theme";
 
 export interface Draft {
@@ -22,35 +19,11 @@ export interface Draft {
 interface StepProps<K extends keyof Draft> { value: Draft[K]; onChange: (v: Draft[K]) => void; errors: Errors }
 
 // ---------------- Step 1 ----------------
-export function PersonalStep({ value: p, onChange, errors, accountExists, onVerified }: StepProps<"personal"> & {
-  accountExists: boolean; onVerified: () => void;
-}) {
-  const toast = useToast();
+// The email address is how the mechanic signs in: it is verified with an emailed code when the account is created
+// (app/mechanic/register.tsx) and cannot be changed afterwards. The mobile number is the contact number.
+export function PersonalStep({ value: p, onChange, errors, accountExists }: StepProps<"personal"> & { accountExists: boolean }) {
   const set = <K extends keyof typeof p>(k: K, v: (typeof p)[K]) => onChange({ ...p, [k]: v });
-  const [verified, setVerified] = useState(accountExists || isMobileVerified(p.mobile));
-  const [otpSent, setOtpSent] = useState(false);
-  const [otp, setOtp] = useState("");
-  const [busy, setBusy] = useState<"" | "send" | "verify">("");
-  const [otpErr, setOtpErr] = useState("");
-  const [cool, setCool] = useState(0);
-  useEffect(() => { if (cool > 0) { const t = setTimeout(() => setCool(cool - 1), 1000); return () => clearTimeout(t); } }, [cool]);
-
-  const send = async () => {
-    setOtpErr("");
-    if (!/^[6-9]\d{9}$/.test(p.mobile)) return setOtpErr("Enter a valid 10-digit mobile number first");
-    setBusy("send");
-    try {
-      const r = await sendOtp(p.mobile);
-      setOtpSent(true); setCool(20);
-      if (r.demoCode) toast.info(`DEMO MODE: your OTP is ${r.demoCode}. In production it is sent by SMS.`); else toast.ok("OTP sent to your mobile number");
-    } catch (e) { setOtpErr((e as Error).message); } finally { setBusy(""); }
-  };
-  const verify = async () => {
-    setOtpErr(""); setBusy("verify");
-    try { await verifyOtp(p.mobile, otp); setVerified(true); onVerified(); toast.ok("Mobile number verified"); }
-    catch (e) { setOtpErr((e as Error).message); } finally { setBusy(""); }
-  };
-
+  const emailLocked = accountExists && !!p.email;
   return (
     <Stack>
       <View style={{ alignItems: "flex-start" }}>
@@ -58,22 +31,12 @@ export function PersonalStep({ value: p, onChange, errors, accountExists, onVeri
       </View>
       <TextField label="Full name" required value={p.fullName} onChange={(v) => set("fullName", v)} error={errors.fullName} autoComplete="name" />
       <Stack gap={space.sm}>
-        <TextField label="Mobile number" required prefix="+91" keyboard="phone-pad" maxLength={10} autoComplete="tel" value={p.mobile} error={errors.mobile}
-          onChange={(v) => { if (!verified) set("mobile", v.replace(/\D/g, "")); }} hint={verified ? undefined : "We will send a 6-digit OTP to verify this number."} />
-        {verified ? <Badge tone="green">Mobile number verified</Badge> : (
-          <>
-            <Button title={otpSent ? (cool > 0 ? `Resend OTP in ${cool}s` : "Resend OTP") : "Send OTP"} variant="ghost" loading={busy === "send"} disabled={cool > 0} onPress={send} />
-            {otpSent && (
-              <Stack gap={space.sm}>
-                <TextField label="Enter OTP" required keyboard="numeric" maxLength={6} value={otp} onChange={(v) => setOtp(v.replace(/\D/g, ""))} />
-                <Button title="Verify OTP" loading={busy === "verify"} disabled={otp.length !== 6} onPress={verify} />
-              </Stack>
-            )}
-            {otpErr ? <Text style={{ color: colors.red, fontWeight: "600" }}>{otpErr}</Text> : null}
-          </>
-        )}
+        <TextField label="Email address" required keyboard="email-address" autoComplete="email" value={p.email} error={errors.email}
+          onChange={(v) => { if (!emailLocked) set("email", v.trim()); }} hint={emailLocked ? "You log in with this email address." : "We will email you a 6-digit code to verify it. You will log in with this email."} />
+        {emailLocked && <Badge tone="green">Email verified</Badge>}
       </Stack>
-      <TextField label="Email address" optional keyboard="email-address" autoComplete="email" value={p.email} onChange={(v) => set("email", v)} error={errors.email} />
+      <TextField label="Mobile number" required prefix="+91" keyboard="phone-pad" maxLength={10} autoComplete="tel" value={p.mobile} error={errors.mobile}
+        onChange={(v) => { if (!accountExists) set("mobile", v.replace(/\D/g, "")); }} hint={accountExists ? undefined : "Drivers and our team use this number to call you."} />
       <SelectField label="Preferred language" required value={p.language} onChange={(v) => set("language", v)} options={LANGUAGES} error={errors.language} />
       <TextField label="Years of experience" optional keyboard="numeric" maxLength={2} value={p.experienceYears} onChange={(v) => set("experienceYears", v.replace(/\D/g, ""))} error={errors.experienceYears} />
       <TextField label="Short introduction about yourself" optional multiline lines={3} maxLength={300} value={p.bio} onChange={(v) => set("bio", v)} error={errors.bio} hint={`${p.bio.length}/300 characters. Example: "I have repaired Tata and Leyland trucks for 12 years."`} />

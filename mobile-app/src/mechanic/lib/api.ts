@@ -14,9 +14,10 @@ export { chargeTotals, emptyAvailability, emptyDocuments, emptyGarage, emptyPers
 
 const impl: Pick<typeof local, keyof typeof remote> = LOCAL_MODE ? local : remote;
 
-export const sendOtp = impl.sendOtp;
-export const verifyOtp = impl.verifyOtp;
-export const isMobileVerified = impl.isMobileVerified;
+export const sendEmailCode = impl.sendEmailCode;
+export const resendEmailCode = impl.resendEmailCode;
+export const verifyEmailCode = impl.verifyEmailCode;
+export const isEmailVerified = impl.isEmailVerified;
 export const registerMechanic = impl.registerMechanic;
 export const login = impl.login;
 export const logout = impl.logout;

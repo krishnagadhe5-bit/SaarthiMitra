@@ -31,7 +31,7 @@ spare-parts lookup, history, profile and settings. It is the mobile version of t
 - Still stuck: `npx expo start --clear`, and make sure Expo Go is the latest version.
 
 ## Try the whole flow
-1. **Register as a New Mechanic**: the OTP appears in a toast (demo mode). Camera and GPS permissions are requested only when you tap the related button. Progress is saved after every step and also as a local draft (AsyncStorage), so you can close the app and continue.
+1. **Register as a New Mechanic**: step 1 verifies your email address with a 6-digit code (in local mode the demo code is shown on screen; connected, Supabase emails it, the same as the driver app). You log in with that email; the mobile number is your contact number. Camera and GPS permissions are requested only when you tap the related button. Progress is saved after every step and also as a local draft (AsyncStorage), so you can close the app and continue.
 2. **Submit** and you land on *Verification status* (Pending). Use the dashed *demo admin* card to Approve, Ask for info or Reject.
 3. After approval, switch **Available** on the dashboard. Four requests labelled **DEMO** appear (one is outside your radius). Accept one, move it through each status, use Spare Parts, then submit the completion report.
 4. Use the dashed *demo driver* card on the finished job to simulate payment and a rating. Completion and payment are tracked separately.

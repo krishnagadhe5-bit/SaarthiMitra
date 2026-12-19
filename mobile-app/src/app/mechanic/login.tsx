@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useState } from "react";
+import { Alert, Image, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { TextStyle, ViewStyle } from "react-native";
 import { useRouter } from "expo-router";
 import type { Href } from "expo-router";
@@ -9,8 +9,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../mechanic/context/Auth";
 import { useToast } from "../../mechanic/context/Toast";
 import { Button } from "../../mechanic/components/ui";
+import { EmailCodeEntry } from "../../mechanic/components/EmailCode";
 import * as api from "../../mechanic/lib/api";
-import { isMobile } from "../../mechanic/lib/validation";
+import { errorCode } from "../../mechanic/lib/errors";
+import { isEmail } from "../../mechanic/lib/validation";
 import { LANGUAGES } from "../../mechanic/lib/constants";
 import { DEMO_MODE } from "../../mechanic/config";
 import { colors, radius, space } from "../../mechanic/theme";
@@ -21,39 +23,37 @@ export default function Login() {
   const { login } = useAuth();
   const toast = useToast();
   const router = useRouter();
-  const [mobile, setMobile] = useState("");
-  const [otpSent, setOtpSent] = useState(false);
-  const [otp, setOtp] = useState("");
-  const [cool, setCool] = useState(0);
-  const [busy, setBusy] = useState<"" | "send" | "verify">("");
+  const [email, setEmail] = useState("");
+  const [sent, setSent] = useState<{ email: string; demoCode?: string; resendAfter: number } | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [langOpen, setLangOpen] = useState(false);
-  const otpRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
-  useEffect(() => { if (cool > 0) { const t = setTimeout(() => setCool(cool - 1), 1000); return () => clearTimeout(t); } }, [cool]);
+  const register = () => router.replace("/mechanic/register" as Href);
 
-  const valid = isMobile(mobile);
-
-  const sendOtp = async () => {
-    if (!valid) return setError("Enter a valid 10-digit mobile number");
-    setError(""); setBusy("send");
+  const send = async () => {
+    const address = email.trim().toLowerCase();
+    if (!isEmail(address)) return setError("Enter a valid email address");
+    setError(""); setBusy(true);
     try {
-      const r = await api.sendOtp(mobile);
-      setOtpSent(true); setOtp(""); setCool(20);
-      if (r.demoCode) toast.info(`DEMO MODE: your OTP is ${r.demoCode}. In production it is sent by SMS.`); else toast.ok("OTP sent to your mobile number");
-      setTimeout(() => otpRef.current?.focus(), 300);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
+      const r = await api.sendEmailCode(address, "LOGIN");
+      setSent({ email: address, ...r });
+    } catch (e) {
+      if (errorCode(e) === "USER_NOT_FOUND") {
+        Alert.alert("New to SaarthiMitra?", "No mechanic account uses this email. New mechanics can register.", [
+          { text: "Cancel", style: "cancel" },
+          { text: "Register", onPress: register },
+        ]);
+      } else setError((e as Error).message);
+    } finally { setBusy(false); }
   };
 
-  const verifyAndLogin = async () => {
-    setError(""); setBusy("verify");
-    try {
-      await api.verifyOtp(mobile, otp);
-      await login(mobile); // the Gate in _layout sends the mechanic to the right screen
-    } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
+  // The Gate in _layout sends the mechanic to the right screen once signed in.
+  const verify = async (code: string) => {
+    if (!sent) return;
+    await api.verifyEmailCode(sent.email, code);
+    await login(sent.email);
   };
-
-  const changeNumber = () => { setOtpSent(false); setOtp(""); setError(""); };
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={["top", "bottom"]}>
@@ -79,64 +79,47 @@ export default function Login() {
 
         {/* heading */}
         <View style={{ gap: 4, marginTop: space.sm }}>
-          <Text style={s.h1} accessibilityRole="header">Log in</Text>
-          <Text style={{ fontSize: 14, color: colors.muted, lineHeight: 20 }}>
-            {otpSent ? `Enter the 6-digit OTP sent to +91 ${mobile}.` : "Welcome back! Enter your mobile number to continue."}
-          </Text>
+          <Text style={s.h1} accessibilityRole="header">{sent ? "Verify your email" : "Log in"}</Text>
+          {!sent && <Text style={{ fontSize: 14, color: colors.muted, lineHeight: 20 }}>Welcome back! Enter your email address to continue.</Text>}
         </View>
 
-        {!otpSent ? (
+        {!sent ? (
           <View style={{ gap: space.md }}>
-            <Text style={s.label}>Mobile Number</Text>
+            <Text style={s.label}>Email Address</Text>
             <View style={[s.inputBox, !!error && { borderColor: colors.red }]}>
-              <View style={s.cc}>
-                <Text style={{ fontSize: 16 }}>🇮🇳</Text>
-                <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>+91</Text>
-              </View>
+              <Ionicons name="mail-outline" size={20} color={colors.muted} style={{ marginLeft: space.md }} />
               <TextInput
-                value={mobile} onChangeText={(v) => { setMobile(v.replace(/\D/g, "")); setError(""); }}
-                placeholder="Enter 10-digit mobile number" placeholderTextColor="#8A97A3"
-                keyboardType="phone-pad" maxLength={10} autoComplete="tel" accessibilityLabel="Mobile number"
-                returnKeyType="done" onSubmitEditing={sendOtp} style={s.input}
+                value={email} onChangeText={(v) => { setEmail(v); setError(""); }}
+                placeholder="Enter your email address" placeholderTextColor="#8A97A3"
+                keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress"
+                accessibilityLabel="Email address" returnKeyType="done" onSubmitEditing={send} style={s.input}
               />
             </View>
-            {DEMO_MODE && <InfoNote text="SMS OTP is not connected yet. A demo OTP will be shown on screen, so this is not real verification." />}
+            {DEMO_MODE && <InfoNote text="Email is not connected in local mode. A demo code will be shown on screen, so this is not real verification." />}
             {error ? <Text style={s.error} accessibilityLiveRegion="polite">{error}</Text> : null}
-            <Button title="Continue" icon="arrow-forward" variant="primary" disabled={!valid} loading={busy === "send"} onPress={sendOtp} style={{ marginTop: space.sm }} />
+            <Button title="Continue" icon="arrow-forward" variant="primary" disabled={!email.trim()} loading={busy} onPress={send} style={{ marginTop: space.sm }} />
           </View>
         ) : (
-          <View style={{ gap: space.md }}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={s.label}>Enter OTP</Text>
-              <Pressable onPress={changeNumber} accessibilityRole="button" hitSlop={8}>
-                <Text style={{ color: colors.blue, fontWeight: "700" }}>Change number</Text>
-              </Pressable>
-            </View>
-            <View style={[s.inputBox, !!error && { borderColor: colors.red }]}>
-              <TextInput
-                ref={otpRef} value={otp} onChangeText={(v) => { setOtp(v.replace(/\D/g, "")); setError(""); }}
-                placeholder="6-digit OTP" placeholderTextColor="#8A97A3" keyboardType="number-pad" maxLength={6}
-                autoComplete="sms-otp" textContentType="oneTimeCode" accessibilityLabel="OTP"
-                returnKeyType="done" onSubmitEditing={() => { if (otp.length === 6) verifyAndLogin(); }}
-                style={[s.input, { letterSpacing: 6, fontWeight: "700", paddingLeft: space.lg }]}
-              />
-            </View>
-            {DEMO_MODE && <InfoNote text="SMS OTP is not connected yet. Use the demo OTP shown on screen." />}
-            {error ? <Text style={s.error} accessibilityLiveRegion="polite">{error}</Text> : null}
-            <Button title="Verify and log in" icon="arrow-forward" variant="primary" disabled={otp.length !== 6} loading={busy === "verify"} onPress={verifyAndLogin} style={{ marginTop: space.sm }} />
-            <Pressable onPress={sendOtp} disabled={cool > 0 || busy !== ""} accessibilityRole="button" style={{ alignItems: "center", padding: space.sm }}>
-              <Text style={{ color: cool > 0 ? colors.muted : colors.blue, fontWeight: "700" }}>{cool > 0 ? `Resend OTP in ${cool}s` : "Resend OTP"}</Text>
-            </Pressable>
-          </View>
+          <EmailCodeEntry
+            key={sent.email}
+            email={sent.email}
+            demoCode={sent.demoCode}
+            resendAfter={sent.resendAfter}
+            onVerify={verify}
+            onResend={() => api.resendEmailCode(sent.email)}
+            onChangeEmail={() => setSent(null)}
+          />
         )}
 
         {/* register link */}
-        <View style={{ alignItems: "center", gap: 6, marginTop: space.md }}>
-          <Text style={{ fontSize: 16, color: colors.muted }}>New to SaarthiMitra?</Text>
-          <Pressable onPress={() => router.replace("/mechanic/register" as Href)} accessibilityRole="link" hitSlop={8}>
-            <Text style={{ fontSize: 17, fontWeight: "800", color: colors.blue, textDecorationLine: "underline" }}>Register as a new mechanic</Text>
-          </Pressable>
-        </View>
+        {!sent && (
+          <View style={{ alignItems: "center", gap: 6, marginTop: space.md }}>
+            <Text style={{ fontSize: 16, color: colors.muted }}>New to SaarthiMitra?</Text>
+            <Pressable onPress={register} accessibilityRole="link" hitSlop={8}>
+              <Text style={{ fontSize: 17, fontWeight: "800", color: colors.blue, textDecorationLine: "underline" }}>Register as a new mechanic</Text>
+            </Pressable>
+          </View>
+        )}
       </ScrollView>
 
       <LanguageSheet open={langOpen} onClose={() => setLangOpen(false)} onPick={(l) => { setLangOpen(false); if (l !== "English") toast.info(`${l} is coming soon. The app is in English for now.`); }} />
@@ -178,7 +161,6 @@ const s: Record<string, ViewStyle | TextStyle> = {
   h1: { fontSize: 26, fontWeight: "800", color: colors.ink },
   label: { fontSize: 14, fontWeight: "700", color: colors.ink },
   inputBox: { flexDirection: "row", alignItems: "center", minHeight: 50, borderWidth: 1.5, borderColor: colors.line, borderRadius: radius.lg, backgroundColor: "#fff" },
-  cc: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: space.md, borderRightWidth: 1.5, borderRightColor: colors.line, alignSelf: "stretch" },
   input: { flex: 1, fontSize: 15, color: colors.ink, paddingHorizontal: space.md, paddingVertical: 10 },
   error: { color: colors.red, fontWeight: "700" },
 };

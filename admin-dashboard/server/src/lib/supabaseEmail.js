@@ -77,6 +77,9 @@ export async function pendingRegistration(email) {
   return JSON.parse(row.payload);
 }
 
+// A confirmed sign-in also restarts the hourly count: the limit stops strangers flooding an inbox with codes,
+// and only the inbox owner can confirm one.
 export const finishSupabaseEmail = async (db, email) => {
-  await db.prepare("UPDATE app_email_codes SET payload = NULL, verified_at = ? WHERE email = ? AND code_hash = 'supabase'").run(nowIso(), email);
+  const now = nowIso();
+  await db.prepare("UPDATE app_email_codes SET payload = NULL, verified_at = ?, send_count = 0, window_start = ? WHERE email = ? AND code_hash = 'supabase'").run(now, now, email);
 };

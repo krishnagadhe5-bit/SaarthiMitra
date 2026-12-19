@@ -21,7 +21,7 @@ import type {
 } from "../types";
 import { haversineKm } from "./geo";
 import { HttpError } from "./errors";
-import { isUpi, validateAll } from "./validation";
+import { isEmail, isUpi, validateAll } from "./validation";
 
 const K = { mechanics: "sm_mechanics", session: "sm_session", requests: "sm_requests", notices: "sm_notices", invoiceSeq: "sm_invoice_seq" };
 
@@ -117,40 +117,60 @@ export const emptyAvailability = (): Mechanic["availability"] => ({ days: ["Mon"
 export const emptyDocuments = (): Mechanic["documents"] => ({ idType: "", certificates: [] });
 
 // ---------- auth ----------
-let otpRec: { mobile: string; code: string; sentAt: number; exp: number; tries: number } | null = null;
-let otpOk: string | null = null;
+// Email codes as in connected mode, but no email is sent: the demo code is shown on screen.
+let codeRec: { email: string; code: string; sentAt: number; exp: number; tries: number } | null = null;
+let codeOk: string | null = null;
+const norm = (email: string) => email.trim().toLowerCase();
+const byEmail = (list: Mechanic[], email: string) => list.find((m) => norm(m.personal.email) === email);
 
-export async function sendOtp(mobile: string): Promise<{ demoCode?: string }> {
+export async function sendEmailCode(email: string, purpose: "LOGIN" | "REGISTER", mobile?: string): Promise<{ demoCode?: string; resendAfter: number }> {
   await delay();
-  if (!/^[6-9]\d{9}$/.test(mobile)) throw new Error("Enter a valid 10-digit mobile number");
-  if (otpRec && otpRec.mobile === mobile && Date.now() - otpRec.sentAt < 20000) throw new Error("Please wait a few seconds before asking for a new code.");
+  const e = norm(email);
+  if (!isEmail(e)) throw new HttpError("Enter a valid email address", 400);
+  const list = await allMechanics();
+  if (purpose === "LOGIN" && !byEmail(list, e)) throw new HttpError("No mechanic account uses this email. New mechanics can register.", 404, "USER_NOT_FOUND");
+  if (purpose === "REGISTER" && byEmail(list, e)) throw new HttpError("This email is already registered. Please log in.", 409, "ALREADY_REGISTERED");
+  if (purpose === "REGISTER" && mobile && list.some((m) => m.mobile === mobile)) throw new HttpError("This mobile number is already registered. Please log in.", 409, "ALREADY_REGISTERED");
+  return issueCode(e);
+}
+
+export async function resendEmailCode(email: string): Promise<{ demoCode?: string; resendAfter: number }> {
+  await delay();
+  return issueCode(norm(email));
+}
+
+function issueCode(e: string): { demoCode?: string; resendAfter: number } {
+  if (codeRec && codeRec.email === e && Date.now() - codeRec.sentAt < 20000) throw new HttpError("Please wait a few seconds before asking for a new code.", 429, "OTP_COOLDOWN");
   const code = String(new DataView(crypto().getRandomBytes(4).buffer).getUint32(0) % 1000000).padStart(6, "0");
-  otpRec = { mobile, code, sentAt: Date.now(), exp: Date.now() + 5 * 60000, tries: 0 };
-  otpOk = null;
-  // Production: pass `code` to an SMS provider on the server. Never return it to the app.
-  return DEMO_MODE ? { demoCode: code } : {};
+  codeRec = { email: e, code, sentAt: Date.now(), exp: Date.now() + 10 * 60000, tries: 0 };
+  codeOk = null;
+  return { demoCode: DEMO_MODE ? code : undefined, resendAfter: 20 };
 }
 
-export async function verifyOtp(mobile: string, code: string): Promise<void> {
+export async function verifyEmailCode(email: string, code: string): Promise<void> {
   await delay();
-  if (!otpRec || otpRec.mobile !== mobile) throw new Error("Please request a new OTP.");
-  if (otpRec.exp < Date.now()) throw new Error("This OTP has expired. Request a new one.");
-  if (otpRec.tries >= 5) throw new Error("Too many wrong attempts. Request a new OTP.");
-  if (otpRec.code !== code.trim()) { otpRec.tries++; throw new Error("That OTP is not correct."); }
-  otpOk = mobile;
-  otpRec = null;
+  const e = norm(email);
+  if (!codeRec || codeRec.email !== e) throw new Error("Please request a new code.");
+  if (codeRec.exp < Date.now()) throw new Error("This code has expired. Request a new one.");
+  if (codeRec.tries >= 5) throw new Error("Too many wrong attempts. Request a new code.");
+  if (codeRec.code !== code.trim()) { codeRec.tries++; throw new Error("That code is not correct."); }
+  codeOk = e;
+  codeRec = null;
 }
-export const isMobileVerified = (mobile: string) => otpOk === mobile;
+export const isEmailVerified = (email: string) => codeOk === norm(email);
 
 export async function registerMechanic(personal: Mechanic["personal"]): Promise<MechanicView> {
   await delay();
-  if (!isMobileVerified(personal.mobile)) throw new Error("Verify your mobile number with OTP first.");
+  if (!isEmailVerified(personal.email)) throw new Error("Verify your email address with the code first.");
+  const email = norm(personal.email);
   return locked(async () => {
     const list = await allMechanics();
+    if (byEmail(list, email)) throw new Error("This email is already registered. Please log in.");
     if (list.some((m) => m.mobile === personal.mobile)) throw new Error("This mobile number is already registered. Please log in.");
+    codeOk = null;
     const m: Mechanic = {
       id: uid("mech"), mobile: personal.mobile,
-      personal, garage: emptyGarage(), skills: emptySkills(), availability: emptyAvailability(), documents: emptyDocuments(),
+      personal: { ...personal, email }, garage: emptyGarage(), skills: emptySkills(), availability: emptyAvailability(), documents: emptyDocuments(),
       bank: { holder: "", upi: "" }, settings: { notifyPush: true, notifySms: true, notifyEmail: false, notifySound: true },
       status: "profile_incomplete", progress: 1, createdAt: new Date().toISOString(),
     };
@@ -161,13 +181,13 @@ export async function registerMechanic(personal: Mechanic["personal"]): Promise<
   });
 }
 
-/** Log in with the mobile number. The mobile must have just been verified with an OTP. */
-export async function login(mobile: string): Promise<MechanicView> {
+/** Log in with the email address. It must have just been verified with a code. */
+export async function login(email: string): Promise<MechanicView> {
   await delay(300);
-  if (!isMobileVerified(mobile)) throw new Error("Verify your mobile number with the OTP first.");
-  const m = (await allMechanics()).find((x) => x.mobile === mobile);
-  if (!m) throw new Error("No account uses this mobile number. Please register first.");
-  otpOk = null; // one-time: the OTP proves this login only
+  if (!isEmailVerified(email)) throw new Error("Verify your email address with the code first.");
+  const m = byEmail(await allMechanics(), norm(email));
+  if (!m) throw new Error("No mechanic account uses this email. Please register first.");
+  codeOk = null; // one-time: the code proves this login only
   await startSession(m.id);
   return strip(m);
 }
@@ -185,7 +205,8 @@ type Patch = Partial<Pick<Mechanic, "personal" | "garage" | "skills" | "availabi
 
 export async function updateMe(patch: Patch, completedStep?: number): Promise<MechanicView> {
   const me = await patchMe((m) => {
-    if (patch.personal) m.personal = { ...patch.personal, mobile: m.mobile }; // mobile changes only via OTP flow
+    // The mobile number is fixed after registration, and so is the sign-in email.
+    if (patch.personal) m.personal = { ...patch.personal, mobile: m.mobile, email: m.personal.email || patch.personal.email };
     if (patch.garage) m.garage = patch.garage;
     if (patch.skills) m.skills = patch.skills;
     if (patch.availability) m.availability = patch.availability;

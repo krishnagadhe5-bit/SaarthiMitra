@@ -79,7 +79,7 @@ export default function Profile() {
       <FullSheet visible={!!editing && !!draft} title="Edit details" onClose={close} footer={<Button title="Save changes" variant="cta" loading={busy} onPress={save} />}>
         {editing && draft && (
           <>
-            {editing === "personal" && <PersonalStep value={draft.personal} onChange={set("personal")} errors={errors} accountExists onVerified={() => undefined} />}
+            {editing === "personal" && <PersonalStep value={draft.personal} onChange={set("personal")} errors={errors} accountExists />}
             {editing === "garage" && <GarageStep value={draft.garage} onChange={set("garage")} errors={errors} />}
             {editing === "skills" && <SkillsStep value={draft.skills} onChange={set("skills")} errors={errors} />}
             {editing === "availability" && <AvailabilityStep value={draft.availability} onChange={set("availability")} errors={errors} />}
