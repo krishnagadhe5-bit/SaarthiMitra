@@ -25,6 +25,10 @@ export function PhoneField({ label, value, onChange, error, required, autoFocus,
   label: string; value: string; onChange: (v: string) => void; error?: string | null; required?: boolean; autoFocus?: boolean; onSubmit?: () => void;
 }) {
   const { tx } = useApp();
+  // Typing a character that is cleaned away (an 11th digit, ".", "-", a space) leaves the saved value
+  // unchanged, so React skips the re-render and the bad character stays on screen for a moment. Bumping
+  // this counter forces the re-render that puts the cleaned text back at once.
+  const [, refresh] = React.useState(0);
   return (
     <View style={{ marginBottom: spacing.lg }}>
       <Text style={st.label}>{label}{required ? <Text style={{ color: colors.danger }}> *</Text> : null}</Text>
@@ -36,11 +40,15 @@ export function PhoneField({ label, value, onChange, error, required, autoFocus,
         <View style={st.divider} />
         <TextInput
           value={value}
-          onChangeText={(s) => onChange(cleanIndianMobile(s))}
+          onChangeText={(s) => {
+            const clean = cleanIndianMobile(s);
+            onChange(clean);
+            if (clean === value) refresh((n) => n + 1);
+          }}
           placeholder={tx('Enter 10-digit mobile number')}
           placeholderTextColor={colors.textMuted}
           keyboardType="number-pad"
-          maxLength={14}
+          maxLength={value.length >= 10 ? 10 : 14}
           autoComplete="tel"
           textContentType="telephoneNumber"
           autoFocus={autoFocus}

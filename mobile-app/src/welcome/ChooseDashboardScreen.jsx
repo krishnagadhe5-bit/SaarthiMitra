@@ -14,8 +14,8 @@ const ROLES = [
   {
     id: 'truck-driver',
     href: '/driver',
-    label: 'Truck Driver',
-    icon: require('../../assets/welcome/truck-icon.png'),
+    label: 'Driver',
+    icon: require('../../assets/welcome/driver-icon.png'),
   },
   {
     id: 'mechanic',

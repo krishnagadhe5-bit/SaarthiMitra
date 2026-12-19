@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
-import { Text, Alert } from '../../components/T';
+import { Alert } from '../../components/T';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useHeaderHeight } from '@react-navigation/elements';
 import { colors, spacing } from '../../constants/theme';
 import { Button, Input, Notice, OfflineBanner } from '../../components/ui';
-import { LanguageSelector } from '../../components/LanguageSelector';
 import { Logo } from '../../components/cards';
 import { COUNTRY_CODE, PhoneField, validateIndianMobile } from '../../components/PhoneField';
 import { SearchableSelect } from '../../components/SearchableSelect';
@@ -80,13 +79,7 @@ export function RegisterScreen({ navigation }: AuthScreen<'Register'>) {
       <OfflineBanner />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={headerHeight} style={{ flex: 1 }}>
         <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 120 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-          <View style={{ alignItems: 'center', marginBottom: spacing.md }}><Logo size={44} /></View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md }}>
-            <Text style={{ color: colors.textMuted, fontSize: 15, flex: 1, marginRight: spacing.md }}>
-              Create your driver account. You can add your licence and truck details after verifying your email.
-            </Text>
-            <LanguageSelector />
-          </View>
+          <View style={{ alignItems: 'center', marginBottom: spacing.lg }}><Logo size={44} /></View>
 
           <View {...field('fullName').wrapper}>
             <Input label="Full name" required value={f.fullName} onChangeText={set('fullName')} error={errors.fullName} autoCapitalize="words" autoComplete="name" onFocus={field('fullName').onFocus} />
