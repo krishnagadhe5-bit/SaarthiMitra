@@ -32,6 +32,12 @@ async function refreshTokens(): Promise<boolean> {
   }
 }
 
+/** Refreshes the login (one refresh at a time, shared with apiRequest). Stored photos are downloaded by services/authPhoto.ts, not by apiRequest, so it calls this when the server says its token is no longer valid. */
+export function refreshSession(): Promise<boolean> {
+  if (!refreshing) refreshing = refreshTokens().finally(() => { refreshing = null; });
+  return refreshing;
+}
+
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

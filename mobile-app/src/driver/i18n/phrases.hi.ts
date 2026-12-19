@@ -607,6 +607,8 @@ export const HI: Record<string, string> = {
   'Next year': 'अगला साल',
   'Tap a date': 'तारीख पर टैप करें',
   'Choose the expiry date': 'समाप्ति तिथि चुनें',
+  'Could not open the camera': 'कैमरा नहीं खुल सका',
+  'Please try again, or choose the photo from the gallery.': 'कृपया फिर से कोशिश करें, या गैलरी से फ़ोटो चुनें।',
   'Could not add this file': 'यह फ़ाइल नहीं जोड़ी जा सकी',
   'File not added': 'फ़ाइल नहीं जोड़ी गई',
   'Only photos (JPG or PNG) can be added. Please choose a photo.': 'केवल फ़ोटो (JPG या PNG) जोड़ी जा सकती हैं। कृपया एक फ़ोटो चुनें।',

@@ -8,8 +8,7 @@ import type { IconName, Option } from '../constants/options';
 import { toneColors, toneOf, type Tone } from '../utils/format';
 import { useApp } from '../context/AppContext';
 import { stepValue } from '../utils/counter';
-import { tokenStore } from '../services/storage';
-import { API_ORIGIN } from '../config/env';
+import { downloadPhoto } from '../services/authPhoto';
 
 export const Icon = MaterialCommunityIcons;
 
@@ -391,13 +390,27 @@ export function confirmDialog(title: string, message: string, confirmText: strin
 /** Image from the authenticated media endpoint. */
 export function AuthImage({ path, style }: { path: string; style: StyleProp<ImageStyle> }) {
   const remote = path.startsWith('/api/');
-  const [token, setToken] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ path: string; uri: string } | null>(null);
+  const [failedPath, setFailedPath] = useState<string | null>(null);
+  const uri = loaded?.path === path ? loaded.uri : null;
+  const failed = failedPath === path; // a new photo path gets a fresh try
   useEffect(() => {
-    if (remote) tokenStore.get().then((t) => setToken(t?.accessToken ?? null));
-  }, [remote]);
-  if (!remote) return <Image source={{ uri: path }} style={style} />;
-  if (!token) return <View style={[style as ViewStyle, { backgroundColor: colors.neutralSoft }]} />;
-  return <Image source={{ uri: `${API_ORIGIN}${path}`, headers: { Authorization: `Bearer ${token}` } }} style={style} />;
+    if (!remote) return undefined;
+    let alive = true;
+    downloadPhoto(path)
+      .then((local) => { if (alive) setLoaded({ path, uri: local }); })
+      .catch((e: unknown) => {
+        if (__DEV__) console.warn(`[photo] could not load ${path}: ${String(e)}`);
+        if (alive) setFailedPath(path);
+      });
+    return () => { alive = false; };
+  }, [remote, path]);
+  const grey = [style as ViewStyle, { backgroundColor: colors.neutralSoft }];
+  // A photo that cannot be loaded used to draw nothing, which looked like an empty space. Show a picture icon instead.
+  if (failed) return <View style={[...grey, { alignItems: 'center', justifyContent: 'center' }]}><Icon name="image-off-outline" size={24} color={colors.textMuted} /></View>;
+  if (!remote) return <Image source={{ uri: path }} style={style} onError={() => setFailedPath(path)} />;
+  if (!uri) return <View style={grey} />;
+  return <Image source={{ uri }} style={style} onError={() => setFailedPath(path)} />;
 }
 
 export function Divider() {

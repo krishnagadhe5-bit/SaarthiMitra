@@ -607,6 +607,8 @@ export const MR: Record<string, string> = {
   'Next year': 'पुढील वर्ष',
   'Tap a date': 'तारखेवर टॅप करा',
   'Choose the expiry date': 'समाप्ती तारीख निवडा',
+  'Could not open the camera': 'कॅमेरा उघडता आला नाही',
+  'Please try again, or choose the photo from the gallery.': 'कृपया पुन्हा प्रयत्न करा, किंवा गॅलरीतून फोटो निवडा.',
   'Could not add this file': 'ही फाइल जोडता आली नाही',
   'File not added': 'फाइल जोडली नाही',
   'Only photos (JPG or PNG) can be added. Please choose a photo.': 'फक्त फोटो (JPG किंवा PNG) जोडता येतात. कृपया एक फोटो निवडा.',

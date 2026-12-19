@@ -18,9 +18,18 @@ export interface PickedImage {
 const MAX_SIDE = 1600;
 
 /**
+ * Picker quality. Must stay 1: on Android any other value makes expo-image-picker decode the full-size
+ * photo into memory to re-compress it (50 MP is about 200 MB), which closed the app after a capture on
+ * many phones. At 1 it only copies the file; toPicked shrinks it below without loading it at full size.
+ */
+const PICKER_QUALITY = 1;
+
+/**
  * Shrinks the photo to at most 1600 px and saves it as JPEG. Camera photos are several megabytes at full
  * size, which is slow or fails on highway mobile data and can exceed the server's upload limit; this also
  * turns formats the server does not accept (e.g. HEIC) into JPEG. If shrinking fails the original is used.
+ * maxWidth/maxHeight make the decoder read the photo already downsampled, so the full-size image is
+ * never held in memory (the old manipulateAsync decoded it at full size: the second cause of the crash).
  */
 async function toPicked(a: ImagePicker.ImagePickerAsset): Promise<PickedImage> {
   const original = (): PickedImage => {
@@ -33,12 +42,8 @@ async function toPicked(a: ImagePicker.ImagePickerAsset): Promise<PickedImage> {
     };
   };
   try {
-    const big = Math.max(a.width, a.height) > MAX_SIDE;
-    const small = await ImageManipulator.manipulateAsync(
-      a.uri,
-      big ? [{ resize: a.width >= a.height ? { width: MAX_SIDE } : { height: MAX_SIDE } }] : [],
-      { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG },
-    );
+    const image = await ImageManipulator.ImageManipulator.manipulate(a.uri, { maxWidth: MAX_SIDE, maxHeight: MAX_SIDE }).renderAsync();
+    const small = await image.saveAsync({ compress: 0.7, format: ImageManipulator.SaveFormat.JPEG });
     const fileName = `photo-${Date.now()}-${Math.round(small.width)}x${Math.round(small.height)}.jpg`;
     // Web: FormData needs a Blob, so read the shrunk image back into one.
     const file = Platform.OS === 'web' ? await (await fetch(small.uri)).blob() : undefined;
@@ -54,7 +59,14 @@ export async function takePhoto(): Promise<PickedImage | null> {
     Alert.alert('Camera permission needed', 'Please allow camera access in your phone settings to take photos.');
     return null;
   }
-  const r = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 });
+  let r: ImagePicker.ImagePickerResult;
+  try {
+    r = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: PICKER_QUALITY });
+  } catch {
+    // Was unhandled: the Camera button then did nothing and showed no message.
+    Alert.alert('Could not open the camera', 'Please try again, or choose the photo from the gallery.');
+    return null;
+  }
   return r.canceled || !r.assets[0] ? null : toPicked(r.assets[0]);
 }
 
@@ -71,7 +83,7 @@ export async function pickFromGallery(multiple = false, limit = 5): Promise<Pick
   try {
     r = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      quality: 0.8,
+      quality: PICKER_QUALITY,
       allowsMultipleSelection: multiple,
       selectionLimit: multiple ? limit : 1,
     });
