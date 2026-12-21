@@ -18,6 +18,7 @@ const MechanicsListPage = lazy(() => import('./pages/mechanics/MechanicsListPage
 const MechanicDetailPage = lazy(() => import('./pages/mechanics/MechanicDetailPage'));
 const VerificationPage = lazy(() => import('./pages/mechanics/VerificationPage'));
 const ServiceCategoriesPage = lazy(() => import('./pages/mechanics/ServiceCategoriesPage'));
+const GaragesPage = lazy(() => import('./pages/garages/GaragesPage'));
 const RequestsListPage = lazy(() => import('./pages/requests/RequestsListPage'));
 const RequestDetailPage = lazy(() => import('./pages/requests/RequestDetailPage'));
 import ChangePasswordPage from './pages/auth/ChangePasswordPage';
@@ -77,6 +78,7 @@ export default function App() {
                 <Route path="mechanics/verification" element={guard(['mechanics.view'], <VerificationPage />)} />
                 <Route path="mechanics/:id" element={guard(['mechanics.view'], <MechanicDetailPage />)} />
                 <Route path="service-categories" element={guard(['categories.view'], <ServiceCategoriesPage />)} />
+                <Route path="garages" element={guard(['mechanics.view'], <GaragesPage />)} />
                 <Route path="requests" element={guard(['requests.view'], <RequestsListPage group="all" />)} />
                 <Route path="requests/active" element={guard(['requests.view'], <RequestsListPage group="active" />)} />
                 <Route path="requests/completed" element={guard(['requests.view'], <RequestsListPage group="completed" />)} />

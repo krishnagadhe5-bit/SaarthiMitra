@@ -10,7 +10,7 @@ export const PERMISSIONS = {
   'drivers.verify': 'Review, approve and reject truck drivers\' licences and truck documents',
   'mechanics.view': 'View mechanics',
   'mechanics.verify': 'Review, approve and reject mechanic applications',
-  'mechanics.manage': 'Suspend and reactivate mechanics',
+  'mechanics.manage': 'Suspend and reactivate mechanics; import and edit surveyed garages',
   'categories.view': 'View service categories',
   'requests.view': 'View assistance requests',
   'requests.manage': 'Assign, reassign, update and cancel requests',

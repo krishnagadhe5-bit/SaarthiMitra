@@ -1,0 +1,185 @@
+// Surveyed garages (table listed_garages): reading the import sheet, saving it, and finding garages near a driver.
+// Sized for city pilots and beyond: an import is capped, saved in batches, and a driver's phone only ever
+// receives the nearest garages within the chosen distance.
+import ExcelJS from 'exceljs';
+import { nowIso } from '../db/index.js';
+import { HttpError } from './http.js';
+
+export const MAX_IMPORT_ROWS = 5000;
+export const MAX_NEARBY = 100;
+const BATCH = 200;
+
+const HEADERS = {
+  ref: ['ref', 'id', 'garage id'],
+  name: ['garage name', 'name', 'shop name', 'business name'],
+  owner_name: ['owner name', 'owner', 'mechanic name'],
+  phone: ['mobile', 'mobile number', 'contact number', 'phone', 'phone number'],
+  address: ['address'],
+  city: ['city', 'district'],
+  repairs: ['repairs', 'vehicles repaired', 'services'],
+  lat: ['latitude', 'lat'],
+  lng: ['longitude', 'lng', 'long'],
+  visible: ['show to drivers', 'visible', 'show'],
+  notes: ['call notes', 'notes', 'staff notes'],
+};
+const LIMITS = { ref: 40, name: 120, owner_name: 100, address: 300, city: 80, repairs: 200, notes: 500 };
+
+const cellText = (v) => {
+  if (v == null) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'object') {
+    if (v.richText) return v.richText.map((r) => r.text).join('').trim();
+    if (v.text !== undefined) return String(v.text).trim();
+    if (v.result !== undefined) return String(v.result).trim();
+    return '';
+  }
+  return String(v).trim();
+};
+
+/** Digits of a phone number: a 10-digit mobile, or a landline with its STD code. Null when it is neither. */
+export function cleanPhone(raw) {
+  let d = String(raw ?? '').replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  if (d.length === 11 && /^0[6-9]/.test(d)) d = d.slice(1);
+  return /^[6-9]\d{9}$/.test(d) || /^0\d{9,11}$/.test(d) ? d : null;
+}
+
+const YES = /^(yes|y|true|1|show)$/i;
+const NO = /^(no|n|false|0|hide|hidden)$/i;
+
+/**
+ * One garage from loose input (a sheet row or the admin form). Returns { garage } or { error }.
+ * `partial` keeps fields that were not given out of the result (for edits).
+ */
+export function checkGarage(input, { partial = false } = {}) {
+  const g = {};
+  const has = (k) => input[k] !== undefined && !(partial && input[k] === null);
+  for (const k of ['ref', 'name', 'owner_name', 'address', 'city', 'repairs', 'notes']) {
+    if (!has(k) && partial) continue;
+    const v = cellText(input[k]);
+    if (v.length > LIMITS[k]) return { error: `${k === 'owner_name' ? 'Owner name' : k[0].toUpperCase() + k.slice(1)} is too long (at most ${LIMITS[k]} characters)` };
+    g[k] = v || null;
+  }
+  if (!partial || has('name')) {
+    if (!g.name || g.name.length < 2) return { error: 'Garage name is missing' };
+  }
+  if (!partial || has('phone')) {
+    const phone = cleanPhone(cellText(input.phone));
+    if (!phone) return { error: 'Mobile must be a 10-digit number' };
+    g.phone = phone;
+  }
+  for (const [k, min, max, label] of [['lat', 6, 37.5, 'Latitude'], ['lng', 68, 97.5, 'Longitude']]) {
+    if (partial && !has(k)) continue;
+    const n = Number(cellText(input[k]));
+    if (!cellText(input[k]) || !Number.isFinite(n) || n < min || n > max) return { error: `${label} must be a number for a place in India` };
+    g[k] = n;
+  }
+  if (!partial || has('visible')) {
+    const v = typeof input.visible === 'boolean' ? (input.visible ? 'yes' : 'no') : cellText(input.visible);
+    if (v && !YES.test(v) && !NO.test(v)) return { error: 'Show to drivers must be Yes or No' };
+    g.visible = v && NO.test(v) ? 0 : 1;
+  }
+  return { garage: g };
+}
+
+/** Reads the first sheet of an .xlsx file. Returns the good rows and one error per bad row (with its line number). */
+export async function readGarageSheet(buffer) {
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(buffer);
+  } catch {
+    throw new HttpError(400, 'This file could not be read. Save it as an Excel workbook (.xlsx) and try again.', 'bad_file');
+  }
+  const ws = wb.worksheets[0];
+  if (!ws) throw new HttpError(400, 'The file has no sheets.', 'bad_file');
+
+  const columns = {};
+  ws.getRow(1).eachCell((cell, col) => {
+    const h = cellText(cell.value).toLowerCase().replace(/\s+/g, ' ');
+    for (const [key, names] of Object.entries(HEADERS)) if (names.includes(h) && !columns[key]) columns[key] = col;
+  });
+  const missing = ['name', 'phone', 'lat', 'lng'].filter((k) => !columns[k]);
+  if (missing.length) {
+    const label = { name: 'Garage name', phone: 'Mobile', lat: 'Latitude', lng: 'Longitude' };
+    throw new HttpError(400, `The first row must name the columns. Missing: ${missing.map((k) => label[k]).join(', ')}.`, 'bad_columns');
+  }
+
+  const rows = [];
+  const errors = [];
+  const seen = new Map();
+  let total = 0;
+  ws.eachRow((row, line) => {
+    if (line === 1) return;
+    const input = Object.fromEntries(Object.entries(columns).map(([k, col]) => [k, row.getCell(col).value]));
+    if (Object.values(input).every((v) => !cellText(v))) return; // empty row
+    total += 1;
+    if (total > MAX_IMPORT_ROWS) return;
+    const { garage, error } = checkGarage(input);
+    if (error) return errors.push({ line, message: error });
+    const key = garage.ref ? `ref:${garage.ref.toLowerCase()}` : `at:${garage.phone}:${garage.lat.toFixed(4)}:${garage.lng.toFixed(4)}`;
+    if (seen.has(key)) return errors.push({ line, message: `Same garage as line ${seen.get(key)}` });
+    seen.set(key, line);
+    rows.push({ line, ...garage });
+  });
+  if (total > MAX_IMPORT_ROWS) throw new HttpError(400, `The file has ${total} garages. Import at most ${MAX_IMPORT_ROWS} at a time.`, 'too_many_rows');
+  return { total, rows, errors };
+}
+
+const FIELDS = ['ref', 'name', 'owner_name', 'phone', 'address', 'city', 'repairs', 'lat', 'lng', 'visible', 'notes'];
+const same = (a, b) => (typeof b === 'number' ? Math.abs(Number(a) - b) < 1e-9 : (a ?? null) === (b ?? null));
+
+/**
+ * Saves the rows: a row with a Ref updates the garage with that Ref; a row without one updates the garage
+ * with the same mobile at the same spot. Everything else is added. With dryRun nothing is written.
+ */
+export async function saveGarages(db, rows, { dryRun = false } = {}) {
+  const existing = await db.prepare(`SELECT ${['id', ...FIELDS].join(', ')} FROM listed_garages`).all();
+  const byRef = new Map(existing.filter((g) => g.ref).map((g) => [g.ref.toLowerCase(), g]));
+  const atSpot = new Map(existing.filter((g) => !g.ref).map((g) => [`${g.phone}:${Number(g.lat).toFixed(4)}:${Number(g.lng).toFixed(4)}`, g]));
+  const toAdd = [];
+  const toUpdate = [];
+  let unchanged = 0;
+  for (const r of rows) {
+    const old = r.ref ? byRef.get(r.ref.toLowerCase()) : atSpot.get(`${r.phone}:${r.lat.toFixed(4)}:${r.lng.toFixed(4)}`);
+    if (!old) toAdd.push(r);
+    else if (FIELDS.every((k) => same(old[k], r[k]))) unchanged += 1;
+    else toUpdate.push({ ...r, id: old.id });
+  }
+  if (!dryRun) {
+    const now = nowIso();
+    for (let i = 0; i < toAdd.length; i += BATCH) {
+      const chunk = toAdd.slice(i, i + BATCH);
+      await db.prepare(`INSERT INTO listed_garages (${FIELDS.join(', ')}, created_at, updated_at) VALUES ${chunk.map(() => `(${FIELDS.map(() => '?').join(',')},?,?)`).join(',')}`)
+        .run(...chunk.flatMap((r) => [...FIELDS.map((k) => r[k] ?? null), now, now]));
+    }
+    for (let i = 0; i < toUpdate.length; i += BATCH) {
+      const chunk = toUpdate.slice(i, i + BATCH);
+      await db.prepare(`UPDATE listed_garages AS g SET ${FIELDS.map((k) => `${k} = v.${k}`).join(', ')}, updated_at = ?
+          FROM (VALUES ${chunk.map(() => '(?::int,?,?,?,?,?,?,?,?::double precision,?::double precision,?::int,?)').join(',')})
+            AS v(id, ${FIELDS.join(', ')}) WHERE g.id = v.id`)
+        .run(now, ...chunk.flatMap((r) => [r.id, ...FIELDS.map((k) => r[k] ?? null)]));
+    }
+  }
+  return { added: toAdd.length, updated: toUpdate.length, unchanged };
+}
+
+const EARTH_KM = 6371;
+export function distanceKm(a, b) {
+  const rad = (d) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * EARTH_KM * Math.asin(Math.sqrt(h));
+}
+
+/** The visible garages within radiusKm of a point, nearest first, at most MAX_NEARBY. Uses the position index. */
+export async function garagesNear(db, center, radiusKm) {
+  const dLat = radiusKm / 111.32;
+  const dLng = radiusKm / (111.32 * Math.max(Math.cos((center.lat * Math.PI) / 180), 0.01));
+  const rows = await db.prepare(`SELECT id, name, phone, address, city, repairs, lat, lng FROM listed_garages
+      WHERE visible = 1 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?`)
+    .all(center.lat - dLat, center.lat + dLat, center.lng - dLng, center.lng + dLng);
+  return rows
+    .map((g) => ({ ...g, distanceKm: distanceKm(center, { lat: Number(g.lat), lng: Number(g.lng) }) }))
+    .filter((g) => g.distanceKm <= radiusKm)
+    .sort((a, b) => a.distanceKm - b.distanceKm)
+    .slice(0, MAX_NEARBY);
+}

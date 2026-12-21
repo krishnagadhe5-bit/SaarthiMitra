@@ -8,6 +8,7 @@ import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
 import userRoutes from './routes/users.js';
 import mechanicRoutes from './routes/mechanics.js';
+import garageRoutes from './routes/garages.js';
 import requestRoutes from './routes/requests.js';
 import metaRoutes from './routes/meta.js';
 import trackingRoutes from './routes/tracking.js';
@@ -80,6 +81,7 @@ export function createApp() {
   api.use('/dashboard', dashboardRoutes);
   api.use('/users', userRoutes);
   api.use('/mechanics', mechanicRoutes);
+  api.use('/garages', garageRoutes);
   api.use('/requests', requestRoutes);
   api.use('/tracking', trackingRoutes);
   api.use('/support', supportRoutes);

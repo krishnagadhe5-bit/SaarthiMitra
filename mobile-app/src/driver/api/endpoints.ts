@@ -1,4 +1,6 @@
 import { apiRequest } from './client';
+import { LOCAL_MODE } from '../local/config';
+import { setListedGaragesSource } from '../local/server';
 import type {
   AppNotification, AuthTokens, TruckDimensions, DriverProfile, FoodPlace, GeoPoint, Lang, LocationPayload, OtpResponse, PaymentRecord,
   Provider, RouteSuggestions, SafetyZone, ServerConfig, ServiceMessage, ServiceRequest, ServiceSummary, Truck, TyreInfo,
@@ -146,3 +148,18 @@ export const api = {
     apiRequest<ServiceRequest>(`/dev/requests/${id}/simulate`, { method: 'POST', body: { action, data } }),
   devKycDecision: (decision: string) => apiRequest<{ ok: boolean }>('/dev/kyc-decision', { method: 'POST', body: { decision } }),
 };
+
+/** A garage SaarthiMitra surveyed (server: GET /garages/nearby). Shown with the OpenStreetMap places. */
+interface ListedGarage { id: string; name: string; phone: string; address: string | null; city: string | null; repairs: string | null; location: GeoPoint; distanceKm: number }
+
+if (!LOCAL_MODE) {
+  setListedGaragesSource(async (center, radiusKm) => {
+    const r = await apiRequest<{ items: ListedGarage[] }>(`/garages/nearby?${qs({ lat: center.lat, lng: center.lng, radiusKm })}`);
+    return r.items.map((g): Provider => ({
+      id: g.id, type: 'MECHANIC', name: g.name, phone: g.phone, address: g.address, skills: [], specialization: g.repairs,
+      experienceYears: null, serviceArea: g.city, brands: [], tyreSizes: [], verificationStatus: 'UNVERIFIED', isAvailable: null,
+      ratingAvg: null, ratingCount: 0, isSample: false, source: 'SAARTHIMITRA', website: null, openingHours: null,
+      location: g.location, distanceKm: g.distanceKm,
+    }));
+  });
+}

@@ -52,7 +52,7 @@ export function NearbyProviders({ kind, onOpen, footer }: { kind: 'MECHANIC' | '
               action={radius < 50 ? 'Search 50 km' : undefined} onAction={radius < 50 ? () => setRadius(50) : undefined} />
           ) : (
             <>
-              <PlacesSourceNotice />
+              <PlacesSourceNotice listed={items.some((p) => p.source === 'SAARTHIMITRA')} />
               <ServiceMap center={location} pins={items.filter((p) => p.location).slice(0, 60).map((p) => ({ id: p.id, title: p.name, ...p.location!, color: kind === 'MECHANIC' ? 'blue' : 'orange' }))} />
               <Text style={{ color: colors.textMuted, marginBottom: spacing.sm }}>{items.length} {what} within {radius} km · nearest first</Text>
               {items.map((p) => (

@@ -132,10 +132,12 @@ export function ProviderCard({ provider, onPress, footer }: { provider: Provider
       <View style={[s.row, { flexWrap: 'wrap', gap: 6, marginTop: spacing.sm }]}>
         {provider.isSample ? <SampleBadge /> : null}
         {provider.source === 'OSM' ? <Badge label="OpenStreetMap" tone="neutral" icon="map-outline" /> : null}
+        {provider.source === 'SAARTHIMITRA' ? <Badge label="Listed by SaarthiMitra" tone="info" icon="clipboard-check-outline" /> : null}
         <Badge label={provider.verificationStatus === 'VERIFIED' ? 'Verified' : 'Not verified'} tone={provider.verificationStatus === 'VERIFIED' ? 'success' : 'neutral'} />
         {provider.isAvailable != null ? <Badge label={provider.isAvailable ? 'Available' : 'Unavailable'} tone={provider.isAvailable ? 'success' : 'danger'} /> : null}
       </View>
       {provider.openingHours ? <Text style={[s.muted, { marginTop: 6 }]} numberOfLines={2}>Hours (OpenStreetMap): {provider.openingHours}</Text> : null}
+      {isMech && provider.source === 'SAARTHIMITRA' && provider.specialization ? <Text style={[s.muted, { marginTop: 6 }]} numberOfLines={2}>Repairs: {provider.specialization}</Text> : null}
       {isMech && provider.skills.length ? (
         <Text style={[s.muted, { marginTop: 6 }]} numberOfLines={2}>Skills: {provider.skills.map((k) => labelOf(BREAKDOWN_CATEGORIES, k)).join(', ')}</Text>
       ) : null}

@@ -39,8 +39,10 @@ export function NearbyControls({ radius, onRadius, onRefreshed }: { radius: numb
 }
 
 /** Explains where nearby places come from, so nothing looks more certain than it is. */
-export function PlacesSourceNotice() {
-  return (
+export function PlacesSourceNotice({ listed = false }: { listed?: boolean }) {
+  return listed ? (
+    <Notice tone="info" text="These garages are from SaarthiMitra's own survey. They are not verified yet, so please call before you go." />
+  ) : (
     <Notice tone="info" text="These places come from OpenStreetMap and are not verified by SaarthiMitra. Availability, ratings, stock and prices are not available, so please call before you go." />
   );
 }

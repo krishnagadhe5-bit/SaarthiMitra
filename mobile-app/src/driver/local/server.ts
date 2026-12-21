@@ -409,10 +409,18 @@ const centerFromQuery = (q: Record<string, string>): GeoPoint => {
 };
 const radiusOf = (q: Record<string, string>) => Math.min(Number(q.radiusKm) || RADIUS_KM, MAX_RADIUS_KM);
 
+// Garages SaarthiMitra surveyed come from the server (api/endpoints.ts sets this; local mode has none).
+type ListedGarages = (center: GeoPoint, radiusKm: number) => Promise<Provider[]>;
+let listedGarages: ListedGarages | null = null;
+export const setListedGaragesSource = (fn: ListedGarages | null) => {
+  listedGarages = fn;
+};
+
 route('GET', '/mechanics/nearby', async ({ db, query }) => {
   const center = centerFromQuery(query);
   const radius = radiusOf(query);
-  const items = (await placesNear('MECHANIC', center, radius)) as Provider[];
+  // Connected: only the garages SaarthiMitra surveyed. Local mode has no server, so it lists OpenStreetMap places.
+  const items = listedGarages ? await listedGarages(center, radius) : (await placesNear('MECHANIC', center, radius)) as Provider[];
   rememberPlaces(db, items);
   saveDb();
   return { radiusKm: radius, items };

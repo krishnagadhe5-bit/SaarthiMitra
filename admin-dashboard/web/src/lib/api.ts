@@ -46,6 +46,27 @@ export async function api<T>(path: string, { method = 'GET', body, signal }: Opt
   return data as T;
 }
 
+/** Sends a file as it is (e.g. an .xlsx import), with the same session, header and error handling as api(). */
+export async function apiUpload<T>(path: string, file: Blob): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-SM-Admin': '1', Accept: 'application/json', 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+  } catch {
+    throw new ApiError('Cannot reach the admin server. Check your connection and that the API is running.', 0, 'network');
+  }
+  const data = (await res.json().catch(() => null)) as { error?: { message?: string; code?: string } } | null;
+  if (!res.ok) {
+    if (res.status === 401) window.dispatchEvent(new CustomEvent('sm:unauthorized'));
+    throw new ApiError(data?.error?.message ?? `Request failed (${res.status}).`, res.status, data?.error?.code);
+  }
+  return data as T;
+}
+
 /** Build a query string from defined, non-empty values. */
 export function qs(params: Record<string, string | number | boolean | undefined | null>) {
   const sp = new URLSearchParams();

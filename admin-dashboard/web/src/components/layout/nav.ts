@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Users, IdCard, Wrench, ShieldCheck, Tags, ClipboardList, Activity, CheckCircle2, XCircle, Map, MessageSquareWarning,
   LifeBuoy, Star, MessageSquareText, Bot, BookOpen, Receipt, IndianRupee, Wallet, FileBarChart, Gauge, UserCog, KeyRound,
-  Bell, History, Settings, Shield, ScrollText, Database, type LucideIcon,
+  Bell, History, Settings, Shield, ScrollText, Database, MapPinned, type LucideIcon,
 } from 'lucide-react';
 import type { Permission } from '../../lib/types';
 
@@ -30,6 +30,7 @@ export const NAV: NavSection[] = [
       { label: 'All Mechanics', to: '/mechanics', icon: Wrench, anyOf: ['mechanics.view'], phase: 1, match: (p) => p === '/mechanics' || /^\/mechanics\/\d+/.test(p) },
       { label: 'Verification', to: '/mechanics/verification', icon: ShieldCheck, anyOf: ['mechanics.view'], phase: 1 },
       { label: 'Service Categories', to: '/service-categories', icon: Tags, anyOf: ['categories.view'], phase: 1 },
+      { label: 'Surveyed Garages', to: '/garages', icon: MapPinned, anyOf: ['mechanics.view'], phase: 1 },
     ],
   },
   {

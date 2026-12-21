@@ -10,6 +10,7 @@ import { pushConfigured } from '../../lib/push.js';
 import { devCodesAllowed } from '../../lib/sms.js';
 import { track } from '../../lib/analytics.js';
 import { randomToken } from '../../lib/security.js';
+import { garagesNear } from '../../lib/garages.js';
 import { throttle, otpSendCap } from '../../lib/throttle.js';
 import { DELETE_PURPOSE, deletionBlocker, deleteDriverAccount } from '../../lib/accountDeletion.js';
 import { emailConfigured } from '../../lib/email.js';
@@ -810,6 +811,22 @@ router.post('/requests/tyre', auth, async (req, res) => {
     type: 'TYRE', category: 'TYRE', categoryId: 'flat_tyre', priority: 'high', description: lines.filter(Boolean).join(' '), tyre,
     received: 'Tyre request raised from the driver app',
     notice: ['Tyre request received', 'Your tyre request {id} was received and sent to available mechanics nearby. Tyre shops are not connected yet.'],
+  });
+});
+
+// Garages SaarthiMitra surveyed (lib/garages.js). The phone shows them with the OpenStreetMap places nearby.
+router.get('/garages/nearby', auth, async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw invalid('Your location is needed to find garages near you.');
+  const radiusKm = Math.min(Math.max(Number(req.query.radiusKm) || SERVICE_RADIUS_KM, 1), MAX_SERVICE_RADIUS_KM);
+  const items = await garagesNear(getDb(), { lat, lng }, radiusKm);
+  res.json({
+    radiusKm,
+    items: items.map((g) => ({
+      id: `sm-garage-${g.id}`, name: g.name, phone: g.phone, address: g.address, city: g.city, repairs: g.repairs,
+      location: { lat: Number(g.lat), lng: Number(g.lng) }, distanceKm: Math.round(g.distanceKm * 10) / 10,
+    })),
   });
 });
 
