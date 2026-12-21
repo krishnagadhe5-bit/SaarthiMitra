@@ -116,6 +116,37 @@ test('drivers see visible garages within the distance, nearest first, never staf
   assert.equal((await call('GET', `/v1/garages/nearby?lat=${SHIROLI.lat}&lng=${SHIROLI.lng}`, { csrf: false })).status, 401, 'signed-in drivers only');
 });
 
+test('mechanics who come to the driver are listed first between Shiroli and Sangli, at any distance', async () => {
+  const cookie = await login('mechanic_manager');
+  const header = [...HEADER, 'Comes to driver'];
+  const none = { lat: '', lng: '' };
+  const saved = await upload(cookie, await sheet([
+    [...row('T1', 'Travelling Mistri', '9876500001', none), 'Shiroli-Sangli'],
+    [...row('T2', 'Roadside Motor Garage', '9876500005', { lat: 16.74, lng: 74.283 }), 'shiroli to sangli'],
+    [...row('T3', 'Hidden Mistri', '9876500002', none, 'No'), 'Shiroli-Sangli'],
+    [...row('T4', 'Lost Garage', '9876500003', none), ''],
+    [...row('T5', 'Elsewhere', '9876500004', none), 'Pune-Mumbai'],
+  ], header));
+  assert.deepEqual([saved.json.added, saved.json.errors.map((e) => e.line)], [3, [5, 6]], 'without a place they need a known area');
+  assert.match(saved.json.errors[1].message, /Shiroli-Sangli/);
+  assert.equal((await upload(cookie, await sheet([[...row('T1', 'Travelling Mistri', '9876500001', none), 'Shiroli-Sangli']], header))).json.unchanged, 1);
+
+  const near = await newDriver('9811100003');
+  const list = async (...a) => (await near(...a)).json.items;
+  const sangli = await list(SANGLI, 5);
+  assert.deepEqual(sangli.slice(0, 2).map((g) => [g.name, g.comesTo]), [['Roadside Motor Garage', 'Shiroli – Sangli'], ['Travelling Mistri', 'Shiroli – Sangli']], 'first, although the first is 34 km away');
+  assert.deepEqual([sangli[1].location, sangli[1].distanceKm], [null, null], 'no invented place or distance');
+  assert.equal(sangli[2].name, 'Sangli Diesel Garage', 'then the garages nearby');
+  assert.deepEqual((await list({ lat: 16.745, lng: 74.44 }, 5)).map((g) => g.name), ['Roadside Motor Garage', 'Travelling Mistri'], 'half way, with no garage within 5 km');
+  assert.deepEqual((await list({ lat: 18.52, lng: 73.85 }, 50)), [], 'not in Pune');
+  const shiroli = (await list(SHIROLI, 10)).map((g) => g.name);
+  assert.equal(shiroli.filter((n) => n === 'Roadside Motor Garage').length, 1, 'never listed twice');
+
+  const t1 = (await call('GET', '/garages?q=travelling', { cookie })).json.items[0];
+  assert.equal((await call('PATCH', `/garages/${t1.id}`, { cookie, body: { travel_area: '' } })).status, 400, 'must keep a place or an area');
+  assert.equal((await call('PATCH', `/garages/${t1.id}`, { cookie, body: { travel_area: '', lat: '16.75', lng: '74.3' } })).json.travel_area, null);
+});
+
 test('a large import stays quick and the phone gets at most 100 garages', async () => {
   const cookie = await login('mechanic_manager');
   const rows = Array.from({ length: 1500 }, (_, i) => row(`B${i}`, `Bulk Garage ${i}`, `9${String(700000000 + i)}`, { lat: SHIROLI.lat + (i % 50) * 0.001, lng: SHIROLI.lng + Math.floor(i / 50) * 0.001 }));
@@ -126,5 +157,6 @@ test('a large import stays quick and the phone gets at most 100 garages', async 
   const near = await newDriver('9811100002');
   const r = await near(SHIROLI, 50);
   assert.equal(r.json.items.length, 100);
-  assert.ok(r.json.items.every((x, i, a) => i === 0 || a[i - 1].distanceKm <= x.distanceKm), 'nearest first');
+  const garages = r.json.items.filter((x) => !x.comesTo);
+  assert.ok(garages.length >= 98 && garages.every((x, i, a) => i === 0 || a[i - 1].distanceKm <= x.distanceKm), 'nearest first');
 });

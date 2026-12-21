@@ -4,10 +4,10 @@ import { getDb, tx, nowIso } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import { HttpError } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
-import { checkGarage, readGarageSheet, saveGarages } from '../lib/garages.js';
+import { TRAVEL_AREAS, checkGarage, readGarageSheet, saveGarages } from '../lib/garages.js';
 
 const router = Router();
-const COLUMNS = 'id, ref, name, owner_name, phone, address, city, repairs, lat, lng, visible, notes, created_at, updated_at';
+const COLUMNS = 'id, ref, name, owner_name, phone, address, city, repairs, lat, lng, visible, notes, travel_area, created_at, updated_at';
 
 router.get('/', requirePermission('mechanics.view'), async (req, res) => {
   const db = getDb();
@@ -28,7 +28,7 @@ router.get('/', requirePermission('mechanics.view'), async (req, res) => {
     .all(...params, pageSize, (page - 1) * pageSize);
   const counts = await db.prepare('SELECT COUNT(*) AS total, COALESCE(SUM(visible), 0) AS visible FROM listed_garages').get();
   const cities = (await db.prepare('SELECT DISTINCT city FROM listed_garages WHERE city IS NOT NULL ORDER BY city').all()).map((r) => r.city);
-  res.json({ items, total, page, pageSize, filters: { cities }, counts: { total: Number(counts.total), visible: Number(counts.visible) } });
+  res.json({ items, total, page, pageSize, filters: { cities }, travelAreas: Object.keys(TRAVEL_AREAS), counts: { total: Number(counts.total), visible: Number(counts.visible) } });
 });
 
 // The browser sends the .xlsx file as it is (not JSON), so the staff API's JSON size limit does not apply.
@@ -63,6 +63,8 @@ router.patch('/:id', requirePermission('mechanics.manage'), async (req, res) => 
     if (garage.ref && (await db.prepare('SELECT 1 FROM listed_garages WHERE lower(ref) = lower(?) AND id <> ?').get(garage.ref, id))) {
       throw new HttpError(409, `Another garage already uses Ref ${garage.ref}.`, 'ref_taken');
     }
+    const next = { ...old, ...garage };
+    if (!next.travel_area && (next.lat == null || next.lng == null)) throw new HttpError(400, 'Add the latitude and longitude, or set where this mechanic comes to the driver.', 'validation');
     await db.prepare(`UPDATE listed_garages SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => garage[k]), nowIso(), id);
     const changed = keys.filter((k) => old[k] !== garage[k]);
     await audit(req, keys.length === 1 && keys[0] === 'visible' ? (garage.visible ? 'garage.show' : 'garage.hide') : 'garage.update', {

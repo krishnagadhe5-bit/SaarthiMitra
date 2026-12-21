@@ -9,6 +9,17 @@ export const MAX_IMPORT_ROWS = 5000;
 export const MAX_NEARBY = 100;
 const BATCH = 200;
 
+/**
+ * Areas a mechanic can cover by coming to the driver: a road (points along it) and how far to either side.
+ * Mechanics with a travel area are listed first for every driver inside it, whatever distance the driver chose.
+ */
+export const TRAVEL_AREAS = {
+  'Shiroli-Sangli': {
+    label: 'Shiroli – Sangli', sideKm: 10,
+    road: [[16.7462, 74.2818], [16.7449, 74.4467], [16.7712, 74.5335], [16.8161, 74.568], [16.8679, 74.57]],
+  },
+};
+
 const HEADERS = {
   ref: ['ref', 'id', 'garage id'],
   name: ['garage name', 'name', 'shop name', 'business name'],
@@ -21,6 +32,7 @@ const HEADERS = {
   lng: ['longitude', 'lng', 'long'],
   visible: ['show to drivers', 'visible', 'show'],
   notes: ['call notes', 'notes', 'staff notes'],
+  travel_area: ['comes to driver', 'travel area', 'travels'],
 };
 const LIMITS = { ref: 40, name: 120, owner_name: 100, address: 300, city: 80, repairs: 200, notes: 500 };
 
@@ -68,7 +80,15 @@ export function checkGarage(input, { partial = false } = {}) {
     if (!phone) return { error: 'Mobile must be a 10-digit number' };
     g.phone = phone;
   }
-  for (const [k, min, max, label] of [['lat', 6, 37.5, 'Latitude'], ['lng', 68, 97.5, 'Longitude']]) {
+  if (!partial || has('travel_area')) {
+    const v = cellText(input.travel_area);
+    const area = Object.keys(TRAVEL_AREAS).find((a) => a.toLowerCase() === v.toLowerCase().replace(/\s*[-–]\s*|\s+to\s+/, '-'));
+    if (v && !NO.test(v) && !area) return { error: `Comes to driver must be empty or one of: ${Object.keys(TRAVEL_AREAS).join(', ')}` };
+    g.travel_area = area ?? null;
+  }
+  const noPlace = !cellText(input.lat) && !cellText(input.lng) && !!g.travel_area;
+  if (noPlace) { g.lat = null; g.lng = null; }
+  for (const [k, min, max, label] of noPlace ? [] : [['lat', 6, 37.5, 'Latitude'], ['lng', 68, 97.5, 'Longitude']]) {
     if (partial && !has(k)) continue;
     const n = Number(cellText(input[k]));
     if (!cellText(input[k]) || !Number.isFinite(n) || n < min || n > max) return { error: `${label} must be a number for a place in India` };
@@ -81,6 +101,8 @@ export function checkGarage(input, { partial = false } = {}) {
   }
   return { garage: g };
 }
+
+const spotKey = (g) => `at:${g.phone}:${g.lat == null ? '' : `${Number(g.lat).toFixed(4)}:${Number(g.lng).toFixed(4)}`}`;
 
 /** Reads the first sheet of an .xlsx file. Returns the good rows and one error per bad row (with its line number). */
 export async function readGarageSheet(buffer) {
@@ -116,7 +138,7 @@ export async function readGarageSheet(buffer) {
     if (total > MAX_IMPORT_ROWS) return;
     const { garage, error } = checkGarage(input);
     if (error) return errors.push({ line, message: error });
-    const key = garage.ref ? `ref:${garage.ref.toLowerCase()}` : `at:${garage.phone}:${garage.lat.toFixed(4)}:${garage.lng.toFixed(4)}`;
+    const key = garage.ref ? `ref:${garage.ref.toLowerCase()}` : spotKey(garage);
     if (seen.has(key)) return errors.push({ line, message: `Same garage as line ${seen.get(key)}` });
     seen.set(key, line);
     rows.push({ line, ...garage });
@@ -125,7 +147,7 @@ export async function readGarageSheet(buffer) {
   return { total, rows, errors };
 }
 
-const FIELDS = ['ref', 'name', 'owner_name', 'phone', 'address', 'city', 'repairs', 'lat', 'lng', 'visible', 'notes'];
+const FIELDS = ['ref', 'name', 'owner_name', 'phone', 'address', 'city', 'repairs', 'lat', 'lng', 'visible', 'notes', 'travel_area'];
 const same = (a, b) => (typeof b === 'number' ? Math.abs(Number(a) - b) < 1e-9 : (a ?? null) === (b ?? null));
 
 /**
@@ -135,12 +157,12 @@ const same = (a, b) => (typeof b === 'number' ? Math.abs(Number(a) - b) < 1e-9 :
 export async function saveGarages(db, rows, { dryRun = false } = {}) {
   const existing = await db.prepare(`SELECT ${['id', ...FIELDS].join(', ')} FROM listed_garages`).all();
   const byRef = new Map(existing.filter((g) => g.ref).map((g) => [g.ref.toLowerCase(), g]));
-  const atSpot = new Map(existing.filter((g) => !g.ref).map((g) => [`${g.phone}:${Number(g.lat).toFixed(4)}:${Number(g.lng).toFixed(4)}`, g]));
+  const atSpot = new Map(existing.filter((g) => !g.ref).map((g) => [spotKey(g), g]));
   const toAdd = [];
   const toUpdate = [];
   let unchanged = 0;
   for (const r of rows) {
-    const old = r.ref ? byRef.get(r.ref.toLowerCase()) : atSpot.get(`${r.phone}:${r.lat.toFixed(4)}:${r.lng.toFixed(4)}`);
+    const old = r.ref ? byRef.get(r.ref.toLowerCase()) : atSpot.get(spotKey(r));
     if (!old) toAdd.push(r);
     else if (FIELDS.every((k) => same(old[k], r[k]))) unchanged += 1;
     else toUpdate.push({ ...r, id: old.id });
@@ -155,7 +177,7 @@ export async function saveGarages(db, rows, { dryRun = false } = {}) {
     for (let i = 0; i < toUpdate.length; i += BATCH) {
       const chunk = toUpdate.slice(i, i + BATCH);
       await db.prepare(`UPDATE listed_garages AS g SET ${FIELDS.map((k) => `${k} = v.${k}`).join(', ')}, updated_at = ?
-          FROM (VALUES ${chunk.map(() => '(?::int,?,?,?,?,?,?,?,?::double precision,?::double precision,?::int,?)').join(',')})
+          FROM (VALUES ${chunk.map(() => '(?::int,?,?,?,?,?,?,?,?::double precision,?::double precision,?::int,?,?)').join(',')})
             AS v(id, ${FIELDS.join(', ')}) WHERE g.id = v.id`)
         .run(now, ...chunk.flatMap((r) => [r.id, ...FIELDS.map((k) => r[k] ?? null)]));
     }
@@ -170,16 +192,38 @@ export function distanceKm(a, b) {
   return 2 * EARTH_KM * Math.asin(Math.sqrt(h));
 }
 
-/** The visible garages within radiusKm of a point, nearest first, at most MAX_NEARBY. Uses the position index. */
+/** Kilometres from a point to the nearest place on a road given as points (flat-earth maths: fine for some tens of km). */
+function kmToRoad(p, road) {
+  const kx = 111.32 * Math.cos((p.lat * Math.PI) / 180);
+  const at = road.map(([lat, lng]) => [(lng - p.lng) * kx, (lat - p.lat) * 111.32]);
+  let best = Infinity;
+  for (let i = 1; i < at.length; i += 1) {
+    const [[ax, ay], [bx, by]] = [at[i - 1], at[i]];
+    const t = Math.min(Math.max(-(ax * (bx - ax) + ay * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2), 0), 1);
+    best = Math.min(best, Math.hypot(ax + t * (bx - ax), ay + t * (by - ay)));
+  }
+  return best;
+}
+
+/**
+ * Garages for a driver at a point: first the mechanics who come to the driver there (nearest first, then those
+ * without a fixed place), then the visible garages within radiusKm, nearest first. At most MAX_NEARBY together.
+ */
 export async function garagesNear(db, center, radiusKm) {
   const dLat = radiusKm / 111.32;
   const dLng = radiusKm / (111.32 * Math.max(Math.cos((center.lat * Math.PI) / 180), 0.01));
-  const rows = await db.prepare(`SELECT id, name, phone, address, city, repairs, lat, lng FROM listed_garages
-      WHERE visible = 1 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?`)
-    .all(center.lat - dLat, center.lat + dLat, center.lng - dLng, center.lng + dLng);
-  return rows
-    .map((g) => ({ ...g, distanceKm: distanceKm(center, { lat: Number(g.lat), lng: Number(g.lng) }) }))
-    .filter((g) => g.distanceKm <= radiusKm)
-    .sort((a, b) => a.distanceKm - b.distanceKm)
-    .slice(0, MAX_NEARBY);
+  const areas = Object.keys(TRAVEL_AREAS).filter((a) => kmToRoad(center, TRAVEL_AREAS[a].road) <= TRAVEL_AREAS[a].sideKm);
+  const comes = areas.length ? `OR travel_area IN (${areas.map(() => '?').join(',')})` : '';
+  const rows = await db.prepare(`SELECT id, ref, name, owner_name, phone, address, city, repairs, lat, lng, travel_area FROM listed_garages
+      WHERE visible = 1 AND ((lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?) ${comes})`)
+    .all(center.lat - dLat, center.lat + dLat, center.lng - dLng, center.lng + dLng, ...areas);
+  const all = rows.map((g) => ({
+    ...g, comesTo: areas.includes(g.travel_area) ? TRAVEL_AREAS[g.travel_area].label : null,
+    distanceKm: g.lat == null ? null : distanceKm(center, { lat: Number(g.lat), lng: Number(g.lng) }),
+  }));
+  const byDistance = (a, b) => (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9) || String(a.ref ?? '').localeCompare(String(b.ref ?? '')) || a.id - b.id;
+  return [
+    ...all.filter((g) => g.comesTo).sort(byDistance),
+    ...all.filter((g) => !g.comesTo && g.distanceKm != null && g.distanceKm <= radiusKm).sort(byDistance),
+  ].slice(0, MAX_NEARBY);
 }

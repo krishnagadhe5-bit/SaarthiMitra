@@ -14,9 +14,9 @@ import { useToast } from '../../components/ui/Toast';
 
 export interface Garage {
   id: number; ref: string | null; name: string; owner_name: string | null; phone: string; address: string | null; city: string | null;
-  repairs: string | null; lat: number; lng: number; visible: number; notes: string | null; created_at: string; updated_at: string;
+  repairs: string | null; lat: number | null; lng: number | null; visible: number; notes: string | null; travel_area: string | null; created_at: string; updated_at: string;
 }
-interface GaragePage { items: Garage[]; total: number; page: number; pageSize: number; filters: { cities: string[] }; counts: { total: number; visible: number } }
+interface GaragePage { items: Garage[]; total: number; page: number; pageSize: number; filters: { cities: string[] }; counts: { total: number; visible: number }; travelAreas: string[] }
 interface ImportResult { dryRun: boolean; total: number; added: number; updated: number; unchanged: number; skipped: number; errors: { line: number; message: string }[] }
 
 const KEYS = ['q', 'visible', 'city'] as const;
@@ -49,6 +49,7 @@ export default function GaragesPage() {
         <div className="min-w-0">
           <p className="truncate font-medium text-slate-900">{g.name}</p>
           <p className="truncate text-xs text-slate-500">{g.owner_name ?? 'Owner not known'}</p>
+          {g.travel_area && <Badge tone="green" className="mt-1">Comes to driver: {g.travel_area}</Badge>}
         </div>
       ),
     },
@@ -56,7 +57,7 @@ export default function GaragesPage() {
     { key: 'city', header: 'City', hideBelow: 'md', cell: (g) => <span className="text-slate-700">{g.city ?? '—'}</span> },
     { key: 'repairs', header: 'Repairs', hideBelow: 'lg', cell: (g) => <span className="line-clamp-2 max-w-72 text-xs text-slate-600">{g.repairs ?? '—'}</span> },
     {
-      key: 'map', header: 'Map', hideBelow: 'xl', cell: (g) => (
+      key: 'map', header: 'Map', hideBelow: 'xl', cell: (g) => g.lat == null ? <span className="text-xs text-slate-500">No fixed place</span> : (
         <a className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline" href={`https://www.google.com/maps?q=${g.lat},${g.lng}`} target="_blank" rel="noreferrer">
           <MapPin className="size-3.5" aria-hidden />Open
         </a>
@@ -113,7 +114,7 @@ export default function GaragesPage() {
           )}
       </Card>
       <ImportDialog open={importing} onClose={() => setImporting(false)} onDone={reload} />
-      <EditDialog garage={editing} onClose={() => setEditing(null)} onDone={reload} />
+      <EditDialog garage={editing} travelAreas={data?.travelAreas ?? []} onClose={() => setEditing(null)} onDone={reload} />
     </>
   );
 }
@@ -144,7 +145,7 @@ function ImportDialog({ open, onClose, onDone }: { open: boolean; onClose: () =>
 
   return (
     <Modal open={open} onClose={onClose} locked={busy} size="lg" title="Import garages from Excel"
-      description="The first sheet is read. Required columns: Garage name, Mobile, Latitude, Longitude. Optional: Ref, Owner name, Address, City, Repairs, Show to drivers, Call notes."
+      description="The first sheet is read. Required columns: Garage name, Mobile, Latitude, Longitude. Optional: Ref, Owner name, Address, City, Repairs, Show to drivers, Call notes, Comes to driver (then the location may be empty)."
       footer={<>
         <Button onClick={onClose} disabled={busy}>Cancel</Button>
         <Button variant="primary" loading={busy && !!preview} disabled={!preview || changes === 0} onClick={save}>
@@ -183,9 +184,9 @@ function ImportDialog({ open, onClose, onDone }: { open: boolean; onClose: () =>
   );
 }
 
-type Form = { name: string; owner_name: string; phone: string; address: string; city: string; repairs: string; lat: string; lng: string; visible: boolean; notes: string };
+type Form = { name: string; owner_name: string; phone: string; address: string; city: string; repairs: string; lat: string; lng: string; visible: boolean; notes: string; travel_area: string };
 
-function EditDialog({ garage, onClose, onDone }: { garage: Garage | null; onClose: () => void; onDone: () => void }) {
+function EditDialog({ garage, travelAreas, onClose, onDone }: { garage: Garage | null; travelAreas: string[]; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [f, setF] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
@@ -196,7 +197,7 @@ function EditDialog({ garage, onClose, onDone }: { garage: Garage | null; onClos
     setErr(null);
     setF({
       name: garage.name, owner_name: garage.owner_name ?? '', phone: garage.phone, address: garage.address ?? '', city: garage.city ?? '',
-      repairs: garage.repairs ?? '', lat: String(garage.lat), lng: String(garage.lng), visible: !!garage.visible, notes: garage.notes ?? '',
+      repairs: garage.repairs ?? '', lat: String(garage.lat ?? ''), lng: String(garage.lng ?? ''), visible: !!garage.visible, notes: garage.notes ?? '', travel_area: garage.travel_area ?? '',
     });
   }, [garage]);
   if (!garage || !f) return null;
@@ -228,6 +229,12 @@ function EditDialog({ garage, onClose, onDone }: { garage: Garage | null; onClos
           <Field label="Repairs" htmlFor="g-repairs" className="sm:col-span-2"><Input id="g-repairs" value={f.repairs} onChange={field('repairs')} maxLength={200} /></Field>
           <Field label="Latitude" htmlFor="g-lat"><Input id="g-lat" value={f.lat} onChange={field('lat')} inputMode="decimal" /></Field>
           <Field label="Longitude" htmlFor="g-lng"><Input id="g-lng" value={f.lng} onChange={field('lng')} inputMode="decimal" /></Field>
+          <Field label="Comes to the driver" htmlFor="g-travel" hint="Shown first to every driver in this area, whatever distance they choose. Latitude and longitude may then be empty." className="sm:col-span-2">
+            <Select id="g-travel" value={f.travel_area} onChange={field('travel_area')}>
+              <option value="">No, drivers go to the garage</option>
+              {travelAreas.map((a) => <option key={a} value={a}>{a}</option>)}
+            </Select>
+          </Field>
           <Field label="Call notes" htmlFor="g-notes" hint="For your team only. Drivers never see this." className="sm:col-span-2">
             <Textarea id="g-notes" value={f.notes} onChange={field('notes')} maxLength={500} />
           </Field>

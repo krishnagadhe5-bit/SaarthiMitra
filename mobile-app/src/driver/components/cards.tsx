@@ -127,9 +127,11 @@ export function ProviderCard({ provider, onPress, footer }: { provider: Provider
             {provider.ratingAvg != null ? ` · ★ ${provider.ratingAvg.toFixed(1)} (${provider.ratingCount})` : ''}
           </Text>
           {provider.distanceKm != null && provider.address ? <Text style={s.muted} numberOfLines={2}>{provider.address}</Text> : null}
+          {provider.mechanicName ? <Text style={s.muted} numberOfLines={1}>Mechanic: {provider.mechanicName}</Text> : null}
         </View>
       </View>
       <View style={[s.row, { flexWrap: 'wrap', gap: 6, marginTop: spacing.sm }]}>
+        {provider.comesTo ? <Badge label={`Comes to you: ${provider.comesTo}`} tone="success" icon="truck-fast" /> : null}
         {provider.isSample ? <SampleBadge /> : null}
         {provider.source === 'OSM' ? <Badge label="OpenStreetMap" tone="neutral" icon="map-outline" /> : null}
         {provider.source === 'SAARTHIMITRA' ? <Badge label="Listed by SaarthiMitra" tone="info" icon="clipboard-check-outline" /> : null}

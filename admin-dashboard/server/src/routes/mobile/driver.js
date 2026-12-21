@@ -11,6 +11,7 @@ import { devCodesAllowed } from '../../lib/sms.js';
 import { track } from '../../lib/analytics.js';
 import { randomToken } from '../../lib/security.js';
 import { garagesNear } from '../../lib/garages.js';
+import { foodNear } from '../../lib/foodPlaces.js';
 import { throttle, otpSendCap } from '../../lib/throttle.js';
 import { DELETE_PURPOSE, deletionBlocker, deleteDriverAccount } from '../../lib/accountDeletion.js';
 import { emailConfigured } from '../../lib/email.js';
@@ -814,18 +815,37 @@ router.post('/requests/tyre', auth, async (req, res) => {
   });
 });
 
-// Garages SaarthiMitra surveyed (lib/garages.js). The phone shows them with the OpenStreetMap places nearby.
-router.get('/garages/nearby', auth, async (req, res) => {
+/** Where a "near me" search is centred and how far it reaches. */
+function searchArea(req, what) {
   const lat = Number(req.query.lat);
   const lng = Number(req.query.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw invalid('Your location is needed to find garages near you.');
-  const radiusKm = Math.min(Math.max(Number(req.query.radiusKm) || SERVICE_RADIUS_KM, 1), MAX_SERVICE_RADIUS_KM);
-  const items = await garagesNear(getDb(), { lat, lng }, radiusKm);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw invalid(`Your location is needed to find ${what} near you.`);
+  return { center: { lat, lng }, radiusKm: Math.min(Math.max(Number(req.query.radiusKm) || SERVICE_RADIUS_KM, 1), MAX_SERVICE_RADIUS_KM) };
+}
+
+// Garages SaarthiMitra surveyed (lib/garages.js).
+router.get('/garages/nearby', auth, async (req, res) => {
+  const { center, radiusKm } = searchArea(req, 'garages');
+  const items = await garagesNear(getDb(), center, radiusKm);
   res.json({
     radiusKm,
     items: items.map((g) => ({
       id: `sm-garage-${g.id}`, name: g.name, phone: g.phone, address: g.address, city: g.city, repairs: g.repairs,
-      location: { lat: Number(g.lat), lng: Number(g.lng) }, distanceKm: Math.round(g.distanceKm * 10) / 10,
+      location: g.lat == null ? null : { lat: Number(g.lat), lng: Number(g.lng) }, distanceKm: g.distanceKm == null ? null : Math.round(g.distanceKm * 10) / 10,
+      comesTo: g.comesTo, mechanicName: g.comesTo ? g.owner_name : null, // who the driver will be talking to
+    })),
+  });
+});
+
+// Dhabas and other food places (lib/foodPlaces.js).
+router.get('/food-places/nearby', auth, async (req, res) => {
+  const { center, radiusKm } = searchArea(req, 'food places');
+  const { items, truncated } = await foodNear(getDb(), center, radiusKm, { category: str(req.query.category), query: str(req.query.q) });
+  res.json({
+    radiusKm, truncated,
+    items: items.map((p) => ({
+      id: `sm-food-${p.id}`, name: p.name, kind: p.kind, phone: p.phone, address: p.address ?? p.city,
+      location: { lat: Number(p.lat), lng: Number(p.lng) }, distanceKm: Math.round(p.distanceKm * 10) / 10,
     })),
   });
 });

@@ -130,6 +130,10 @@ export interface Provider {
   ratingAvg: number | null;
   ratingCount: number;
   isSample: boolean;
+  /** Set for a mechanic who comes to the driver: the area they cover, e.g. "Shiroli – Sangli". Listed first. */
+  comesTo?: string | null;
+  /** The mechanic's own name, when it is not the name of the listing. */
+  mechanicName?: string | null;
   /** Where the listing comes from, e.g. 'OSM' for OpenStreetMap. Such places are not verified by SaarthiMitra. */
   source?: string;
   website?: string | null;

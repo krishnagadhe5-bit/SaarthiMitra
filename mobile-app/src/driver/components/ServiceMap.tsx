@@ -11,8 +11,11 @@ export interface MapPin extends GeoPoint {
   color?: string;
 }
 
-/** Map showing the driver and service locations. Only real coordinates are plotted. */
-export function ServiceMap({ center, pins, height = 220, onPinPress }: { center: GeoPoint; pins: MapPin[]; height?: number; /** Called with the pin's id when the driver taps a marker (or its label). */ onPinPress?: (id: string) => void }) {
+/**
+ * Map showing the driver and service locations. Only real coordinates are plotted. With `live` the driver is the
+ * map's own blue dot, which follows the phone's GPS, instead of a pin where the search was made.
+ */
+export function ServiceMap({ center, pins, height = 220, live = false, onPinPress }: { center: GeoPoint; pins: MapPin[]; height?: number; live?: boolean; /** Called with the pin's id when the driver taps a marker (or its label). */ onPinPress?: (id: string) => void }) {
   const region = useMemo(() => {
     const all = [center, ...pins];
     const lats = all.map((p) => p.lat);
@@ -32,7 +35,7 @@ export function ServiceMap({ center, pins, height = 220, onPinPress }: { center:
   return (
     <View style={[st.wrap, { height }]}>
       <MapView style={StyleSheet.absoluteFill} provider={PROVIDER_GOOGLE} initialRegion={region} region={region} showsUserLocation toolbarEnabled={false}>
-        <Marker coordinate={{ latitude: center.lat, longitude: center.lng }} title="You" pinColor="red" />
+        {live ? null : <Marker coordinate={{ latitude: center.lat, longitude: center.lng }} title="You" pinColor="red" />}
         {pins.map((p) => (
           <Marker key={p.id} coordinate={{ latitude: p.lat, longitude: p.lng }} title={p.title} description={p.description} pinColor={p.color || 'blue'} onPress={() => onPinPress?.(p.id)} onCalloutPress={() => onPinPress?.(p.id)} />
         ))}

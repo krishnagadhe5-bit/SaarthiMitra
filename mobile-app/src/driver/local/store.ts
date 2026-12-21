@@ -86,7 +86,10 @@ function installFlushHooks() {
 
 /** Remember places so their detail screen still works after a list was loaded (keeps the newest 300). */
 export function rememberPlaces(d: LocalDb, items: (Provider | FoodPlace)[]) {
-  for (const p of items) d.places[p.id] = p;
+  for (const p of items) {
+    delete d.places[p.id]; // so a place seen before counts as new again, and is not the first to be dropped below
+    d.places[p.id] = p;
+  }
   const ids = Object.keys(d.places);
   if (ids.length > 300) for (const id of ids.slice(0, ids.length - 300)) delete d.places[id];
 }

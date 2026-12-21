@@ -11,6 +11,8 @@ import { errorMessage } from '../api/client';
 import { useApp } from '../context/AppContext';
 import type { Provider } from '../types';
 
+const heading = { fontSize: 18, fontWeight: '800', color: colors.text, marginTop: spacing.sm, marginBottom: spacing.sm } as const;
+
 /**
  * Location-based discovery of mechanics or tyre shops: map + list sorted by distance, with a radius control.
  * There is deliberately no search-by-name: a driver needs help near where they are.
@@ -40,6 +42,9 @@ export function NearbyProviders({ kind, onOpen, footer }: { kind: 'MECHANIC' | '
 
   if (!location) return <NeedLocation />;
   const what = kind === 'MECHANIC' ? 'mechanics' : 'tyre shops';
+  const coming = (items ?? []).filter((p) => p.comesTo);
+  const others = (items ?? []).filter((p) => !p.comesTo);
+  const card = (p: Provider) => <ProviderCard key={p.id} provider={p} onPress={() => onOpen(p)} footer={<ContactActions phone={p.phone} location={p.location} label={p.name} />} />;
 
   return (
     <Screen edges={['left', 'right', 'bottom']} onRefresh={load} footer={footer}>
@@ -54,10 +59,11 @@ export function NearbyProviders({ kind, onOpen, footer }: { kind: 'MECHANIC' | '
             <>
               <PlacesSourceNotice listed={items.some((p) => p.source === 'SAARTHIMITRA')} />
               <ServiceMap center={location} pins={items.filter((p) => p.location).slice(0, 60).map((p) => ({ id: p.id, title: p.name, ...p.location!, color: kind === 'MECHANIC' ? 'blue' : 'orange' }))} />
-              <Text style={{ color: colors.textMuted, marginBottom: spacing.sm }}>{items.length} {what} within {radius} km · nearest first</Text>
-              {items.map((p) => (
-                <ProviderCard key={p.id} provider={p} onPress={() => onOpen(p)} footer={<ContactActions phone={p.phone} location={p.location} label={p.name} />} />
-              ))}
+              {coming.length ? <Text style={heading}>These mechanics come to you</Text> : null}
+              {coming.map(card)}
+              {coming.length && others.length ? <Text style={heading}>Garages near you</Text> : null}
+              {others.length ? <Text style={{ color: colors.textMuted, marginBottom: spacing.sm }}>{others.length} {what} within {radius} km · nearest first</Text> : null}
+              {others.map(card)}
               <Button small title="Refresh list" icon="refresh" variant="ghost" onPress={load} />
             </>
           )}

@@ -16,4 +16,12 @@ export function googleMapsDirectionsUrl(origin: GeoPoint | null, destination: Ge
   return `https://www.google.com/maps/dir/?${parts.join('&')}`;
 }
 
+/**
+ * Google Maps search for something near the driver. A plain link: free, no key. Google Maps searches around the
+ * phone's own position; `near` is for a place the driver chose by hand.
+ */
+export function googleMapsSearchUrl(what: string, near: GeoPoint | null = null): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(near ? `${what} near ${fmt(near)}` : what)}`;
+}
+
 export const GOOGLE_MAPS_TRUCK_WARNING = 'Google Maps does not know your truck’s size and weight and may send you on roads or under bridges that trucks cannot use. Use it for reference only, and follow road signs.';

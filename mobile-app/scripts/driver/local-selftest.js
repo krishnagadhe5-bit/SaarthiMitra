@@ -82,7 +82,7 @@ global.fetch = async (url, init) => {
   return { ok: true, status: 200, json: async () => ({ elements: ELEMENTS }) };
 };
 
-const { localRequest } = require('../../src/driver/local/server.ts');
+const { localRequest, setFoodSource } = require('../../src/driver/local/server.ts');
 const { DUMMY_OTP } = require('../../src/driver/local/config.ts');
 const call = (m, p, body) => localRequest(m, p, { body });
 const fails = async (fn, code) => {
@@ -223,6 +223,17 @@ const loc = { lat: LAT, lng: LNG, source: 'GPS', address: 'Test spot' };
     const byName = await call('GET', `/food/nearby?lat=${LAT}&lng=${LNG}&q=misal`);
     assert.deepEqual(byName.items.map((x) => x.name), ['Misal Centre']);
     assert.equal((await call('GET', `/food/${dhaba.items[0].id}`)).name, 'Highway Dhaba');
+  });
+  await step('connected: food comes from the server only, and every place on screen still opens after many searches', async () => {
+    const asked = [];
+    const batch = (n) => Array.from({ length: 200 }, (_x, i) => ({ id: `sm-food-${n * 200 + i}`, name: `Food ${n}-${i}`, cuisines: [], location: { lat: LAT, lng: LNG } }));
+    let n = 0;
+    setFoodSource(async (q) => { asked.push(q); return { items: batch(n), truncated: true }; });
+    try {
+      for (n of [0, 1, 0]) await call('GET', `/food/nearby?lat=${LAT}&lng=${LNG}&radiusKm=20&category=DHABA&q=sai`);
+      assert.deepEqual(asked[0], { center: { lat: LAT, lng: LNG }, radiusKm: 20, category: 'DHABA', query: 'sai' });
+      for (const i of [0, 199]) assert.equal((await call('GET', `/food/sm-food-${i}`)).name, `Food 0-${i}`);
+    } finally { setFoodSource(null); }
   });
   await step('network failure gives a clear error, not an empty list', async () => {
     const real = global.fetch;

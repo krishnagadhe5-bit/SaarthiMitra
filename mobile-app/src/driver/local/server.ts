@@ -444,12 +444,26 @@ route('GET', '/tyre-shops/:id', ({ db, params }) => {
   if (!p || p.type !== 'TYRE_SHOP') throw err(404, 'This place is not in the saved list any more. Go back and refresh the list.', 'NOT_FOUND');
   return { ...p, reviews: [] };
 });
-// Food Nearby: OpenStreetMap through the free Overpass API (places/osmFood.ts). Category and name are
-// filtered on the phone, so changing them sends no new request.
-route('GET', '/food/nearby', async ({ query }) => {
+// Food places come from the server's own copy (api/endpoints.ts sets this; local mode has none).
+export interface FoodQuery { center: GeoPoint; radiusKm: number; category: FoodCategory; query: string }
+type FoodSource = (q: FoodQuery) => Promise<{ items: FoodPlace[]; truncated: boolean }>;
+let foodSource: FoodSource | null = null;
+export const setFoodSource = (fn: FoodSource | null) => {
+  foodSource = fn;
+};
+
+route('GET', '/food/nearby', async ({ db, query }) => {
   const center = centerFromQuery(query);
   const radius = radiusOf(query);
-  const r = await searchFood({ center, radiusKm: radius, category: (query.category as FoodCategory) || 'ALL', query: query.q || '' }, query.fresh === '1');
+  const q: FoodQuery = { center, radiusKm: radius, category: (query.category as FoodCategory) || 'ALL', query: query.q || '' };
+  if (foodSource) {
+    const r = await foodSource(q);
+    rememberPlaces(db, r.items); // for the detail screen
+    saveDb();
+    return { radiusKm: radius, ...r };
+  }
+  // Local mode: OpenStreetMap through the free Overpass API (places/osmFood.ts).
+  const r = await searchFood(q, query.fresh === '1');
   return { radiusKm: radius, items: r.items, truncated: r.truncated };
 });
 route('GET', '/food/:id', ({ db, params }) => {

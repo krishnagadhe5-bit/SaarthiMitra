@@ -9,6 +9,7 @@ import { demoLoginStatus } from './lib/demoLogin.js';
 import { runMigrations } from './db/migrations.js';
 import { expireOpenRequests } from './lib/mobile.js';
 import { migrateMechanicMedia } from './lib/mechanicMedia.js';
+import { loadFoodPlaces } from './lib/foodPlaces.js';
 
 const port = Number(process.env.PORT) || 4000;
 // --lan listens on every network interface so phones on the same Wi-Fi can reach the app API.
@@ -36,3 +37,6 @@ app.listen(port, host, () => {
   console.log(`SaarthiMitra Admin API listening on http://${host}:${port}  (db: ${dbTarget()})`);
   console.log(`  files: ${storage.describe}\n  push:  ${push}\n  analytics: ${analytics}\n  sms:   ${sms}\n  demo login: ${demoLoginStatus()}`);
 });
+
+// After the server is up, so a new data file never delays or stops a start; until it is in, drivers get the previous list.
+loadFoodPlaces().then((r) => console.log(`  food places: ${r}`), (err) => console.error(`[food places] not loaded: ${err.message}`));

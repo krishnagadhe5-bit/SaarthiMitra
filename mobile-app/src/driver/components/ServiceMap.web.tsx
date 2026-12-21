@@ -12,7 +12,7 @@ export interface MapPin extends GeoPoint {
 }
 
 /** Web preview fallback: native maps are not available in the browser. */
-export function ServiceMap({ center, pins }: { center: GeoPoint; pins: MapPin[]; height?: number; onPinPress?: (id: string) => void }) {
+export function ServiceMap({ center, pins }: { center: GeoPoint; pins: MapPin[]; height?: number; live?: boolean; onPinPress?: (id: string) => void }) {
   return (
     <Pressable onPress={() => Linking.openURL(`https://maps.google.com/?q=${center.lat},${center.lng}`)} style={st.box}>
       <Text style={st.text}>Map preview is available in the mobile app. {pins.length} place(s) nearby. Tap to open Google Maps.</Text>
