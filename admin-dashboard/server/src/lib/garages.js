@@ -83,8 +83,10 @@ export function checkGarage(input, { partial = false } = {}) {
   if (!partial || has('travel_area')) {
     const v = cellText(input.travel_area);
     const area = Object.keys(TRAVEL_AREAS).find((a) => a.toLowerCase() === v.toLowerCase().replace(/\s*[-–]\s*|\s+to\s+/, '-'));
-    if (v && !NO.test(v) && !area) return { error: `Comes to driver must be empty or one of: ${Object.keys(TRAVEL_AREAS).join(', ')}` };
+    const km = Number(/^(\d{1,3})\s*(?:km|kms)\.?$/i.exec(v)?.[1] ?? 0);
+    if (v && !NO.test(v) && !area && !(km >= 1 && km <= 200)) return { error: `Comes to driver must be empty, a distance from the garage like 20 km, or: ${Object.keys(TRAVEL_AREAS).join(', ')}` };
     g.travel_area = area ?? null;
+    g.travel_km = km || null; // measured from the garage, so its latitude and longitude are required below
   }
   const noPlace = !cellText(input.lat) && !cellText(input.lng) && !!g.travel_area;
   if (noPlace) { g.lat = null; g.lng = null; }
@@ -147,7 +149,7 @@ export async function readGarageSheet(buffer) {
   return { total, rows, errors };
 }
 
-const FIELDS = ['ref', 'name', 'owner_name', 'phone', 'address', 'city', 'repairs', 'lat', 'lng', 'visible', 'notes', 'travel_area'];
+const FIELDS = ['ref', 'name', 'owner_name', 'phone', 'address', 'city', 'repairs', 'lat', 'lng', 'visible', 'notes', 'travel_area', 'travel_km'];
 const same = (a, b) => (typeof b === 'number' ? Math.abs(Number(a) - b) < 1e-9 : (a ?? null) === (b ?? null));
 
 /**
@@ -177,7 +179,7 @@ export async function saveGarages(db, rows, { dryRun = false } = {}) {
     for (let i = 0; i < toUpdate.length; i += BATCH) {
       const chunk = toUpdate.slice(i, i + BATCH);
       await db.prepare(`UPDATE listed_garages AS g SET ${FIELDS.map((k) => `${k} = v.${k}`).join(', ')}, updated_at = ?
-          FROM (VALUES ${chunk.map(() => '(?::int,?,?,?,?,?,?,?,?::double precision,?::double precision,?::int,?,?)').join(',')})
+          FROM (VALUES ${chunk.map(() => '(?::int,?,?,?,?,?,?,?,?::double precision,?::double precision,?::int,?,?,?::int)').join(',')})
             AS v(id, ${FIELDS.join(', ')}) WHERE g.id = v.id`)
         .run(now, ...chunk.flatMap((r) => [r.id, ...FIELDS.map((k) => r[k] ?? null)]));
     }
@@ -206,7 +208,8 @@ function kmToRoad(p, road) {
 }
 
 /**
- * Garages for a driver at a point: first the mechanics who come to the driver there (nearest first, then those
+ * Garages for a driver at a point: first the mechanics who come to the driver there, either because the point is in
+ * their area or because it is within their own distance from the garage (nearest first, then those
  * without a fixed place), then the visible garages within radiusKm, nearest first. At most MAX_NEARBY together.
  */
 export async function garagesNear(db, center, radiusKm) {
@@ -214,13 +217,14 @@ export async function garagesNear(db, center, radiusKm) {
   const dLng = radiusKm / (111.32 * Math.max(Math.cos((center.lat * Math.PI) / 180), 0.01));
   const areas = Object.keys(TRAVEL_AREAS).filter((a) => kmToRoad(center, TRAVEL_AREAS[a].road) <= TRAVEL_AREAS[a].sideKm);
   const comes = areas.length ? `OR travel_area IN (${areas.map(() => '?').join(',')})` : '';
-  const rows = await db.prepare(`SELECT id, ref, name, owner_name, phone, address, city, repairs, lat, lng, travel_area FROM listed_garages
-      WHERE visible = 1 AND ((lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?) ${comes})`)
+  const rows = await db.prepare(`SELECT id, ref, name, owner_name, phone, address, city, repairs, lat, lng, travel_area, travel_km FROM listed_garages
+      WHERE visible = 1 AND ((lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?) OR travel_km IS NOT NULL ${comes})`)
     .all(center.lat - dLat, center.lat + dLat, center.lng - dLng, center.lng + dLng, ...areas);
-  const all = rows.map((g) => ({
-    ...g, comesTo: areas.includes(g.travel_area) ? TRAVEL_AREAS[g.travel_area].label : null,
-    distanceKm: g.lat == null ? null : distanceKm(center, { lat: Number(g.lat), lng: Number(g.lng) }),
-  }));
+  const all = rows.map((g) => {
+    const away = g.lat == null ? null : distanceKm(center, { lat: Number(g.lat), lng: Number(g.lng) });
+    const inOwnRange = g.travel_km != null && away != null && away <= g.travel_km;
+    return { ...g, distanceKm: away, comesTo: areas.includes(g.travel_area) ? TRAVEL_AREAS[g.travel_area].label : inOwnRange ? `${g.travel_km} km` : null };
+  });
   const byDistance = (a, b) => (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9) || String(a.ref ?? '').localeCompare(String(b.ref ?? '')) || a.id - b.id;
   return [
     ...all.filter((g) => g.comesTo).sort(byDistance),

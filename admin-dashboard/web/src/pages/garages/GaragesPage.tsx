@@ -14,7 +14,7 @@ import { useToast } from '../../components/ui/Toast';
 
 export interface Garage {
   id: number; ref: string | null; name: string; owner_name: string | null; phone: string; address: string | null; city: string | null;
-  repairs: string | null; lat: number | null; lng: number | null; visible: number; notes: string | null; travel_area: string | null; created_at: string; updated_at: string;
+  repairs: string | null; lat: number | null; lng: number | null; visible: number; notes: string | null; travel_area: string | null; travel_km: number | null; created_at: string; updated_at: string;
 }
 interface GaragePage { items: Garage[]; total: number; page: number; pageSize: number; filters: { cities: string[] }; counts: { total: number; visible: number }; travelAreas: string[] }
 interface ImportResult { dryRun: boolean; total: number; added: number; updated: number; unchanged: number; skipped: number; errors: { line: number; message: string }[] }
@@ -49,7 +49,7 @@ export default function GaragesPage() {
         <div className="min-w-0">
           <p className="truncate font-medium text-slate-900">{g.name}</p>
           <p className="truncate text-xs text-slate-500">{g.owner_name ?? 'Owner not known'}</p>
-          {g.travel_area && <Badge tone="green" className="mt-1">Comes to driver: {g.travel_area}</Badge>}
+          {(g.travel_area || g.travel_km) && <Badge tone="green" className="mt-1">Comes to driver: {g.travel_area ?? `${g.travel_km} km`}</Badge>}
         </div>
       ),
     },
@@ -145,7 +145,7 @@ function ImportDialog({ open, onClose, onDone }: { open: boolean; onClose: () =>
 
   return (
     <Modal open={open} onClose={onClose} locked={busy} size="lg" title="Import garages from Excel"
-      description="The first sheet is read. Required columns: Garage name, Mobile, Latitude, Longitude. Optional: Ref, Owner name, Address, City, Repairs, Show to drivers, Call notes, Comes to driver (then the location may be empty)."
+      description="The first sheet is read. Required columns: Garage name, Mobile, Latitude, Longitude. Optional: Ref, Owner name, Address, City, Repairs, Show to drivers, Call notes, Comes to driver (a distance from the garage like 20 km, or Shiroli-Sangli for the whole road; for the whole road the location may be empty)."
       footer={<>
         <Button onClick={onClose} disabled={busy}>Cancel</Button>
         <Button variant="primary" loading={busy && !!preview} disabled={!preview || changes === 0} onClick={save}>
@@ -184,7 +184,9 @@ function ImportDialog({ open, onClose, onDone }: { open: boolean; onClose: () =>
   );
 }
 
-type Form = { name: string; owner_name: string; phone: string; address: string; city: string; repairs: string; lat: string; lng: string; visible: boolean; notes: string; travel_area: string };
+type Form = { name: string; owner_name: string; phone: string; address: string; city: string; repairs: string; lat: string; lng: string; visible: boolean; notes: string; travel_area: string; travel_km: string };
+/** Choice in the "Comes to the driver" list for a distance from the garage. */
+const BY_KM = 'km';
 
 function EditDialog({ garage, travelAreas, onClose, onDone }: { garage: Garage | null; travelAreas: string[]; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
@@ -197,7 +199,7 @@ function EditDialog({ garage, travelAreas, onClose, onDone }: { garage: Garage |
     setErr(null);
     setF({
       name: garage.name, owner_name: garage.owner_name ?? '', phone: garage.phone, address: garage.address ?? '', city: garage.city ?? '',
-      repairs: garage.repairs ?? '', lat: String(garage.lat ?? ''), lng: String(garage.lng ?? ''), visible: !!garage.visible, notes: garage.notes ?? '', travel_area: garage.travel_area ?? '',
+      repairs: garage.repairs ?? '', lat: String(garage.lat ?? ''), lng: String(garage.lng ?? ''), visible: !!garage.visible, notes: garage.notes ?? '', travel_area: garage.travel_km ? BY_KM : garage.travel_area ?? '', travel_km: String(garage.travel_km ?? ''),
     });
   }, [garage]);
   if (!garage || !f) return null;
@@ -206,7 +208,7 @@ function EditDialog({ garage, travelAreas, onClose, onDone }: { garage: Garage |
   const save = async () => {
     setBusy(true); setErr(null);
     try {
-      await api(`/garages/${garage.id}`, { method: 'PATCH', body: f });
+      await api(`/garages/${garage.id}`, { method: 'PATCH', body: { ...f, travel_area: f.travel_area === BY_KM ? `${f.travel_km.trim()} km` : f.travel_area } });
       toast.success('Garage saved');
       onDone(); onClose();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
@@ -229,12 +231,16 @@ function EditDialog({ garage, travelAreas, onClose, onDone }: { garage: Garage |
           <Field label="Repairs" htmlFor="g-repairs" className="sm:col-span-2"><Input id="g-repairs" value={f.repairs} onChange={field('repairs')} maxLength={200} /></Field>
           <Field label="Latitude" htmlFor="g-lat"><Input id="g-lat" value={f.lat} onChange={field('lat')} inputMode="decimal" /></Field>
           <Field label="Longitude" htmlFor="g-lng"><Input id="g-lng" value={f.lng} onChange={field('lng')} inputMode="decimal" /></Field>
-          <Field label="Comes to the driver" htmlFor="g-travel" hint="Shown first to every driver in this area, whatever distance they choose. Latitude and longitude may then be empty." className="sm:col-span-2">
+          <Field label="Comes to the driver" htmlFor="g-travel" hint="Shown first to drivers this mechanic will travel to, whatever distance they choose. For a whole road, latitude and longitude may be empty." className="sm:col-span-2">
             <Select id="g-travel" value={f.travel_area} onChange={field('travel_area')}>
               <option value="">No, drivers go to the garage</option>
-              {travelAreas.map((a) => <option key={a} value={a}>{a}</option>)}
+              <option value={BY_KM}>Yes, up to a distance from the garage</option>
+              {travelAreas.map((a) => <option key={a} value={a}>Yes, anywhere on {a}</option>)}
             </Select>
           </Field>
+          {f.travel_area === BY_KM && (
+            <Field label="How far (km from the garage)" htmlFor="g-travel-km"><Input id="g-travel-km" value={f.travel_km} onChange={field('travel_km')} inputMode="numeric" maxLength={3} /></Field>
+          )}
           <Field label="Call notes" htmlFor="g-notes" hint="For your team only. Drivers never see this." className="sm:col-span-2">
             <Textarea id="g-notes" value={f.notes} onChange={field('notes')} maxLength={500} />
           </Field>

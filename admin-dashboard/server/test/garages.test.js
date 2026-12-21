@@ -147,6 +147,29 @@ test('mechanics who come to the driver are listed first between Shiroli and Sang
   assert.equal((await call('PATCH', `/garages/${t1.id}`, { cookie, body: { travel_area: '', lat: '16.75', lng: '74.3' } })).json.travel_area, null);
 });
 
+test('a mechanic with a range comes first only for drivers within that many km of the garage', async () => {
+  const cookie = await login('mechanic_manager');
+  const shop = { lat: 17.6, lng: 74.0 }; // away from the other test garages
+  const north = (km) => ({ lat: shop.lat + km / 111.2, lng: shop.lng });
+  const saved = await upload(cookie, await sheet([
+    [...row('R1', 'Ten Km Mistri', '9876500011', shop), '10 km'],
+    [...row('R2', 'Shop Next Door', '9876500012', north(12)), ''],
+    [...row('R3', 'No Shop Given', '9876500013', { lat: '', lng: '' }), '20km'],
+    [...row('R4', 'Too Far', '9876500014', shop), '900 km'],
+  ], [...HEADER, 'Comes to driver']));
+  assert.deepEqual([saved.json.added, saved.json.errors.map((e) => e.line)], [2, [4, 5]]);
+  assert.match(saved.json.errors[0].message, /Latitude/, 'a range needs the place it is measured from');
+  const near = await newDriver('9811100004');
+  const list = async (...a) => (await near(...a)).json.items.map((g) => [g.name, g.comesTo]);
+  assert.deepEqual(await list(north(9), 5), [['Ten Km Mistri', '10 km'], ['Shop Next Door', null]], '9 km away: first, although the driver chose 5 km');
+  assert.deepEqual(await list(north(11), 5), [['Shop Next Door', null]], '11 km away: he does not come');
+  assert.deepEqual(await list(north(11), 20), [['Shop Next Door', null], ['Ten Km Mistri', null]], 'then he is an ordinary garage');
+  const g = (await call('GET', '/garages?q=ten%20km', { cookie })).json.items[0];
+  assert.deepEqual([g.travel_km, g.travel_area], [10, null]);
+  const area = await call('PATCH', `/garages/${g.id}`, { cookie, body: { travel_area: 'Shiroli-Sangli' } });
+  assert.deepEqual([area.json.travel_km, area.json.travel_area], [null, 'Shiroli-Sangli'], 'one or the other');
+});
+
 test('a large import stays quick and the phone gets at most 100 garages', async () => {
   const cookie = await login('mechanic_manager');
   const rows = Array.from({ length: 1500 }, (_, i) => row(`B${i}`, `Bulk Garage ${i}`, `9${String(700000000 + i)}`, { lat: SHIROLI.lat + (i % 50) * 0.001, lng: SHIROLI.lng + Math.floor(i / 50) * 0.001 }));

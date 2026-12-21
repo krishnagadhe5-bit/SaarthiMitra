@@ -148,6 +148,7 @@ const ADDED_COLUMNS = [
   ['transactions', 'expected_paise', 'INTEGER'], // what the mechanic's completion report charged, when the payment was recorded
   ['transactions', 'mismatch_reason', 'TEXT'], // why the recorded amount differs from expected_paise
   ['listed_garages', 'travel_area', 'TEXT'], // set for a mechanic who comes to the driver: a name from TRAVEL_AREAS (lib/garages.js)
+  ['listed_garages', 'travel_km', 'INTEGER'], // or: the mechanic comes to drivers up to this far from the garage
   ['mechanic_accounts', 'email', 'TEXT'], // lower case; the sign-in email, set only once Supabase confirmed it
 ];
 

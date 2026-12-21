@@ -7,7 +7,7 @@ import { audit } from '../lib/audit.js';
 import { TRAVEL_AREAS, checkGarage, readGarageSheet, saveGarages } from '../lib/garages.js';
 
 const router = Router();
-const COLUMNS = 'id, ref, name, owner_name, phone, address, city, repairs, lat, lng, visible, notes, travel_area, created_at, updated_at';
+const COLUMNS = 'id, ref, name, owner_name, phone, address, city, repairs, lat, lng, visible, notes, travel_area, travel_km, created_at, updated_at';
 
 router.get('/', requirePermission('mechanics.view'), async (req, res) => {
   const db = getDb();
