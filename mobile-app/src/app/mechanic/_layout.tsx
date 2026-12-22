@@ -63,6 +63,7 @@ export default function RootLayout() {
           <Stack.Screen name="notifications" options={{ title: "Notifications" }} />
           <Stack.Screen name="profile" options={{ title: "My Profile" }} />
           <Stack.Screen name="settings" options={{ title: "Settings" }} />
+          <Stack.Screen name="delete-account" options={{ title: "Delete account" }} />
           <Stack.Screen name="status" options={{ title: "Verification status", headerBackVisible: false }} />
         </Stack>
       </ToastProvider>

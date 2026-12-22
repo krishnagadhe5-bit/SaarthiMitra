@@ -47,6 +47,7 @@ export default function ProfileTab() {
       <Group title="Account">
         <Item icon="person-outline" title="Profile details" onPress={go("/mechanic/profile")} />
         <Item icon="shield-checkmark-outline" title="Verification status" onPress={go("/mechanic/status")} />
+        <Item icon="trash-outline" title="Delete account" onPress={go("/mechanic/delete-account")} />
       </Group>
 
       <Group title="My Activity">

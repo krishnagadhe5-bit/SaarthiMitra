@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSession, csrfGuard, passwordChangeGate } from './lib/session.js';
-import { HttpError } from './lib/http.js';
+import { HttpError, inputError } from './lib/http.js';
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
 import userRoutes from './routes/users.js';
@@ -113,6 +113,7 @@ export function createApp() {
   app.use((err, req, res, _next) => {
     if (err?.type === 'entity.parse.failed') err = new HttpError(400, 'Malformed JSON body.', 'bad_json');
     if (err?.type === 'entity.too.large') err = new HttpError(413, 'Request body too large.', 'too_large');
+    err = inputError(err) ?? err;
     if (err instanceof HttpError) {
       return res.status(err.status).json({ error: { message: err.message, code: err.code } });
     }

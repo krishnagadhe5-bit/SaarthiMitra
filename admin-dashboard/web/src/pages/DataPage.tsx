@@ -125,7 +125,7 @@ export default function DataPage() {
       </Card>
 
       <Card className="ring-red-200">
-        <CardHeader title="Delete data" description="Permanent. Each deletion asks you to type DELETE and is written to the audit log. Records with recorded payments are never deleted here." />
+        <CardHeader title="Delete data" description="Permanent. Each deletion asks you to type DELETE and is written to the audit log. Records with recorded payments, and requests still in progress, are never deleted here." />
         <ul className="divide-y divide-slate-100 border-t border-slate-100">
           <li className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
             <div className="min-w-0">

@@ -9,24 +9,30 @@ import { pushConfigured, pushTo, CHANNEL } from '../lib/push.js';
 const router = Router();
 router.use(requirePermission('notifications.send'));
 
-// Announcements are delivered as push notifications through Firebase Cloud Messaging and are also
-// added to the apps' in-app lists. While Firebase is not connected (see lib/push.js) they are only
-// written to the outbox with every recipient 'awaiting_provider'; nothing claims delivery.
+// Announcements are always added to the apps' in-app lists, and also sent as push notifications through
+// Firebase Cloud Messaging when it is connected (see lib/push.js). Without Firebase a recipient is 'sent' (in the
+// app's list); with it, 'awaiting_provider' until Firebase answers.
 export const providerConfigured = pushConfigured;
 
+const mechanicAccounts = async (db, mechanicIds) => (mechanicIds.length
+  ? await db.prepare(`SELECT id, mechanic_id FROM mechanic_accounts WHERE mechanic_id IN (${mechanicIds.map(() => '?').join(',')})`).all(...mechanicIds)
+  : []);
+
+/** Adds the announcement to the apps' in-app lists. This needs no push provider, so it always happens. */
+async function addToAppLists(db, title, body, userIds, mechanicIds) {
+  const now = nowIso();
+  const note = db.prepare('INSERT INTO app_notifications (actor_type, actor_id, kind, title, body, created_at) VALUES (?,?,?,?,?,?)');
+  for (const u of userIds) await note.run('driver', u, 'ANNOUNCEMENT', title, body, now);
+  for (const a of await mechanicAccounts(db, mechanicIds)) await note.run('mechanic', a.id, 'info', title, `${title}: ${body}`, now);
+}
+
 /**
- * Delivers a stored announcement. A recipient is 'sent' when Firebase accepted the message for at
+ * Sends a stored announcement as a push notification (it is already in the in-app lists). A recipient is 'sent' when Firebase accepted the message for at
  * least one of their phones, and 'failed' when they have no phone registered or Firebase refused it.
  */
 async function deliver(id, kind, title, body, userIds, mechanicIds) {
   const db = getDb();
-  const now = nowIso();
-  const accounts = mechanicIds.length
-    ? await db.prepare(`SELECT id, mechanic_id FROM mechanic_accounts WHERE mechanic_id IN (${mechanicIds.map(() => '?').join(',')})`).all(...mechanicIds)
-    : [];
-  const note = db.prepare('INSERT INTO app_notifications (actor_type, actor_id, kind, title, body, created_at) VALUES (?,?,?,?,?,?)');
-  for (const u of userIds) await note.run('driver', u, 'ANNOUNCEMENT', title, body, now);
-  for (const a of accounts) await note.run('mechanic', a.id, 'info', title, `${title}: ${body}`, now);
+  const accounts = await mechanicAccounts(db, mechanicIds);
   const message = { title, body, data: { type: 'announcement' }, channel: kind === 'emergency' ? CHANNEL.sos : CHANNEL.updates };
   const drivers = await pushTo('driver', userIds, message);
   const mechanics = await pushTo('mechanic', accounts.map((a) => a.id), message);
@@ -98,8 +104,12 @@ router.post('/', async (req, res) => {
     const id = Number((await db.prepare(`INSERT INTO notifications (kind, title, body, audience_type, audience_label, audience_filter, recipient_count, created_by, created_at)
       VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`).run(kind, title, body, a.type, a.label, a.filter ? JSON.stringify(a.filter) : null, count, req.staff.id, now)).lastInsertRowid);
     const ins = db.prepare('INSERT INTO notification_recipients (notification_id, recipient_type, recipient_id, status, updated_at) VALUES (?,?,?,?,?)');
-    for (const u of a.users) await ins.run(id, 'user', u, 'awaiting_provider', now);
-    for (const m of a.mechanics) await ins.run(id, 'mechanic', m, 'awaiting_provider', now);
+    const first = providerConfigured() ? 'awaiting_provider' : 'sent';
+    // A mechanic without an app account has no in-app list: without push nothing reaches them.
+    const withApp = new Set((await mechanicAccounts(db, a.mechanics)).map((x) => x.mechanic_id));
+    for (const u of a.users) await ins.run(id, 'user', u, first, now);
+    for (const m of a.mechanics) await ins.run(id, 'mechanic', m, withApp.has(m) || providerConfigured() ? first : 'failed', now);
+    await addToAppLists(db, title, body, a.users, a.mechanics);
     await audit(req, kind === 'emergency' ? 'notification.emergency' : 'notification.create', {
       entityType: 'notification', entityId: id, summary: `${kind === 'emergency' ? 'Emergency announcement' : 'Notification'} "${title}" to ${a.label} (${count})`,
     });
@@ -108,7 +118,7 @@ router.post('/', async (req, res) => {
   const { users, mechanics, ...saved } = out;
   // Delivery runs in the background: a large audience must not hold the response.
   if (providerConfigured()) deliver(saved.id, kind, title, body, users, mechanics).catch((err) => console.error(`[push] announcement ${saved.id} failed: ${err.message}`));
-  res.status(201).json({ ok: true, ...saved, delivery: providerConfigured() ? 'queued' : 'awaiting_provider' });
+  res.status(201).json({ ok: true, ...saved, delivery: providerConfigured() ? 'queued' : 'in_app' });
 });
 
 router.get('/', async (req, res) => {

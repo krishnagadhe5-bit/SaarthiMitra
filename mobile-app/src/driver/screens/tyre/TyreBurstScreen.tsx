@@ -11,7 +11,7 @@ import { api } from '../../api/endpoints';
 import { COMMON_TYRE_SIZES, TUBE_TYPES, TYRE_POSITIONS, TYRE_TYPES } from '../../constants/options';
 import { getJson, setJson, remove, KEYS } from '../../services/storage';
 import { sendSmsFallback, submitEmergency } from '../../services/emergency';
-import { FIX_MAX_AGE_MS } from '../../services/emergencyRules';
+import { FIX_MAX_AGE_MS, whyNotSent } from '../../services/emergencyRules';
 import type { PickedImage } from '../../services/upload';
 import { formatKm, uid } from '../../utils/format';
 import type { LocationPayload, Provider, Truck } from '../../types';
@@ -39,6 +39,9 @@ const emptyDraft = (): Draft => ({
   positions: [], otherSpecs: '', description: '', needsFitting: null, images: [], shop: null,
 });
 
+
+// Who receives the request: tyre shops are not connected yet, so it goes to registered mechanics who do tyre work.
+const TYRE_ROUTE = 'Your request goes to registered SaarthiMitra mechanics near you who do tyre work. Tyre shops do not receive it: call a shop yourself if you only need to buy a tyre.';
 export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
   const { t, location: appLocation, locationUpdatedAt, isOnline, serverConfig, refreshLocation } = useApp();
   const { profile } = useAuth();
@@ -135,11 +138,15 @@ export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
     }
     if (out.pending) {
       await remove(KEYS.tyreDraft);
-      const noService = out.error?.code === 'NO_SERVICE';
-      Alert.alert(noService ? 'Tyre request saved – NOT sent' : 'NOT SENT – no internet',
-        noService
-          ? 'The request service is not connected yet, so no tyre shop has received your request. It is saved on this phone. Call a nearby tyre shop directly from the Tyre shops list.'
-          : 'Your tyre request is saved on this phone and will be sent when the network returns. You can also send an SMS now.', [
+      const why = whyNotSent(out.error);
+      const noService = why === 'noService';
+      const [title, text] = {
+        noService: ['Tyre request saved – NOT sent', 'The request service is not connected yet, so no tyre shop has received your request. It is saved on this phone. Call a nearby tyre shop directly from the Tyre shops list.'],
+        offline: ['NOT SENT – no internet', 'Your tyre request is saved on this phone and will be sent when the network returns. You can also send an SMS now.'],
+        server: ['NOT SENT – server problem', 'Your tyre request is saved on this phone and the app keeps trying to send it. You can also send an SMS now.'],
+        login: ['NOT SENT – please log in again', 'Your login has expired. Your tyre request is saved on this phone and will be sent after you log in. You can also send an SMS now.'],
+      }[why];
+      Alert.alert(title, text, why === 'login' ? [{ text: 'Send by SMS', onPress: () => { sendSmsFallback(out.pending!, profile); } }, { text: 'OK' }] : [
           { text: 'Send by SMS', onPress: async () => { await sendSmsFallback(out.pending!, profile); navigation.goBack(); } },
           ...(noService ? [{ text: 'Tyre shops', onPress: () => navigation.replace('TyreShops') }] : []),
           { text: 'OK', onPress: () => navigation.goBack() },
@@ -158,7 +165,7 @@ export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
     if (busy.current) return;
     busy.current = true;
     if (d.tyreSize.trim().length < 3 || d.needsFitting === null || !location) return send();
-    Alert.alert('Send tyre request?', `${d.tyreSize.trim()} · ${d.quantityRequired}\n${d.needsFitting ? 'With fitting help' : 'Tyre only'}`, [
+    Alert.alert('Send tyre request?', `${d.tyreSize.trim()} · ${d.quantityRequired}\n${d.needsFitting ? 'With fitting help' : 'Tyre only'}\n\n${TYRE_ROUTE}`, [
       { text: 'Cancel', style: 'cancel', onPress: release },
       { text: 'Send request', onPress: send },
     ], { cancelable: true, onDismiss: release });
@@ -201,6 +208,7 @@ export function TyreBurstScreen({ navigation }: MainScreen<'TyreBurst'>) {
       <Input label="Other specifications (optional)" value={d.otherSpecs} onChangeText={set('otherSpecs')} placeholder="Ply rating, load index…" />
 
       <SectionHeader title={t('needFitting')} />
+      <Notice tone="info" text={TYRE_ROUTE} />
       {renderFitOption(true, t('yesFitting'))}
       {renderFitOption(false, t('noFitting'))}
       {errors.fitting ? <Text style={{ color: colors.danger, marginBottom: spacing.md }}>{errors.fitting}</Text> : null}

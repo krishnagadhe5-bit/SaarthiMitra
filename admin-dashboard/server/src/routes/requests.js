@@ -6,7 +6,7 @@ import {
 } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
 import { toPaise, MAX_JOB_RUPEES } from '../lib/money.js';
-import { ACTIVE_STATUSES, UNASSIGNED_ALERT_HOURS } from '../lib/constants.js';
+import { ACTIVE_STATUSES, UNASSIGNED_ALERT_MINUTES } from '../lib/constants.js';
 import { sendStoredFile } from '../lib/storage.js';
 import { distanceKm, livePosition, bestDistance } from '../lib/location.js';
 import { notifyApp, notifyMechanic } from '../lib/mobile.js';
@@ -74,8 +74,8 @@ router.get('/', requirePermission('requests.view'), async (req, res) => {
   if (to) { where.push('r.created_at < ?'); params.push(new Date(Date.parse(`${to}T00:00:00Z`) + 86400000 - 330 * 60000).toISOString()); }
   const unassigned = req.query.unassigned === '1';
   if (unassigned) where.push('r.mechanic_id IS NULL');
-  // "Waiting too long": still no mechanic after UNASSIGNED_ALERT_HOURS.
-  const alertBefore = new Date(Date.now() - UNASSIGNED_ALERT_HOURS * 3600_000).toISOString();
+  // "Waiting too long": still no mechanic after UNASSIGNED_ALERT_MINUTES.
+  const alertBefore = new Date(Date.now() - UNASSIGNED_ALERT_MINUTES * 60_000).toISOString();
   if (req.query.waiting === '1') { where.push(`r.mechanic_id IS NULL AND r.status IN ('pending','accepted') AND r.created_at < ?`); params.push(alertBefore); }
 
   const sort = oneOf(req.query.sort, 'Sort', ['newest', 'oldest', 'updated']) ?? 'newest';
@@ -107,7 +107,7 @@ router.get('/', requirePermission('requests.view'), async (req, res) => {
   res.json({
     items, total, page, pageSize,
     counts: { all: counts.all_ ?? 0, active: counts.active ?? 0, completed: counts.completed ?? 0, cancelled: counts.cancelled ?? 0 },
-    filters: { cities }, unassignedAlertHours: UNASSIGNED_ALERT_HOURS,
+    filters: { cities }, unassignedAlertMinutes: UNASSIGNED_ALERT_MINUTES,
   });
 });
 
@@ -219,6 +219,9 @@ router.post('/:id/assign', requirePermission('requests.manage'), async (req, res
   const note = str(req.body?.note, 'Note', { max: 500 });
 
   const out = await tx(async (db) => {
+    // Locked in the same order as a mechanic's own accept (mechanic, then request), so neither overwrites the other.
+    await db.prepare('SELECT id FROM mechanics WHERE id = ? FOR UPDATE').get(mechanicId);
+    await db.prepare('SELECT id FROM requests WHERE id = ? FOR UPDATE').get(id);
     const r = await loadRequest(db, id);
     const isReassign = REASSIGNABLE.includes(r.status);
     if (!isReassign && !ASSIGNABLE.includes(r.status)) {
@@ -291,6 +294,15 @@ async function staffCompletion(db, r, finalAmount, note, staffId) {
   if (!r.is_demo) await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Service completed', `Request ${r.id} was completed. Amount: Rs ${amount}. Pay the mechanic directly, then confirm and rate the service.`, r.id);
 }
 
+// What the driver is told when staff move a job forward in the console.
+const STAFF_STEP_NOTICE = {
+  accepted: ['Request received', 'SaarthiMitra is arranging help for request {id}.'],
+  on_the_way: ['Mechanic on the way', 'The mechanic is on the way for request {id}.'],
+  arrived: ['Mechanic arrived', 'The mechanic has arrived for request {id}.'],
+  in_progress: ['Repair in progress', 'The repair for request {id} has started.'],
+  completed: ['Service completed', 'Request {id} is completed. Pay the mechanic directly, then confirm and rate the service.'],
+};
+
 router.post('/:id/status', requirePermission('requests.manage'), async (req, res) => {
   const id = str(req.params.id, 'Request id', { required: true, max: 40 });
   const status = oneOf(req.body?.status, 'Status', REQUEST_STATUSES, { required: true });
@@ -312,6 +324,8 @@ router.post('/:id/status', requirePermission('requests.manage'), async (req, res
                 completed_at = CASE WHEN ? = 'completed' THEN ? ELSE completed_at END WHERE id = ?`)
       .run(status, now, status, now, id);
     await addEvent(db, id, status, `Manual update by staff: ${note}`, req.staff.id);
+    const told = STAFF_STEP_NOTICE[status];
+    if (told && !r.is_demo) await notifyApp(db, 'driver', r.user_id, 'REQUEST', told[0], told[1].replace('{id}', id), id);
     await audit(req, 'request.status', {
       entityType: 'request', entityId: id,
       summary: `Updated request ${id}: ${LABEL[r.status]} → ${LABEL[status]}`,

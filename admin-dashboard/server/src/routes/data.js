@@ -264,7 +264,9 @@ async function deleteDriver(db, userId) {
   if (await db.prepare('SELECT 1 FROM transactions WHERE user_id = ?').get(userId)) {
     throw conflict('This truck driver has recorded payments, so the account cannot be deleted. Finance records are kept.');
   }
-  const u = await db.prepare('SELECT id, name, phone FROM users WHERE id = ?').get(userId);
+  const u = await db.prepare('SELECT id, name, phone FROM users WHERE id = ? FOR UPDATE').get(userId); // no new SOS meanwhile
+  const active = (await db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE user_id = ? AND status IN ${ACTIVE_STATUSES}`).get(userId)).n;
+  if (active) throw conflict(`${u.name} has ${active} request${active > 1 ? 's' : ''} in progress. Complete or cancel ${active > 1 ? 'them' : 'it'} first.`);
   const requestIds = (await db.prepare('SELECT id FROM requests WHERE user_id = ?').all(userId)).map((r) => r.id);
   const files = await deleteRequests(db, requestIds);
   files.push(...await filesOf(db, "SELECT file_path FROM app_files WHERE actor_type = 'driver' AND actor_id = ?", userId));
@@ -326,16 +328,17 @@ router.post('/delete', async (req, res) => {
       return { files: r.files, message: `Deleted ${r.name}. ${r.jobs} past request${r.jobs === 1 ? ' was' : 's were'} kept without a mechanic.` };
     }
     const rows = await requestRows(db, f);
-    const deletable = rows.filter((r) => r.payments === 0);
-    const skipped = rows.length - deletable.length;
+    const running = rows.filter((r) => !['completed', 'cancelled'].includes(r.status)).length; // someone may be waiting for help or on the way
+    const deletable = rows.filter((r) => r.payments === 0 && ['completed', 'cancelled'].includes(r.status));
+    const skipped = rows.length - deletable.length - running;
     const files = await deleteRequests(db, deletable.map((r) => r.id));
     await audit(req, 'data.delete_requests', {
-      summary: `Permanently deleted ${deletable.length} request${deletable.length === 1 ? '' : 's'} (${describe(f)})${skipped ? `; kept ${skipped} with recorded payments` : ''}`,
-      details: { from: f.from, to: f.to, driverId: f.driver?.id ?? null, mechanicId: f.mechanic?.id ?? null, ids: deletable.map((r) => r.id).slice(0, 500), skipped },
+      summary: `Permanently deleted ${deletable.length} request${deletable.length === 1 ? '' : 's'} (${describe(f)})${skipped ? `; kept ${skipped} with recorded payments` : ''}${running ? `; kept ${running} in progress` : ''}`,
+      details: { from: f.from, to: f.to, driverId: f.driver?.id ?? null, mechanicId: f.mechanic?.id ?? null, ids: deletable.map((r) => r.id).slice(0, 500), skipped, running },
     });
     return {
-      files, deleted: deletable.length, skipped,
-      message: `Deleted ${deletable.length} request${deletable.length === 1 ? '' : 's'}.${skipped ? ` Kept ${skipped} that ${skipped === 1 ? 'has' : 'have'} recorded payments.` : ''}`,
+      files, deleted: deletable.length, skipped: skipped + running,
+      message: `Deleted ${deletable.length} request${deletable.length === 1 ? '' : 's'}.${skipped ? ` Kept ${skipped} that ${skipped === 1 ? 'has' : 'have'} recorded payments.` : ''}${running ? ` Kept ${running} still in progress: complete or cancel ${running === 1 ? 'it' : 'them'} first.` : ''}`,
     };
   });
   await removeStoredFiles(out.files); // only after the database change is committed

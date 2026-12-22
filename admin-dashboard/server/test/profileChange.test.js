@@ -95,7 +95,7 @@ test('requests with no mechanic after the alert time are flagged, filterable and
   const list = (await call('GET', '/requests?waiting=1', { cookie })).json;
   assert.ok(list.items.some((x) => x.id === r.id), 'the old unassigned request is listed');
   assert.ok(list.items.every((x) => x.waiting_long && !x.mechanic_id));
-  assert.equal(list.unassignedAlertHours, 2);
+  assert.equal(list.unassignedAlertMinutes, 20, 'before the 60-minute automatic close');
   const stats = (await call('GET', '/dashboard/summary', { cookie })).json.stats;
   assert.equal(stats.waitingRequests, list.total);
 });

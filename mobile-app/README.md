@@ -20,6 +20,8 @@ npx expo start
 
 Scan the QR code with **Expo Go** on an Android phone on the same Wi-Fi. If the phone cannot connect, use `npm run tunnel`.
 
+The app is made for Android phones. `npm run web` (a browser version, for quick checks only) needs the browser package, which is not installed by default: run `npx expo install react-native-web` once first. Maps, camera and notifications do not work in the browser.
+
 ## Where each part lives
 
 | Part | Folder | Route |

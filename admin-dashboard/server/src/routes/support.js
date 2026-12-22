@@ -4,6 +4,8 @@ import { requirePermission } from '../lib/session.js';
 import {
   str, oneOf, intParam, pageParams, likeTerm, maskPhone, maskEmail, notFound, conflict, badRequest,
 } from '../lib/http.js';
+import { nextNumberedId } from '../lib/ids.js';
+import { retryOnIdClash } from '../lib/money.js';
 import { audit } from '../lib/audit.js';
 import { notifyApp } from '../lib/mobile.js';
 import { can } from '../lib/rbac.js';
@@ -134,7 +136,7 @@ router.post('/tickets', requirePermission('support.manage'), async (req, res) =>
   const userId = intParam(b.userId, 'customer');
   const requestId = str(b.requestId, 'Request', { max: 40 });
 
-  const id = await tx(async (db) => {
+  const id = await retryOnIdClash(() => tx(async (db) => {
     const customer = await db.prepare('SELECT is_demo FROM users WHERE id = ?').get(userId);
     if (!customer) throw notFound('Customer');
     let mechanicId = null;
@@ -144,8 +146,7 @@ router.post('/tickets', requirePermission('support.manage'), async (req, res) =>
       if (r.user_id !== userId) throw badRequest('That request belongs to a different customer.');
       mechanicId = r.mechanic_id;
     }
-    const last = (await db.prepare("SELECT id FROM support_tickets ORDER BY id DESC LIMIT 1").get())?.id;
-    const next = `SM-T-${String((last ? Number(last.slice(5)) : 0) + 1).padStart(6, '0')}`;
+    const next = await nextNumberedId(db, 'support_tickets');
     const now = nowIso();
     await db.prepare(`INSERT INTO support_tickets (id, type, category, subject, description, user_id, request_id, mechanic_id,
       priority, channel, created_by, created_at, updated_at, is_demo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -154,7 +155,7 @@ router.post('/tickets', requirePermission('support.manage'), async (req, res) =>
     await addActivity(db, next, 'created', `Logged by staff via ${channel}`, req.staff.id);
     await audit(req, 'ticket.create', { entityType: 'ticket', entityId: next, summary: `Created ${type} ${next}: ${subject}` });
     return next;
-  });
+  }));
   res.status(201).json({ ok: true, id });
 });
 

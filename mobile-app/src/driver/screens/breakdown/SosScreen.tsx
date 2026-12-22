@@ -11,7 +11,7 @@ import { api } from '../../api/endpoints';
 import { BREAKDOWN_CATEGORIES, labelOf } from '../../constants/options';
 import { getJson, setJson, remove, KEYS } from '../../services/storage';
 import { sendSmsFallback, submitEmergency } from '../../services/emergency';
-import { FIX_MAX_AGE_MS, fixProblem } from '../../services/emergencyRules';
+import { FIX_MAX_AGE_MS, fixProblem, whyNotSent } from '../../services/emergencyRules';
 import type { PickedImage } from '../../services/upload';
 import { uid } from '../../utils/format';
 import type { LocationPayload, Truck } from '../../types';
@@ -102,13 +102,18 @@ export function SosScreen({ navigation }: MainScreen<'Sos'>) {
     }
     if (out.pending) {
       await remove(KEYS.sosDraft);
-      const noService = out.error?.code === 'NO_SERVICE';
+      const why = whyNotSent(out.error);
+      const noService = why === 'noService';
+      const [title, text] = {
+        noService: ['SOS saved – NOT sent', 'The request service is not connected yet, so your SOS has NOT been sent to any mechanic. It is saved on this phone. For danger to life call 112, or call a mechanic from Find Mechanic.'],
+        offline: ['SOS NOT SENT – no internet', 'Your SOS is saved on this phone and will be sent automatically when the network returns. You can also send it by SMS now. For danger to life call 112.'],
+        server: ['SOS NOT SENT – server problem', 'Your SOS is saved on this phone and the app keeps trying to send it. You can also send it by SMS now. For danger to life call 112.'],
+        login: ['SOS NOT SENT – please log in again', 'Your login has expired. Your SOS is saved on this phone and will be sent after you log in. You can also send it by SMS now. For danger to life call 112.'],
+      }[why];
       Alert.alert(
-        noService ? 'SOS saved – NOT sent' : 'SOS NOT SENT – no internet',
-        noService
-          ? 'The request service is not connected yet, so your SOS has NOT been sent to any mechanic. It is saved on this phone. For danger to life call 112, or call a mechanic from Find Mechanic.'
-          : 'Your SOS is saved on this phone and will be sent automatically when the network returns. You can also send it by SMS now. For danger to life call 112.',
-        [
+        title,
+        text,
+        why === 'login' ? [{ text: 'Send by SMS', onPress: () => { sendSmsFallback(out.pending!, profile); } }, { text: 'OK' }] : [
           { text: 'Send by SMS', onPress: async () => { await sendSmsFallback(out.pending!, profile); navigation.goBack(); } },
           ...(noService ? [{ text: 'Find Mechanic', onPress: () => navigation.replace('Mechanics') }] : []),
           { text: 'OK', onPress: () => navigation.goBack() },

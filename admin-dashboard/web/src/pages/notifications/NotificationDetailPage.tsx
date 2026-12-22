@@ -35,8 +35,9 @@ export default function NotificationDetailPage() {
       {allAwaiting && (
         <div className="mb-6 flex gap-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200" role="note">
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <p>This notification is in the outbox and <span className="font-semibold">has not been delivered to anyone</span>.
-            {data.providerConfigured ? ' The delivery provider has not picked it up yet.' : ' No push or SMS provider is connected.'}</p>
+          {data.providerConfigured
+            ? <p>This notification is in the recipients' in-app lists. <span className="font-semibold">The push notification has not been sent yet.</span></p>
+            : <p>This notification was saved before in-app delivery existed and <span className="font-semibold">has not been delivered to anyone</span>. No push or SMS provider is connected.</p>}
         </div>
       )}
 

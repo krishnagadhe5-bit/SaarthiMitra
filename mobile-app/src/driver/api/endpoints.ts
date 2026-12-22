@@ -149,8 +149,8 @@ export const api = {
   devKycDecision: (decision: string) => apiRequest<{ ok: boolean }>('/dev/kyc-decision', { method: 'POST', body: { decision } }),
 };
 
-/** A garage SaarthiMitra surveyed (server: GET /garages/nearby). Shown with the OpenStreetMap places. */
-interface ListedGarage { id: string; name: string; phone: string; address: string | null; city: string | null; repairs: string | null; location: GeoPoint | null; distanceKm: number | null; comesTo?: string | null; mechanicName?: string | null }
+/** A garage SaarthiMitra surveyed, or a mechanic registered in the mechanic app (server: GET /garages/nearby). */
+interface ListedGarage { id: string; name: string; phone: string; address: string | null; city: string | null; repairs: string | null; location: GeoPoint | null; distanceKm: number | null; comesTo?: string | null; mechanicName?: string | null; registered?: boolean; available?: boolean }
 
 /** A food place from the server's copy of free map data (server: GET /food-places/nearby). */
 interface ServerFoodPlace { id: string; name: string; kind: string; phone: string | null; address: string | null; location: GeoPoint; distanceKm: number }
@@ -167,7 +167,9 @@ if (!LOCAL_MODE) {
     const r = await apiRequest<{ items: ListedGarage[] }>(`/garages/nearby?${qs({ lat: center.lat, lng: center.lng, radiusKm })}`);
     return r.items.map((g): Provider => ({
       id: g.id, type: 'MECHANIC', name: g.name, phone: g.phone, address: g.address, skills: [], specialization: g.repairs,
-      experienceYears: null, serviceArea: g.city, brands: [], tyreSizes: [], verificationStatus: 'UNVERIFIED', isAvailable: null,
+      // Registered mechanics were approved by SaarthiMitra staff and have an Available switch; surveyed garages have neither.
+      experienceYears: null, serviceArea: g.city, brands: [], tyreSizes: [], verificationStatus: g.registered ? 'VERIFIED' : 'UNVERIFIED',
+      isAvailable: g.registered ? !!g.available : null,
       ratingAvg: null, ratingCount: 0, isSample: false, source: 'SAARTHIMITRA', website: null, openingHours: null,
       location: g.location ?? undefined, distanceKm: g.distanceKm ?? undefined, comesTo: g.comesTo ?? null, mechanicName: g.mechanicName ?? null,
     }));

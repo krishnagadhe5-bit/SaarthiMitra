@@ -409,6 +409,35 @@ export async function reportPosition(_position: LatLng): Promise<void> {}
 export async function registerPush(_token: string, _platform: "android" | "ios"): Promise<{ pushEnabled: boolean }> { return { pushEnabled: false }; }
 export async function unregisterPush(_token: string): Promise<void> {}
 
+/** "I can't take this job": until the mechanic is at the breakdown, the job goes back to the open list. */
+export async function releaseJob(id: string, reason: string): Promise<void> {
+  const me = await requireApproved();
+  if (reason.trim().length < 3) throw new Error("Tell the driver and SaarthiMitra briefly why you cannot take this job.");
+  await locked(async () => {
+    const list = await allRequests();
+    const r = myJob(list, id, me);
+    if (r.status !== "accepted" || !["accepted", "travelling"].includes(r.jobStatus ?? "")) {
+      throw new HttpError("You are already at the breakdown, so this job cannot be given back. Contact SaarthiMitra support if you cannot finish it.", 409, "TOO_LATE");
+    }
+    r.status = "open"; r.mechanicId = undefined; r.jobStatus = undefined; r.timeline = [];
+    await write(K.requests, list);
+  });
+}
+
+/** Local mode: removes this account and its jobs' link to it from the phone. */
+export async function deleteAccount(email: string): Promise<void> {
+  const me = await requireMe();
+  if (!isEmailVerified(email) || norm(email) !== norm(me.personal.email)) throw new Error("Verify your sign-in email with the code first.");
+  await locked(async () => {
+    const jobs = await allRequests();
+    if (activeJobOf(jobs, me)) throw new HttpError("Finish or give back your current job before deleting your account.", 409, "ACTIVE_JOB");
+    await saveMechanics((await allMechanics()).filter((m) => m.id !== me.id));
+    await write(K.notices, (await read<Notice[]>(K.notices, [])).filter((n) => n.mechanicId !== me.id));
+  });
+  codeOk = null;
+  await SecureStore.deleteItemAsync(K.session).catch(() => undefined);
+}
+
 export async function setNeededParts(id: string, text: string): Promise<void> {
   const me = await requireApproved();
   await locked(async () => {

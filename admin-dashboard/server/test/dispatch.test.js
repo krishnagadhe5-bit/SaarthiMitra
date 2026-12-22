@@ -41,7 +41,7 @@ async function newMechanic(mobile, fullName, location = PUNE, radius = 30) {
   const patch = {
     garage: { type: 'own', name: `${fullName} Garage`, address: 'Katraj Bypass, NH-48', city: 'Pune', district: 'Pune', state: 'Maharashtra', pin: '411046', location, photos: [PNG], phone: mobile, staffCount: '2' },
     skills: { selected: ['engine'], experience: {}, vehicleTypes: ['Heavy truck'], tools: '', roadside: true, hasServiceVehicle: false },
-    availability: { days: ['Mon'], from: '08:00', to: '20:00', emergency247: false, serviceAreas: 'Pune, NH-48', maxDistanceKm: radius, available: true },
+    availability: { days: ['Mon'], from: '08:00', to: '20:00', emergency247: true, serviceAreas: 'Pune, NH-48', maxDistanceKm: radius, available: true },
     documents: { idType: 'Aadhaar', idProof: { name: 'aadhaar.png', data: PNG }, certificates: [] },
   };
   assert.equal((await app('PATCH', '/mechanic/me', { token, body: { patch, completedStep: 5 } })).status, 200);
@@ -75,7 +75,7 @@ test('a request outside the service radius is not listed, readable or acceptable
   assert.equal(await listed(near, id), true);
   const mine = (await feed(near)).requests.find((r) => r.id === id);
   assert.ok(typeof mine.distanceKm === 'number' && mine.distanceKm > 0);
-  assert.equal((await app('GET', `/mechanic/requests/${id}`, { token: near.token })).json.driver.name, 'Radius Driver');
+  assert.equal((await app('GET', `/mechanic/requests/${id}`, { token: near.token })).json.driver.name, 'Truck driver', 'who the driver is stays hidden until a mechanic accepts');
 
   assert.equal(await listed(far, id), false);
   const peek = await app('GET', `/mechanic/requests/${id}`, { token: far.token });

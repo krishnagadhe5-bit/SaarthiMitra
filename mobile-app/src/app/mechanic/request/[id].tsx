@@ -7,6 +7,7 @@ import { Body, Button, Card, ErrorState, H1, Notice, PhotoGallery, Row, Screen, 
 import { ContactRow, DemoBadge, KV } from "../../../mechanic/components/RequestCard";
 import { useLoad } from "../../../mechanic/components/useLoad";
 import { acceptSafely } from "../../../mechanic/lib/retry";
+import { confirmAccept } from "../../../mechanic/lib/confirm";
 import { distanceNote, formatDateTime, kmLabel, placeLabel, truckLabel } from "../../../mechanic/lib/geo";
 import { callNumber, openDirections } from "../../../mechanic/lib/media";
 
@@ -30,7 +31,7 @@ export default function RequestDetail() {
   };
 
   return (
-    <Screen footer={<Button title="Accept Request" variant="cta" loading={busy} onPress={accept} />}>
+    <Screen footer={<Button title="Accept Request" variant="cta" loading={busy} onPress={() => confirmAccept(accept)} />}>
       <Card>
         <Body small muted>Request {r.id}</Body>
         <H1>{r.breakdownType}</H1>

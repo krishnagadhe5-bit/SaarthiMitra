@@ -35,8 +35,19 @@ export function oneOf(value, name, allowed, { required = false } = {}) {
 
 export function intParam(value, name) {
   const n = Number(value);
-  if (!Number.isInteger(n) || n <= 0) throw badRequest(`Invalid ${name}.`);
+  if (!Number.isInteger(n) || n <= 0 || n > 2147483647) throw badRequest(`Invalid ${name}.`); // ids are 32-bit integers
   return n;
+}
+
+// Database errors caused by what the caller sent, not by the server: a number too large for its column, text where a
+// number belongs, a hidden NUL character, an impossible date. They are answered as 400 with a plain message.
+const INPUT_ERRORS = new Set(['22P02', '22003', '22021', '22007', '22008', '22001']);
+
+/** The 400 answer for a bad-input error from the database or from decoding the request, else null. */
+export function inputError(err, code = 'bad_request') {
+  if (INPUT_ERRORS.has(err?.code)) return new HttpError(400, 'Some of the information sent is not valid. Please check it and try again.', code);
+  if (err instanceof URIError) return new HttpError(400, 'The address of this request is not valid.', code);
+  return null;
 }
 
 export function pageParams(q) {

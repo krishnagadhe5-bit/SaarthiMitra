@@ -12,28 +12,33 @@ export const setSessionExpiredHandler = (fn: (() => void) | null) => {
   onSessionExpired = fn;
 };
 
-let refreshing: Promise<boolean> | null = null;
+/** `unreachable`: the server gave no verdict (weak network, server error), so the driver stays logged in. */
+type RefreshResult = 'renewed' | 'rejected' | 'unreachable';
+let refreshing: Promise<RefreshResult> | null = null;
 
-async function refreshTokens(): Promise<boolean> {
+async function refreshTokens(): Promise<RefreshResult> {
   const tokens = await tokenStore.get();
-  if (!tokens?.refreshToken) return false;
+  if (!tokens?.refreshToken) return 'rejected';
   try {
     const res = await fetchWithTimeout(`${API_URL}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken: tokens.refreshToken }),
     });
-    if (!res.ok) return false;
+    if (res.status === 401) return 'rejected';
+    if (!res.ok) return 'unreachable';
     const next = (await res.json()) as AuthTokens;
     await tokenStore.set(next);
-    return true;
+    return 'renewed';
   } catch {
-    return false;
+    return 'unreachable';
   }
 }
 
 /** Refreshes the login (one refresh at a time, shared with apiRequest). Stored photos are downloaded by services/authPhoto.ts, not by apiRequest, so it calls this when the server says its token is no longer valid. */
-export function refreshSession(): Promise<boolean> {
+export const refreshSession = async (): Promise<boolean> => (await renewOnce()) === 'renewed';
+
+function renewOnce(): Promise<RefreshResult> {
   if (!refreshing) refreshing = refreshTokens().finally(() => { refreshing = null; });
   return refreshing;
 }
@@ -101,9 +106,9 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}, ret
   }
 
   if (res.status === 401 && auth && !retried) {
-    if (!refreshing) refreshing = refreshTokens().finally(() => { refreshing = null; });
-    const ok = await refreshing;
-    if (ok) return apiRequest<T>(path, opts, true);
+    const result = await renewOnce();
+    if (result === 'renewed') return apiRequest<T>(path, opts, true);
+    if (result === 'unreachable') throw new ApiError('Cannot reach SaarthiMitra server. Check your internet connection.', 0, 'NETWORK', undefined, true);
     await tokenStore.clear();
     onSessionExpired?.();
     throw new ApiError('Your session has expired. Please log in again.', 401, 'SESSION_EXPIRED');

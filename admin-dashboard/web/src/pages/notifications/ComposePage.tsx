@@ -94,8 +94,8 @@ export default function ComposePage() {
     try {
       const r = await send.run();
       setConfirming(false);
-      toast.success(r.delivery === 'awaiting_provider' ? 'Notification saved to outbox' : 'Notification queued',
-        `${fmtNumber(r.recipientCount)} recipients${r.delivery === 'awaiting_provider' ? ' · awaiting a delivery provider' : ''}`);
+      toast.success(r.delivery === 'in_app' ? 'Notification added to the apps' : 'Notification queued',
+        `${fmtNumber(r.recipientCount)} recipients${r.delivery === 'in_app' ? ' · in their in-app lists (no push notification)' : ''}`);
       navigate(`/notifications/history/${r.id}`);
     } catch { /* shown in dialog */ }
   };
@@ -112,8 +112,8 @@ export default function ComposePage() {
         <div className="mb-6 flex gap-3 rounded-xl bg-sky-50 p-4 text-sm text-sky-900 ring-1 ring-sky-200" role="note">
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
           <p><span className="font-semibold">No push or SMS provider is connected.</span>{' '}
-            Notifications are recorded in an outbox with every recipient marked <em>Awaiting provider</em>. Nobody receives them until a
-            provider is connected and the customer and mechanic apps can receive messages.</p>
+            Notifications are added to each recipient's in-app notification list, which they see when they open the app.
+            Their phones do not show a push notification until a provider is connected.</p>
         </div>
       )}
 
@@ -249,7 +249,7 @@ export default function ComposePage() {
         <div className="space-y-3 text-sm text-slate-600">
           <p><span className="font-medium text-slate-900">“{title.trim()}”</span> to <span className="font-medium text-slate-900">{preview.data?.label}</span>.</p>
           {kind === 'emergency' && <p className="rounded-lg bg-red-50 p-3 text-red-800 ring-1 ring-red-200">Emergency announcements are logged separately in the audit trail. Check that the information is accurate and confirmed.</p>}
-          {!providerOn && <p>This will be saved to the outbox only. Delivery starts once a provider is connected.</p>}
+          {!providerOn && <p>This will appear in the recipients' in-app lists. No push notification is sent until a provider is connected.</p>}
           {send.error && <p className="text-red-600" role="alert">{send.error}</p>}
         </div>
       </Modal>

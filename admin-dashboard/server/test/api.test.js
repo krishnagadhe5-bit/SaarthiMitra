@@ -75,7 +75,7 @@ test('state-changing requests without the admin header are blocked (CSRF)', asyn
   assert.equal(r.status, 403);
 });
 
-test('wrong password is rejected generically, then the account locks', async () => {
+test('wrong password is rejected generically, then this network is paused for that email', async () => {
   const email = 'finance.manager@saarthimitra.demo';
   const unknown = await call('POST', '/auth/login', { body: { email: 'nobody@saarthimitra.demo', password: 'x' } });
   const wrong = await call('POST', '/auth/login', { body: { email, password: 'wrong-password-1' } });
@@ -86,8 +86,18 @@ test('wrong password is rejected generically, then the account locks', async () 
   for (let i = 0; i < 4; i++) last = await call('POST', '/auth/login', { body: { email, password: 'wrong-password-1' } });
   assert.equal(last.status, 423);
   const correct = await call('POST', '/auth/login', { body: { email, password: PASSWORD } });
-  assert.equal(correct.status, 423, 'locked even with the right password');
-  await getDb().prepare('UPDATE staff SET locked_until = NULL, failed_attempts = 0 WHERE email = ?').run(email);
+  assert.equal(correct.status, 423, 'paused even with the right password');
+  // An unknown email gets exactly the same answers, so they do not show which emails belong to staff.
+  let fake;
+  for (let i = 0; i < 6; i++) fake = await call('POST', '/auth/login', { body: { email: 'not.staff@saarthimitra.demo', password: 'wrong-password-1' } });
+  assert.deepEqual([fake.status, fake.json.error.message], [last.status, last.json.error.message]);
+  // Someone on another network is not paused, and the staff account itself was never locked.
+  const { clearLoginFailures } = await import('../src/routes/auth.js');
+  const { clearThrottle } = await import('../src/lib/throttle.js');
+  assert.equal((await getDb().prepare('SELECT locked_until FROM staff WHERE email = ?').get(email)).locked_until, null);
+  clearLoginFailures();
+  clearThrottle();
+  assert.equal((await call('POST', '/auth/login', { body: { email, password: PASSWORD } })).status, 200);
 });
 
 test('password reset: generic response, token works once, old sessions end', async () => {

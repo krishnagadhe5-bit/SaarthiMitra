@@ -3,7 +3,7 @@
 // console's session and CSRF handling do not apply here.
 import express, { Router } from 'express';
 import multer from 'multer';
-import { HttpError } from '../../lib/http.js';
+import { HttpError, inputError } from '../../lib/http.js';
 import driverRoutes from './driver.js';
 import mechanicRoutes from './mechanic.js';
 
@@ -35,6 +35,7 @@ router.use((err, req, res, _next) => {
   }
   if (err?.type === 'entity.parse.failed') err = new HttpError(400, 'Malformed request.', 'BAD_JSON');
   if (err?.type === 'entity.too.large') err = new HttpError(413, 'That is too much data to send at once. Use fewer or smaller photos.', 'TOO_LARGE');
+  err = inputError(err, 'INVALID_INPUT') ?? err;
   if (err instanceof HttpError) {
     // Refused uploads are logged: the app only tells the user that a photo "could not be uploaded".
     if (req.is('multipart/form-data')) console.warn(`[upload refused] ${req.method} ${req.originalUrl} -> ${err.status} ${err.code}: ${err.message}`);

@@ -51,7 +51,7 @@ async function approvedMechanic(mobile, fullName, location = { lat: 18.46, lng: 
   const patch = {
     garage: { type: 'own', name: `${fullName} Garage`, address: 'Katraj Bypass, NH-48', city: 'Pune', district: 'Pune', state: 'Maharashtra', pin: '411046', location, photos: [PNG], phone: mobile, staffCount: '2' },
     skills: { selected: ['engine'], experience: {}, vehicleTypes: ['Heavy truck'], tools: '', roadside: true, hasServiceVehicle: false },
-    availability: { days: ['Mon'], from: '08:00', to: '20:00', emergency247: false, serviceAreas: 'Pune, NH-48', maxDistanceKm: 30, available: true },
+    availability: { days: ['Mon'], from: '08:00', to: '20:00', emergency247: true, serviceAreas: 'Pune, NH-48', maxDistanceKm: 30, available: true },
     documents: { idType: 'Aadhaar', idProof: { name: 'aadhaar.png', data: PNG }, certificates: [] },
   };
   assert.equal((await app('PATCH', '/mechanic/me', { token, body: { patch, completedStep: 5 } })).status, 200);
@@ -255,7 +255,9 @@ test('staff announcements: delivered by push, shown in the app, and each recipie
 
   setPushSender(null);
   const off = await call('POST', '/notifications', { cookie: admin, body: { kind: 'general', title: 'Second update', body: 'This one waits for a provider.', audience: { type: 'specific_users', userIds: [withPhone.id] } } });
-  assert.equal(off.json.delivery, 'awaiting_provider');
+  assert.equal(off.json.delivery, 'in_app', 'without push it still goes into the app');
+  assert.equal((await getDb().prepare('SELECT status FROM notification_recipients WHERE notification_id = ?').get(off.json.id)).status, 'sent');
+  assert.equal((await app('GET', '/notifications', { token: withPhone.token })).json.items[0].title, 'Second update');
   assert.equal((await call('GET', '/meta', { cookie: admin })).json.integrations.pushProvider, false);
 });
 

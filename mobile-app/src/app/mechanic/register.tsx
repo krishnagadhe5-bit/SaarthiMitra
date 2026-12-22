@@ -157,7 +157,13 @@ export default function Register() {
 
   const submit = async () => {
     const bad = validateAll(d);
-    if (bad.length) { toast.error(`Step ${bad.join(", ")} still needs attention.`); return go(bad[0]); }
+    if (bad.length) {
+      // Open the first unfinished step with its problems marked, so the mechanic sees exactly what to fix.
+      toast.error(`Step ${bad.join(", ")} still needs attention.`);
+      go(bad[0]);
+      setErrors(validate(bad[0]));
+      return;
+    }
     setBusy(true);
     try {
       // make sure the latest edits are stored before submitting

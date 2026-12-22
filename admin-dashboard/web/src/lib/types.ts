@@ -87,7 +87,7 @@ export interface RequestRow {
   vehicle_type: string | null; vehicle_number: string | null; vehicle_model: string | null; is_demo: number;
   category_id: string; category: string; user_id: number; customer_name: string;
   mechanic_id: number | null; mechanic_name: string | null;
-  /** No mechanic after the alert time (server constant UNASSIGNED_ALERT_HOURS). */
+  /** No mechanic after the alert time (server constant UNASSIGNED_ALERT_MINUTES). */
   waiting_long?: boolean;
 }
 

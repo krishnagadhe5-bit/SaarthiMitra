@@ -4,10 +4,12 @@ import { fileURLToPath } from 'node:url';
 // SQL fragment for "request still in progress" statuses.
 export const ACTIVE_STATUSES = `('pending','accepted','mechanic_assigned','on_the_way','arrived','in_progress')`;
 
-// A request still waiting for a mechanic after this many hours is flagged to staff (requests list, dashboard).
-export const UNASSIGNED_ALERT_HOURS = 2;
+// A request still waiting for a mechanic after this many minutes is flagged to staff (requests list, dashboard).
+// It must be well under OPEN_REQUEST_TTL_MINUTES, or the request is closed before anyone sees the alert.
+export const UNASSIGNED_ALERT_MINUTES = 20;
 
 // An open request nobody accepted within this many minutes is cancelled by the system (see lib/mobile.js expireOpenRequests).
+// Requests staff marked "Accepted / arranging help" are left open: staff are handling them.
 export const OPEN_REQUEST_TTL_MINUTES = 60;
 export const EXPIRED_REASON = 'No mechanic accepted in time';
 

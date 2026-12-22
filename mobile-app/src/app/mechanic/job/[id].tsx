@@ -39,8 +39,9 @@ export default function JobDetail() {
   const loader = useCallback(() => api.getJob(id), [id]);
   const [finish, setFinish] = useState(false);
   const [partsOpen, setPartsOpen] = useState(false);
+  const [releaseOpen, setReleaseOpen] = useState(false);
   // Polling pauses while a form is open, so a refresh never lands in the middle of typing.
-  const { data: job, error, loaded, reload, setData } = useLoad(loader, finish || partsOpen ? undefined : POLL_MS);
+  const { data: job, error, loaded, reload, setData } = useLoad(loader, finish || partsOpen || releaseOpen ? undefined : POLL_MS);
   // Coming back to the app re-reads the job at once (a cancellation may have happened meanwhile).
   useEffect(() => { const s = AppState.addEventListener("change", (a) => { if (a === "active") reload(); }); return () => s.remove(); }, [reload]);
   const [manualBusy, setManualBusy] = useState(false);
@@ -153,6 +154,8 @@ export default function JobDetail() {
               </View>
             ) : null}
             <Button title="Need Spare Parts?" icon="cube-outline" variant="ghost" onPress={() => setPartsOpen(true)} />
+            {/* Until the mechanic is at the breakdown, a job taken by mistake can be given back to the other mechanics. */}
+            {tripStep && <Button title="I can't take this job" icon="close-circle-outline" variant="ghost" onPress={() => setReleaseOpen(true)} />}
           </Stack>
         )}
       </Card>
@@ -187,6 +190,8 @@ export default function JobDetail() {
       <PartsSheet job={job} visible={partsOpen} onClose={() => setPartsOpen(false)} onSaved={reload}
         onFind={(q) => { setPartsOpen(false); router.push({ pathname: "/mechanic/parts", params: { q } } as unknown as Href); }} />
       <ReceiptSheet receipt={receipt} visible={!!receipt} onClose={() => setReceipt(null)} />
+      <ReleaseSheet job={job} visible={releaseOpen} onClose={() => setReleaseOpen(false)}
+        onDone={() => { setReleaseOpen(false); toast.ok("The job was given back. Other mechanics nearby can take it."); router.replace("/mechanic/requests" as Href); }} />
     </Screen>
   );
 }
@@ -258,6 +263,31 @@ function PartsSheet({ job, visible, onClose, onSaved, onFind }: { job: RequestVi
           <Button title="Save note" variant="ghost" loading={busy} onPress={async () => { if (await save()) { toast.ok("Parts note saved"); onClose(); } }} />
           {LOCAL_MODE && <Button title="Find shops" icon="search" disabled={busy} onPress={async () => { if (parts.trim() !== (job.neededParts ?? "") && !(await save())) return; onFind(parts.split(/[,\n]/)[0]?.trim() ?? ""); }} />}
         </Row>
+      </Stack>
+    </Sheet>
+  );
+}
+
+const RELEASE_REASONS = ["Accepted by mistake", "Vehicle problem on my side", "Too far to reach in time", "I do not have the parts or tools"];
+
+/** "I can't take this job": the driver is told, and the job goes back to the other mechanics nearby. */
+function ReleaseSheet({ job, visible, onClose, onDone }: { job: RequestView; visible: boolean; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (reason.trim().length < 3) { toast.error("Choose or write the reason first."); return; }
+    setBusy(true);
+    try { await api.releaseJob(job.id, reason.trim()); onDone(); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <Sheet visible={visible} title="Can't take this job?" onClose={onClose}>
+      <Stack gap={space.md}>
+        <Body small muted>The driver is told at once and the request goes back to the other mechanics near them. Use this only before you reach the driver.</Body>
+        <Row>{RELEASE_REASONS.map((r) => <Button key={r} small title={r} variant={reason === r ? "primary" : "ghost"} onPress={() => setReason(r)} />)}</Row>
+        <TextField label="Reason" value={reason} onChange={setReason} maxLength={300} placeholder="Why you cannot come" />
+        <Button title="Give the job back" icon="close-circle-outline" variant="danger" loading={busy} onPress={send} />
       </Stack>
     </Sheet>
   );

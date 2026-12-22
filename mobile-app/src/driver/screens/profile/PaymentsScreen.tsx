@@ -29,7 +29,11 @@ export function PaymentsScreen({ navigation }: MainScreen<'Payments'>) {
   if (!items) return <Loader />;
   return (
     <Screen edges={['left', 'right', 'bottom']} onRefresh={load}>
-      <Notice tone="warning" title="Demo payments only" text="UPI payment is not connected yet. Records marked DEMO are test entries – no money was moved." />
+      {/* The demo warning only when demo records are listed; real payments are recorded by SaarthiMitra staff. */}
+      {items.some((p) => p.isDemo)
+        ? <Notice tone="warning" title="Some records are demo entries" text="Records marked DEMO are test entries – no money was moved." />
+        : null}
+      <Notice tone="info" text="Paying in the app (UPI) is not connected yet. Payments you make to the mechanic are recorded here by SaarthiMitra." />
       {items.length === 0 ? <EmptyState icon="cash-multiple" title="No payments yet" /> : items.map((p) => (
         <Card key={p.id} onPress={() => navigation.navigate('RequestDetail', { id: p.requestId })} tone={p.status === 'SUCCESS' ? 'success' : 'danger'}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>

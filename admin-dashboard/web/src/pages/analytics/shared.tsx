@@ -32,7 +32,7 @@ export function DemoNote({ count, total }: { count: number; total: number }) {
     <div className="mb-6 flex gap-3 rounded-xl bg-amber-50 p-3.5 text-sm text-amber-900 ring-1 ring-amber-200" role="note">
       <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden />
       <p><span className="font-semibold">{count === total ? 'All' : `${count} of ${total}`} requests in this report are demo data.</span> Figures describe sample activity, not real operations.
-        They will switch to real data automatically once the customer app syncs requests to the admin API.</p>
+        Real requests from the driver app are counted here as they come in.</p>
     </div>
   );
 }

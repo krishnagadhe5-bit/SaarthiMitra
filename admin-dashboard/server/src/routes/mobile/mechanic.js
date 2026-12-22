@@ -14,12 +14,14 @@ import { linkValid } from '../../lib/signedLinks.js';
 import { throttle, otpSendCap } from '../../lib/throttle.js';
 import { track } from '../../lib/analytics.js';
 import { normalizeEmail } from '../../lib/emailCodes.js';
+import { problemsOf, skillFits, skillsOf } from '../../lib/matching.js';
+import { deleteMechanicAccount } from '../../lib/mechanicDeletion.js';
 import { startSupabaseEmail, confirmedEmailOf, finishSupabaseEmail } from '../../lib/supabaseEmail.js';
 import { distanceKm, livePosition, mechanicOrigin } from '../../lib/location.js';
 import {
   AppError, invalid, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, consumeVerifiedOtp, issueSession, endSession,
   appAuth, notifyApp, contactOpen, decodeDataUrl, addRequestMedia, mediaPath, addRequestEvent, addRequestEventOnce, BREAKDOWN_CATEGORIES, CANCEL_LOCK_KM,
-  registerDevice, unregisterDevice, openCutoff,
+  registerDevice, unregisterDevice, openCutoff, pushNewRequestToMechanics,
 } from '../../lib/mobile.js';
 
 const router = Router();
@@ -109,7 +111,7 @@ function failingSteps(d) {
   if (!garageOk) failing.push(2);
   if (!d.skills.selected.length || !d.skills.vehicleTypes.length) failing.push(3);
   const a = d.availability;
-  if ((!a.emergency247 && (!a.days.length || !a.from || !a.to || a.from >= a.to)) || a.serviceAreas.length < 2 || !(a.maxDistanceKm >= 1 && a.maxDistanceKm <= 200)) failing.push(4);
+  if ((!a.emergency247 && (!a.days.length || !a.from || !a.to || a.from === a.to)) || a.serviceAreas.length < 2 || !(a.maxDistanceKm >= 1 && a.maxDistanceKm <= 200)) failing.push(4);
   if (!d.documents.idType || !d.documents.idProof) failing.push(5);
   return failing;
 }
@@ -458,13 +460,17 @@ async function requestView(db, req, r, m) {
     completion.photos = (await db.prepare("SELECT id FROM request_media WHERE request_id = ? AND kind = 'completion' ORDER BY created_at").all(r.id)).map((x) => base + mediaPath(x.id));
   }
   const category = await db.prepare('SELECT name FROM service_categories WHERE id = ?').get(r.category_id);
+  // Until a mechanic takes the job they see the problem, its photos and roughly where it is (within about 1 km), but not
+  // who the driver is, the truck's number or the exact place. The driver app's Settings and privacy policy say the same.
+  const place = mine || r.lat == null ? { lat: r.lat, lng: r.lng } : { lat: Math.round(r.lat * 100) / 100, lng: Math.round(r.lng * 100) / 100 };
+  const away = origin && r.lat != null ? distanceKm(origin.lat, origin.lng, place.lat, place.lng) : null;
   return {
     id: r.id, isDemo: false,
     // Contact details are shared only with the mechanic who took the job, and only while it is active or for a day after it ends.
-    driver: { name: u.name, phone: mine && contactOpen(r) ? phoneDigits(u.phone) : '' },
-    truck: { registration: r.vehicle_number ?? truck?.registrationNumber ?? '', model: r.vehicle_model ?? '' },
+    driver: { name: mine ? u.name : 'Truck driver', phone: mine && contactOpen(r) ? phoneDigits(u.phone) : '' },
+    truck: { registration: mine ? r.vehicle_number ?? truck?.registrationNumber ?? '' : '', model: r.vehicle_model ?? '' },
     breakdownType: app?.type === 'TYRE' ? 'Tyre burst / replacement' : BREAKDOWN_CATEGORIES[app?.category]?.label ?? category?.name ?? 'Breakdown',
-    location: { lat: r.lat, lng: r.lng, address: r.address ?? [r.city].filter(Boolean).join(', ') },
+    location: { ...place, address: mine ? r.address ?? r.city ?? '' : `${r.city ? `Near ${r.city}. ` : ''}The exact place is shown after you accept.` },
     description: r.description ?? '',
     photos: (await db.prepare("SELECT id FROM request_media WHERE request_id = ? AND kind = 'request' ORDER BY created_at").all(r.id)).map((x) => base + mediaPath(x.id)),
     createdAt: r.created_at,
@@ -477,14 +483,16 @@ async function requestView(db, req, r, m) {
     payment: r.status !== 'completed' ? { status: 'not_due' }
       : paid ? { status: 'paid', amount: paid.amount_paise / 100, paidAt: paid.received_at, rating: review?.rating, feedback: review?.comment ?? undefined }
         : { status: 'awaiting_driver', rating: review?.rating, feedback: review?.comment ?? undefined },
-    distanceKm: origin && r.lat != null ? distanceKm(origin.lat, origin.lng, r.lat, r.lng) : null,
+    distanceKm: away == null || mine ? away : Math.max(Math.round(away), 1),
     distanceFrom: origin ? (origin.basis === 'live' ? 'location' : 'garage') : undefined,
   };
 }
 
 // Open to any approved mechanic within range: breakdown SOS and tyre requests alike. A request nobody
 // accepted within OPEN_REQUEST_TTL_MINUTES is no longer open (lib/mobile.js expireOpenRequests closes it).
-const OPEN_SQL = `is_demo = 0 AND mechanic_id IS NULL AND status IN ('pending','accepted') AND lat IS NOT NULL AND created_at > ?`;
+const OPEN_SQL = `is_demo = 0 AND mechanic_id IS NULL AND status IN ('pending','accepted') AND lat IS NOT NULL AND COALESCE(open_since, created_at) > ?`;
+/** True when this request is the kind of work the mechanic said they do (lib/matching.js). */
+const suits = async (db, acc, r) => skillFits(skillsOf(acc.data), (await problemsOf(db, [r])).get(r.id));
 
 const noLocation = () => fail(409, 'We cannot tell where you are. Turn on location or add your garage location to see and accept requests.', 'NO_LOCATION');
 
@@ -516,7 +524,9 @@ router.get('/mechanic/requests', auth, async (req, res) => {
   const [latMin, latMax, lngMin, lngMax] = boundingBox(origin, me.service_radius_km);
   const rows = await db.prepare(`SELECT * FROM requests WHERE ${OPEN_SQL} AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ? ORDER BY created_at DESC LIMIT 1000`)
     .all(openCutoff(), latMin, latMax, lngMin, lngMax);
-  const near = rows.filter((r) => inRange(me, origin, r))
+  const skills = skillsOf(req.acc.data);
+  const problems = await problemsOf(db, rows);
+  const near = rows.filter((r) => inRange(me, origin, r) && skillFits(skills, problems.get(r.id)))
     .map((r) => ({ r, km: distanceKm(origin.lat, origin.lng, r.lat, r.lng) }))
     .sort((a, b) => a.km - b.km).slice(0, 100);
   const requests = await Promise.all(near.map(async ({ r }) => await requestView(db, req, r, me)));
@@ -535,13 +545,15 @@ router.get('/mechanic/requests/:id', auth, async (req, res) => {
     if (m.availability !== 'online') throw fail(409, 'Switch to Available to see requests.', 'UNAVAILABLE');
     const origin = originOf(m);
     if (!origin) throw noLocation();
-    if (!inRange(m, origin, r) || r.created_at <= openCutoff()) throw fail(404, 'This request is not available to you.', 'NOT_FOUND');
+    if (!inRange(m, origin, r) || (r.open_since ?? r.created_at) <= openCutoff() || !(await suits(db, req.acc, r))) throw fail(404, 'This request is not available to you.', 'NOT_FOUND');
   }
   res.json(await requestView(db, req, r, m));
 });
 
 router.post('/mechanic/requests/:id/accept', auth, async (req, res) => {
   const out = await tx(async (db) => {
+    // Locked first, so two accepts at once (or an assignment by staff) cannot both find the mechanic free.
+    await db.prepare('SELECT id FROM mechanics WHERE id = ? FOR UPDATE').get(req.acc.mechanic_id);
     const m = await approved(db, req.acc);
     if (m.availability !== 'online') throw fail(409, 'Switch to Available before accepting requests.', 'UNAVAILABLE');
     const busy = await db.prepare(`SELECT id FROM requests WHERE mechanic_id = ? AND status IN ${ACTIVE_STATUSES}`).get(m.id);
@@ -556,7 +568,7 @@ router.post('/mechanic/requests/:id/accept', auth, async (req, res) => {
       if (!any.mechanic_id && ['pending', 'accepted'].includes(any.status)) throw fail(409, 'This request has expired.', 'REQUEST_EXPIRED');
       throw fail(409, 'Sorry, another mechanic already accepted this request.', 'REQUEST_TAKEN');
     }
-    if (!inRange(m, origin, open)) throw fail(404, 'This request is not available to you.', 'NOT_FOUND');
+    if (!inRange(m, origin, open) || !(await suits(db, req.acc, open))) throw fail(404, 'This request is not available to you.', 'NOT_FOUND');
     const now = nowIso();
     const done = await db.prepare(`UPDATE requests SET mechanic_id = ?, status = 'mechanic_assigned', updated_at = ? WHERE id = ? AND ${OPEN_SQL}`).run(m.id, now, req.params.id, cutoff);
     if (!done.changes) throw fail(409, 'Sorry, another mechanic already accepted this request.', 'REQUEST_TAKEN');
@@ -614,6 +626,17 @@ async function moveJob(db, m, r, app, steps, by, verified = false) {
   if (last === 'arrived') await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Mechanic arrived', `${m.name} has arrived for request ${r.id}.`, r.id);
 }
 
+// How close the phone must be to the breakdown to record "arrived": generous for the mechanic's own tap, tighter for the automatic one.
+const ARRIVAL_KM = { manual: 2, gps: 1 };
+
+/** Every way to record "arrived" goes through here: it needs a position from the last 15 minutes near the breakdown. */
+function mustBeNear(m, r, by) {
+  if (r.lat == null) return;
+  const live = livePosition(m);
+  const km = live?.fresh ? distanceKm(live.lat, live.lng, r.lat, r.lng) : null;
+  if (km == null || km > ARRIVAL_KM[by]) throw fail(409, 'You are not near the breakdown location yet', 'TOO_FAR');
+}
+
 router.post('/mechanic/jobs/:id/status', auth, async (req, res) => {
   const next = req.body?.next;
   if (!ORDER.includes(next)) throw invalid('Unknown job step.');
@@ -626,10 +649,43 @@ router.post('/mechanic/jobs/:id/status', auth, async (req, res) => {
     const allowed = (ORDER.indexOf(next) === ORDER.indexOf(cur) + 1 && next !== 'waiting_parts')
       || (cur === 'repairing' && next === 'waiting_parts') || (cur === 'waiting_parts' && next === 'repairing') || (cur === 'inspecting' && next === 'waiting_parts');
     if (!allowed) throw fail(409, 'That step is not available yet.', 'STEP_NOT_AVAILABLE');
-    await moveJob(db, m, r, app, [next]);
+    if (next === 'arrived') mustBeNear(m, r, 'manual');
+    await moveJob(db, m, r, app, [next], undefined, next === 'arrived');
     return requestView(db, req, await db.prepare('SELECT * FROM requests WHERE id = ?').get(r.id), m);
   });
   res.json(out);
+});
+
+// "I can't take this job": until the mechanic is near the driver they may give an accepted job back. It goes back to
+// the other mechanics nearby, with a fresh hour before it closes, and the driver is told.
+router.post('/mechanic/jobs/:id/release', auth, async (req, res) => {
+  const reason = str(req.body?.reason, 300);
+  if (reason.length < 3) throw invalid('Tell the driver and SaarthiMitra briefly why you cannot take this job.');
+  await tx(async (db) => {
+    const m = await approved(db, req.acc);
+    const r = await myOpenJob(db, m, req.params.id);
+    const app = await appRow(db, r.id);
+    if (!['accepted', 'travelling'].includes(stepOf(r, app)) || app?.cancel_locked_at) {
+      throw fail(409, 'You are already at the breakdown, so this job cannot be given back. Contact SaarthiMitra support if you cannot finish it.', 'TOO_LATE');
+    }
+    const now = nowIso();
+    await db.prepare("UPDATE requests SET mechanic_id = NULL, status = 'pending', open_since = ?, updated_at = ? WHERE id = ?").run(now, now, r.id);
+    await db.prepare("UPDATE request_app SET job_status = NULL, timeline = '[]', cancel_locked_at = NULL WHERE request_id = ?").run(r.id);
+    await addRequestEvent(db, r.id, 'pending', `${m.name} could not take this job: ${reason}. It was offered to other mechanics again.`, 'mechanic', m.id);
+    await notifyApp(db, 'driver', r.user_id, 'REQUEST', 'Finding another mechanic',
+      `${m.name} cannot come for request ${r.id}. We are offering it to other mechanics near you.`, r.id);
+    const notified = await pushNewRequestToMechanics(db, { id: r.id, lat: r.lat, lng: r.lng, city: r.city, problem: (await problemsOf(db, [r])).get(r.id), except: m.id }, 'Breakdown help needed again');
+    await db.prepare('UPDATE request_app SET mechanics_notified = ? WHERE request_id = ?').run(notified, r.id);
+  });
+  res.json({ ok: true });
+});
+
+// Delete my account: the mechanic proves it is them with a fresh email code (Supabase), as when signing in.
+router.post('/mechanic/me/delete', auth, async (req, res) => {
+  throttle(req, 10);
+  const email = await confirmedEmailOf(req.body?.accessToken);
+  await deleteMechanicAccount(req.acc.id, email);
+  res.json({ ok: true });
 });
 
 // The phone's position while the mechanic is on the way to a job. Body: { lat, lng }.
@@ -641,9 +697,6 @@ router.post('/mechanic/jobs/:id/position', auth, async (req, res) => {
   await sharePosition(m.id, pos);
   res.json({ ok: true });
 });
-
-// How close the phone must be to the breakdown to record "arrived": generous for the mechanic's own tap, tighter for the automatic one.
-const ARRIVAL_KM = { manual: 2, gps: 1 };
 
 // Travelling / arrived, from the phone's location ("gps") or the mechanic's own tap ("manual"). Only moves forward.
 // "Arrived" needs a position from the last 15 minutes that is near the breakdown, so it cannot be tapped from home
@@ -660,11 +713,7 @@ router.post('/mechanic/jobs/:id/trip', auth, async (req, res) => {
     const app = await appRow(db, r.id);
     const cur = stepOf(r, app);
     if (ORDER.indexOf(cur) < ORDER.indexOf(to)) {
-      if (to === 'arrived' && r.lat != null) {
-        const live = livePosition(m);
-        const km = live?.fresh ? distanceKm(live.lat, live.lng, r.lat, r.lng) : null;
-        if (km == null || km > ARRIVAL_KM[by]) throw fail(409, 'You are not near the breakdown location yet', 'TOO_FAR');
-      }
+      if (to === 'arrived') mustBeNear(m, r, by);
       await moveJob(db, m, r, app, to === 'arrived' && cur === 'accepted' ? ['travelling', 'arrived'] : [to], by, to === 'arrived');
     }
     return requestView(db, req, await db.prepare('SELECT * FROM requests WHERE id = ?').get(r.id), m);

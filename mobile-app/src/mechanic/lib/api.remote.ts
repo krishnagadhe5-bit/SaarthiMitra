@@ -216,6 +216,19 @@ export async function setNeededParts(id: string, text: string): Promise<void> {
   await call("PUT", `/jobs/${encodeURIComponent(id)}/parts`, { text });
 }
 
+/** "I can't take this job": gives an accepted job back before reaching the driver. It is offered to other mechanics. */
+export async function releaseJob(id: string, reason: string): Promise<void> {
+  await call("POST", `/jobs/${encodeURIComponent(id)}/release`, { reason });
+}
+
+/** Deletes this account for good. The sign-in email must have just been verified with a code. */
+export async function deleteAccount(email: string): Promise<void> {
+  if (!confirmed || confirmed.email !== norm(email)) throw notVerified();
+  await call("POST", "/me/delete", { accessToken: confirmed.token });
+  confirmed = null;
+  await tokens.clear();
+}
+
 export async function completeJob(id: string, input: CompletionInput): Promise<RequestView> {
   return call("POST", `/jobs/${encodeURIComponent(id)}/complete`, input, { timeoutMs: UPLOAD_TIMEOUT_MS });
 }

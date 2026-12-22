@@ -9,7 +9,7 @@ import { Alert } from '../components/T';
 import { api, type BreakdownInput, type TyreInput } from '../api/endpoints';
 import { ApiError } from '../api/client';
 import { SOS_SMS_NUMBER, EMERGENCY_HELPLINE } from '../config/env';
-import { isPendingTooOld, smsRecipient } from './emergencyRules';
+import { isPendingTooOld, notDelivered, smsRecipient } from './emergencyRules';
 import { getJson, setJson, KEYS } from './storage';
 import { appendImage, type PickedImage } from './upload';
 import { getCurrentLocation, mapsLink } from './location';
@@ -29,6 +29,8 @@ export interface PendingEmergency {
   smsAt?: string;
   attempts: number;
   lastError?: string;
+  /** The server refused it, so it is no longer retried by itself; `lastError` says why. */
+  refused?: boolean;
   truckLabel?: string | null;
 }
 
@@ -87,24 +89,25 @@ export interface SubmitOutcome {
   error?: ApiError;
 }
 
-/** Submit an emergency. On network failure it is saved locally as NOT SENT – never discarded. */
-export async function submitEmergency(kind: 'BREAKDOWN' | 'TYRE', input: BreakdownInput | TyreInput, images: PickedImage[], truckLabel?: string | null): Promise<SubmitOutcome> {
+/** Submit an emergency. Whenever it did not get through it is saved locally as NOT SENT – never discarded. */
+export async function submitEmergency(kind: 'BREAKDOWN' | 'TYRE', input: BreakdownInput | TyreInput, images: PickedImage[], truckLabel?: string | null, isRetry = false): Promise<SubmitOutcome> {
   try {
     const request = kind === 'BREAKDOWN' ? await api.createBreakdown(input as BreakdownInput) : await api.createTyre(input as TyreInput);
     await removePending(input.clientRequestId);
     const up = await uploadImages(request.id, images);
     return { request: up.request || request, photoUploadFailed: up.failed };
   } catch (e) {
-    if (e instanceof ApiError && e.isNetworkError) {
+    const error = e instanceof ApiError ? e : new ApiError('Something went wrong', 0, 'UNKNOWN');
+    if (notDelivered(error)) {
       const existing = (await listPending()).find((x) => x.localId === input.clientRequestId);
+      if (isRetry && !existing) return { error }; // the driver discarded it while it was being retried
       const pending: PendingEmergency = existing
-        ? { ...existing, attempts: existing.attempts + 1, lastError: e.message }
-        : { localId: input.clientRequestId, kind, input, images, createdAt: new Date().toISOString(), state: 'NOT_SENT', attempts: 1, lastError: e.message, truckLabel };
+        ? { ...existing, attempts: existing.attempts + 1, lastError: error.message, refused: false }
+        : { localId: input.clientRequestId, kind, input, images, createdAt: new Date().toISOString(), state: 'NOT_SENT', attempts: 1, lastError: error.message, truckLabel };
       await savePending(pending);
-      return { pending, error: e };
+      return { pending, error };
     }
-    if (e instanceof ApiError) return { error: e };
-    return { error: new ApiError('Something went wrong', 0, 'UNKNOWN') };
+    return { error };
   }
 }
 
@@ -115,18 +118,26 @@ export const isTooOld = (p: PendingEmergency) => isPendingTooOld(p.createdAt);
  * Retry locally saved emergencies (idempotent on the server). A request older than 30 minutes is NOT re-sent
  * automatically: the driver may have moved, so it waits for "Send again with my current location".
  */
-export async function retryPending(): Promise<ServiceRequest[]> {
+export function retryPending(): Promise<ServiceRequest[]> {
+  retrying ??= sendPending().finally(() => { retrying = null; });
+  return retrying;
+}
+let retrying: Promise<ServiceRequest[]> | null = null;
+
+/** True when there is a saved request the app should keep trying to send by itself. */
+export const hasRetryable = (items: PendingEmergency[]) => items.some((p) => !p.refused && !isTooOld(p));
+
+async function sendPending(): Promise<ServiceRequest[]> {
   const items = await listPending();
   const done: ServiceRequest[] = [];
   for (const p of items) {
     if (isTooOld(p)) continue;
-    const r = await submitEmergency(p.kind, p.input, p.images, p.truckLabel);
+    const r = await submitEmergency(p.kind, p.input, p.images, p.truckLabel, true);
     if (r.request) done.push(r.request);
-    else if (r.error && !r.error.isNetworkError) {
+    else if (r.error && !notDelivered(r.error)) {
       // e.g. an active request already exists – keep it visible with the reason.
-      await updatePending(p.localId, { lastError: r.error.message });
-    }
-    if (r.error?.isNetworkError) break;
+      await updatePending(p.localId, { lastError: r.error.message, refused: true });
+    } else break; // the server cannot be reached now, so the others would fail too
   }
   return done;
 }
@@ -141,7 +152,7 @@ export async function resendWithCurrentLocation(localId: string): Promise<Submit
   const fix = await getCurrentLocation(true, { maxAgeMs: 2 * 60 * 1000, timeoutMs: 15000 });
   if (!fix.payload) return { locationError: fix.error || 'Could not get your current location. Turn on GPS and try again.' };
   const input = { ...p.input, location: fix.payload } as BreakdownInput | TyreInput;
-  await updatePending(localId, { input, createdAt: new Date().toISOString(), state: 'NOT_SENT' });
+  await updatePending(localId, { input, createdAt: new Date().toISOString(), state: 'NOT_SENT', refused: false });
   return submitEmergency(p.kind, input, p.images, p.truckLabel);
 }
 

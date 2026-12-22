@@ -28,12 +28,13 @@ export function isUniqueViolation(err, name) {
 
 /**
  * Runs `fn` (normally a whole transaction) again when it fails because two requests picked the same
- * generated id (the primary key rejected the second one). The id is simply generated again.
+ * generated id (the primary key rejected the second one). The id is simply generated again. The same SOS sent twice at
+ * once also lands here: the second run finds the first one's request and returns it.
  */
 export async function retryOnIdClash(fn, attempts = 5) {
   for (let i = 1; ; i++) {
     try { return await fn(); } catch (err) {
-      if (i >= attempts || !isUniqueViolation(err) || !/_pkey|invoice_number/.test(String(err.constraint ?? err.message ?? ''))) throw err;
+      if (i >= attempts || !isUniqueViolation(err) || !/_pkey|invoice_number|client_request_id/.test(String(err.constraint ?? err.message ?? ''))) throw err;
     }
   }
 }

@@ -27,6 +27,28 @@ async function logLogin(req, staffId, email, success, reason) {
 
 const INVALID = 'Incorrect email or password.';
 
+// Wrong passwords are counted per email AND network address, for real and unknown emails alike. So the answer never
+// shows whether an email belongs to staff, and nobody can lock a staff member out from another network. (Each network
+// is also limited by throttle(). In memory: a restart forgets the counts.)
+const failures = new Map(); // `${email}|${ip}` -> { count, until }
+const lockedMinutes = (key) => {
+  const f = failures.get(key);
+  if (!f?.until) return 0;
+  if (f.until <= Date.now()) { failures.delete(key); return 0; }
+  return Math.ceil((f.until - Date.now()) / 60000);
+};
+function countFailure(key) {
+  if (failures.size > 50_000) for (const [k, f] of failures) if (!f.until || f.until <= Date.now()) failures.delete(k);
+  const f = failures.get(key) ?? { count: 0, until: 0 };
+  f.count += 1;
+  if (f.count >= MAX_FAILED) { f.count = 0; f.until = Date.now() + LOCK_MINUTES * 60000; }
+  failures.set(key, f);
+  return lockedMinutes(key);
+}
+const tooMany = (mins) => new HttpError(423, `Too many failed attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`, 'locked');
+/** Tests only. */
+export const clearLoginFailures = () => failures.clear();
+
 router.post('/login', async (req, res) => {
   throttle(req);
   const email = str(req.body?.email, 'Email', { required: true, max: 200 }).toLowerCase();
@@ -37,26 +59,21 @@ router.post('/login', async (req, res) => {
 
   const db = getDb();
   const staff = await db.prepare('SELECT * FROM staff WHERE email = ?').get(email);
-  if (!staff) {
-    await burnPasswordCheck(password);
-    await logLogin(req, null, email, false, 'unknown_email');
-    throw new HttpError(401, INVALID, 'invalid_credentials');
+  const key = `${email}|${req.ip ?? ''}`;
+  const waiting = lockedMinutes(key);
+  if (waiting) {
+    await burnPasswordCheck(password); // the same time as a real check
+    await logLogin(req, staff?.id ?? null, email, false, 'locked');
+    throw tooMany(waiting);
   }
-  if (staff.locked_until && Date.parse(staff.locked_until) > Date.now()) {
-    await logLogin(req, staff.id, email, false, 'locked');
-    const mins = Math.ceil((Date.parse(staff.locked_until) - Date.now()) / 60000);
-    throw new HttpError(423, `Too many failed attempts. This account is locked for ${mins} more minute${mins === 1 ? '' : 's'}.`, 'locked');
-  }
-  const ok = await verifyPassword(password, staff.password_hash);
+  const ok = staff ? await verifyPassword(password, staff.password_hash) : (await burnPasswordCheck(password), false);
   if (!ok) {
-    const attempts = staff.failed_attempts + 1;
-    const lock = attempts >= MAX_FAILED ? new Date(Date.now() + LOCK_MINUTES * 60000).toISOString() : null;
-    await db.prepare('UPDATE staff SET failed_attempts = ?, locked_until = ? WHERE id = ?')
-      .run(lock ? 0 : attempts, lock, staff.id);
-    await logLogin(req, staff.id, email, false, lock ? 'bad_password_locked' : 'bad_password');
-    if (lock) throw new HttpError(423, `Too many failed attempts. This account is locked for ${LOCK_MINUTES} minutes.`, 'locked');
+    const locked = countFailure(key);
+    await logLogin(req, staff?.id ?? null, email, false, !staff ? 'unknown_email' : locked ? 'bad_password_locked' : 'bad_password');
+    if (locked) throw tooMany(locked);
     throw new HttpError(401, INVALID, 'invalid_credentials');
   }
+  failures.delete(key);
   if (staff.status !== 'active') {
     await logLogin(req, staff.id, email, false, 'disabled');
     throw new HttpError(403, 'This staff account is disabled. Contact a Super Admin.', 'disabled');

@@ -174,7 +174,10 @@ export function FinishSheet({ job, visible, onClose, onDone }: { job: RequestVie
   const [issues, setIssues] = useState<string[]>([]);
   const [other, setOther] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
-  const [partsUsed, setPartsUsed] = useState(job.neededParts ?? "");
+  // Until the mechanic types here, the field shows the latest "part needed" note: the sheet stays mounted with the
+  // job screen, so a note saved after the screen opened still reaches the form.
+  const [typedParts, setPartsUsed] = useState<string | null>(null);
+  const partsUsed = typedParts ?? job.neededParts ?? "";
   const [lines, setLines] = useState<LineDraft[]>([emptyLine()]);
   const [labour, setLabour] = useState("");
   const [when, setWhen] = useState(WHEN[0]);

@@ -1,6 +1,7 @@
 // Shared pieces of the mobile app API (/api/v1): phone numbers, one-time passwords,
 // app sessions, in-app notifications, stored photos and request numbering.
 import { randomInt, timingSafeEqual } from 'node:crypto';
+import { inWorkingHours, skillFits, skillsOf } from './matching.js';
 import { getDb, tx, nowIso, afterCommit } from '../db/index.js';
 import { HttpError } from './http.js';
 import { distanceKm, mechanicOrigin } from './location.js';
@@ -201,10 +202,13 @@ const NEW_REQUEST_FANOUT = 50; // most mechanics told about one new request (the
  */
 export async function pushNewRequestToMechanics(db, request, label) {
   if (request.lat == null) return 0;
-  const rows = await db.prepare(`SELECT m.*, a.id AS account_id FROM mechanics m JOIN mechanic_accounts a ON a.mechanic_id = m.id
+  const rows = await db.prepare(`SELECT m.*, a.id AS account_id, a.data AS account_data FROM mechanics m JOIN mechanic_accounts a ON a.mechanic_id = m.id
     WHERE m.is_demo = 0 AND m.verification_status = 'verified' AND m.availability = 'online'
       AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.mechanic_id = m.id AND r.status IN ('mechanic_assigned','on_the_way','arrived','in_progress'))`).all();
-  const near = rows.map((m) => {
+  // Only mechanics who do this kind of work, are in their working hours, and are not the one who just gave it back.
+  const suitable = rows.filter((m) => m.id !== request.except && skillFits(skillsOf(m.account_data), request.problem)
+    && inWorkingHours(JSON.parse(m.account_data || '{}').availability));
+  const near = suitable.map((m) => {
     const from = mechanicOrigin(m);
     return { id: m.account_id, km: from ? distanceKm(from.lat, from.lng, request.lat, request.lng) : null, radius: m.service_radius_km };
   }).filter((m) => m.km != null && m.km <= m.radius)
@@ -230,13 +234,13 @@ export const openCutoff = () => new Date(Date.now() - OPEN_REQUEST_TTL_MINUTES *
  */
 export async function expireOpenRequests() {
   const db = getDb();
-  const stale = await db.prepare(`SELECT id FROM requests WHERE is_demo = 0 AND mechanic_id IS NULL AND status IN ('pending','accepted') AND created_at <= ? LIMIT 200`).all(openCutoff());
+  const stale = await db.prepare(`SELECT id FROM requests WHERE is_demo = 0 AND mechanic_id IS NULL AND status = 'pending' AND COALESCE(open_since, created_at) <= ? LIMIT 200`).all(openCutoff());
   let n = 0;
   for (const { id } of stale) {
     await tx(async (t) => {
       const now = nowIso();
       const done = await t.prepare(`UPDATE requests SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, cancelled_by = 'system', updated_at = ?
-        WHERE id = ? AND mechanic_id IS NULL AND status IN ('pending','accepted')`).run(now, EXPIRED_REASON, now, id);
+        WHERE id = ? AND mechanic_id IS NULL AND status = 'pending'`).run(now, EXPIRED_REASON, now, id);
       if (!done.changes) return;
       const r = await t.prepare('SELECT user_id FROM requests WHERE id = ?').get(id);
       await addRequestEvent(t, id, 'cancelled', `${EXPIRED_REASON}. The request was closed automatically after ${OPEN_REQUEST_TTL_MINUTES} minutes.`, 'system', null);
@@ -330,11 +334,6 @@ export const mediaPath = (id) => `/api/v1/media/${id}?${linkQuery(MEDIA_SCOPE, i
 export const CANCEL_LOCK_KM = 1;
 export const CANCEL_LOCKED_MESSAGE = 'Your mechanic has reached you or is less than 1 km away, so this request can no longer be cancelled. '
   + 'If the mechanic has not come, or asks you to cancel and pay outside SaarthiMitra, use "Report a problem".';
-
-export async function nextRequestId(db) {
-  const n = (await db.prepare("SELECT COALESCE(MAX(CAST(substr(id, 6) AS INTEGER)), 0) + 1 AS n FROM requests WHERE id LIKE 'SM-R-%'").get()).n;
-  return `SM-R-${String(n).padStart(6, '0')}`;
-}
 
 export async function addRequestEvent(db, requestId, status, note, actorType, actorId) {
   await db.prepare(`INSERT INTO request_events (request_id, status, note, actor_type, actor_id, created_at)

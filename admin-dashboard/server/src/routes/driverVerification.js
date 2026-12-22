@@ -12,6 +12,7 @@ import { str, oneOf, intParam, pageParams, likeTerm, maskPhone, notFound, confli
 import { audit } from '../lib/audit.js';
 import { sendStoredFile } from '../lib/storage.js';
 import { notifyApp } from '../lib/mobile.js';
+import { istDay } from '../lib/range.js';
 
 const router = Router();
 
@@ -135,6 +136,7 @@ router.post('/:userId/licence', requirePermission('users.view', 'drivers.verify'
     if (from !== PENDING) throw conflict('This licence is not waiting for review. The driver may have changed it; reload the page.');
     if (action === 'approve') {
       if (!d.licence?.number || !d.licence?.expiryDate) throw badRequest('The licence number or expiry date is missing, so it cannot be approved.');
+      if (d.licence.expiryDate < istDay(nowIso())) throw badRequest(`This licence expired on ${d.licence.expiryDate}, so it cannot be approved. Reject it and ask the driver for a valid licence.`);
       if (!(d.documents ?? []).some((x) => x.docType === 'LICENCE_FRONT')) throw badRequest('There is no licence photo, so it cannot be approved.');
     }
     const now = nowIso();

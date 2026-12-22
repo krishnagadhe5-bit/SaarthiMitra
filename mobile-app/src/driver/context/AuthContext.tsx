@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/endpoints';
 import { ApiError, setSessionExpiredHandler } from '../api/client';
-import { tokenStore, getJson, setJson, KEYS, clearUserData } from '../services/storage';
+import { tokenStore, getJson, setJson, KEYS, claimUnsentSos, clearUserData } from '../services/storage';
 import type { AuthTokens, DriverProfile } from '../types';
 import { disablePush, enablePush } from '../../push/push';
 
@@ -52,9 +52,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [setProfile]);
 
-  const signOutLocal = useCallback(async () => {
+  const signOutLocal = useCallback(async (expired = false) => {
     await tokenStore.clear();
-    await clearUserData();
+    await clearUserData({ keepUnsentSos: expired });
     setProfileState(null);
     setStatus('signedOut');
   }, []);
@@ -62,7 +62,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Restore persistent session on app start.
   useEffect(() => {
     setSessionExpiredHandler(() => {
-      signOutLocal();
+      signOutLocal(true);
     });
     (async () => {
       const tokens = await tokenStore.get();
@@ -88,7 +88,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = useCallback(async (tokens: AuthTokens, newUser = false) => {
     await tokenStore.set(tokens);
-    await refreshProfile();
+    const p = await refreshProfile();
+    if (p) await claimUnsentSos(p.id);
     setIsNewUser(newUser);
     setStatus('signedIn');
   }, [refreshProfile]);

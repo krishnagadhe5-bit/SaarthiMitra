@@ -2,7 +2,7 @@
 import express, { Router } from 'express';
 import { getDb, tx, nowIso } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
-import { HttpError } from '../lib/http.js';
+import { HttpError, intParam } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
 import { TRAVEL_AREAS, checkGarage, readGarageSheet, saveGarages } from '../lib/garages.js';
 
@@ -52,7 +52,7 @@ router.post('/import', requirePermission('mechanics.manage'), xlsxBody, async (r
 });
 
 router.patch('/:id', requirePermission('mechanics.manage'), async (req, res) => {
-  const id = Number(req.params.id);
+  const id = intParam(req.params.id, 'garage');
   const { garage, error } = checkGarage(req.body ?? {}, { partial: true });
   if (error) throw new HttpError(400, error, 'validation');
   const keys = Object.keys(garage);
@@ -77,7 +77,7 @@ router.patch('/:id', requirePermission('mechanics.manage'), async (req, res) => 
 });
 
 router.delete('/:id', requirePermission('mechanics.manage'), async (req, res) => {
-  const id = Number(req.params.id);
+  const id = intParam(req.params.id, 'garage');
   await tx(async (db) => {
     const old = await db.prepare('SELECT name, ref FROM listed_garages WHERE id = ?').get(id);
     if (!old) throw new HttpError(404, 'Garage not found.', 'not_found');

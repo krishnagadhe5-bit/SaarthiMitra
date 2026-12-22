@@ -21,7 +21,7 @@ function DemoBanner() {
         <p>
           <span className="font-semibold">Demo data.</span>{' '}
           The {fmtNumber(d.users)} customers, {fmtNumber(d.mechanics)} mechanics and {fmtNumber(d.requests)} requests shown are generated for demonstration and are
-          not real SaarthiMitra activity. The customer app doesn't send data to a backend yet.
+          not real SaarthiMitra activity. Requests, drivers and mechanics from the apps are real and are shown alongside them.
         </p>
       </div>
     </div>

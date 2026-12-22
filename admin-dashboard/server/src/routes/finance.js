@@ -7,7 +7,7 @@ import { toPaise, commissionFor, isUniqueViolation, retryOnIdClash, UNRECORDED_S
 import { UNRECORDED_ALERT_DAYS } from '../lib/constants.js';
 import { notifyMechanic } from '../lib/mobile.js';
 import { getNumberSetting } from '../lib/settings.js';
-import { dateRange } from '../lib/range.js';
+import { dateRange, sqlIstMonth } from '../lib/range.js';
 import { toCsv, sendCsv } from '../lib/csv.js';
 
 // No payment gateway is connected. Every row here is entered by finance staff
@@ -252,7 +252,7 @@ router.get('/revenue', async (req, res) => {
     WHERE status = 'completed' AND direction = 'from_mechanic' AND paid_at >= ? AND paid_at < ?`).get(...p)).n;
   const receivable = (await db.prepare(BALANCE_SQL).all()).map(withBalance).reduce((s, r) => s + Math.max(0, -r.balance), 0);
   // A refund stays in the month the payment was received (received_at), so "refunded" sits beside that month's gross.
-  const monthly = await db.prepare(`SELECT substr(t.received_at, 1, 7) AS month,
+  const monthly = await db.prepare(`SELECT ${sqlIstMonth('t.received_at')} AS month,
       COALESCE(SUM(CASE WHEN t.status = 'success' THEN t.amount_paise END), 0) AS gross,
       COALESCE(SUM(CASE WHEN t.status = 'success' THEN t.commission_paise END), 0) AS commission,
       COUNT(CASE WHEN t.status = 'success' THEN 1 END) AS payments,

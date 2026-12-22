@@ -70,10 +70,10 @@ export function summariseFuel(entries: FuelEntry[]): FuelSummary {
 }
 
 /**
- * The reading of the most recent entry that is dated on or before `date`, excluding `ignoreId`.
- * Used to warn (not block) when a new odometer reading is lower than an earlier one.
+ * The reading of the most recent entry that is dated on or before `date`, excluding `ignoreId`. With `truckId`, only
+ * that truck's entries count (each truck has its own odometer). A lower new reading must be confirmed before saving.
  */
-export function previousOdometer(entries: FuelEntry[], date: string, ignoreId?: string): number | null {
-  const before = sortFuelEntries(entries.filter((e) => e.id !== ignoreId && e.date <= date));
+export function previousOdometer(entries: FuelEntry[], date: string, ignoreId?: string, truckId?: string | null): number | null {
+  const before = sortFuelEntries(entries.filter((e) => e.id !== ignoreId && e.date <= date && (truckId === undefined || e.truckId === truckId)));
   return before.length ? before[0].odometerKm : null;
 }

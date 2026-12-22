@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { requirePermission } from '../lib/session.js';
 import { daysAgoIso } from '../lib/http.js';
-import { ACTIVE_STATUSES, UNASSIGNED_ALERT_HOURS, UNRECORDED_ALERT_DAYS } from '../lib/constants.js';
+import { ACTIVE_STATUSES, UNASSIGNED_ALERT_MINUTES, UNRECORDED_ALERT_DAYS } from '../lib/constants.js';
 import { UNRECORDED_SQL, overdueCutoff } from '../lib/money.js';
 import { IST_MS, istDay, sqlIstDay, sqlIstMonth } from '../lib/range.js';
 
@@ -60,14 +60,14 @@ router.get('/summary', async (req, res) => {
       COUNT(*) FILTER (WHERE status = 'completed') AS completed,
       COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled,
       COUNT(*) FILTER (WHERE mechanic_id IS NULL AND status IN ('pending','accepted') AND created_at < ?) AS waiting_long FROM requests WHERE ${rS.where}`)
-    .get(new Date(Date.now() - UNASSIGNED_ALERT_HOURS * 3600_000).toISOString());
+    .get(new Date(Date.now() - UNASSIGNED_ALERT_MINUTES * 60_000).toISOString());
   const n = (v) => v ?? 0;
 
   const out = {
     stats: {
       totalUsers: n(users.total), activeUsers: n(users.active),
       totalMechanics: n(mech.total), verifiedMechanics: n(mech.verified), pendingVerification: n(mech.pending), pendingProfileChanges: n(mech.profile_changes),
-      totalRequests: n(reqs.total), activeRequests: n(reqs.active), waitingRequests: n(reqs.waiting_long), unassignedAlertHours: UNASSIGNED_ALERT_HOURS,
+      totalRequests: n(reqs.total), activeRequests: n(reqs.active), waitingRequests: n(reqs.waiting_long), unassignedAlertMinutes: UNASSIGNED_ALERT_MINUTES,
       completedRequests: n(reqs.completed), cancelledRequests: n(reqs.cancelled),
     },
     includesDemo: { users: uS.demo, mechanics: mS.demo, requests: rS.demo },

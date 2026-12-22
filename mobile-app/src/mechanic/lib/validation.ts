@@ -56,7 +56,8 @@ export function validateAvailability(a: Mechanic["availability"]): Errors {
   if (!a.emergency247) {
     if (a.days.length === 0) e.days = "Choose at least one working day";
     if (!a.from || !a.to) e.hours = "Set your working hours";
-    else if (a.from >= a.to) e.hours = "Closing time must be after opening time";
+    // A closing time before the opening time is a night shift (e.g. 20:00 to 06:00 the next morning).
+    else if (a.from === a.to) e.hours = "Opening and closing time cannot be the same. Choose 24/7 if you work round the clock";
   }
   if (a.serviceAreas.trim().length < 2) e.serviceAreas = "Tell us where you can work (cities, highways, areas)";
   if (!(a.maxDistanceKm >= 1 && a.maxDistanceKm <= 200)) e.maxDistanceKm = "Choose a distance from 1 to 200 km";

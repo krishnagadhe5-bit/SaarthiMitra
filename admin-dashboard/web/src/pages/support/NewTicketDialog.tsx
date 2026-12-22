@@ -11,8 +11,8 @@ import { useToast } from '../../components/ui/Toast';
 interface Preset { customer: { id: number; name: string }; requestId?: string }
 
 /**
- * Staff log a ticket on a customer's behalf (phone, email, walk-in). Customers
- * can't raise tickets themselves until the customer app is connected.
+ * Staff log a ticket on a customer's behalf (phone, email, walk-in). Drivers can also
+ * raise complaints themselves from the driver app.
  */
 export function NewTicketDialog({ open, onClose, type: initialType, meta, preset, onCreated }: {
   open: boolean; onClose: () => void; type: TicketType; meta: SupportMeta; preset?: Preset; onCreated: (id: string, type: TicketType) => void;

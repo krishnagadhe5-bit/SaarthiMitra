@@ -2,6 +2,8 @@ import { HttpError } from './http.js';
 
 // Per-IP throttle (in-memory; per server instance).
 const ipHits = new Map();
+/** Tests only. */
+export const clearThrottle = () => ipHits.clear();
 export function throttle(req, limit = 20, windowMs = 15 * 60000) {
   const key = `${req.baseUrl}${req.path}:${req.ip}`;
   const now = Date.now();

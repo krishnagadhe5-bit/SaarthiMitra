@@ -47,7 +47,7 @@ export function ContactRow({ r }: { r: RequestView }) {
     return (
       <View style={{ gap: 4 }}>
         <Text style={{ fontWeight: "600", color: colors.ink }}>{r.driver.name}</Text>
-        <Text style={{ color: colors.muted }}>Phone number is shown after you accept</Text>
+        <Text style={{ color: colors.muted }}>Name, phone number and exact place are shown after you accept</Text>
       </View>
     );
   }

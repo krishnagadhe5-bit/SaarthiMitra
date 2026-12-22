@@ -61,24 +61,38 @@ export function FuelEntryScreen({ route, navigation }: MainScreen<'FuelEntry'>) 
 
   const truck = trucks.find((t) => t.id === truckId) ?? null;
   const odo = Number(form.odometer);
-  const prev = Number.isFinite(odo) && form.odometer.trim() ? previousOdometer(all, form.date, editId) : null;
+  const prev = Number.isFinite(odo) && form.odometer.trim() ? previousOdometer(all, form.date, editId, truck?.id ?? null) : null;
   const lowerThanBefore = prev != null && Number.isFinite(odo) && odo < prev;
 
-  const save = useCallback(async () => {
+  const persist = useCallback(async (value: NonNullable<ReturnType<typeof validateFuelForm>['value']>) => {
     if (!userId) return;
-    const result = validateFuelForm(form);
-    setErrors(result.errors);
-    if (!result.value) return;
     setSaving(true);
     try {
-      await repositories.fuel.save(userId, { ...result.value, truckId: truck?.id ?? null, registrationNumber: truck?.registrationNumber ?? null }, editId);
+      await repositories.fuel.save(userId, { ...value, truckId: truck?.id ?? null, registrationNumber: truck?.registrationNumber ?? null }, editId);
       navigation.goBack();
     } catch (e) {
       Alert.alert('Could not save', e instanceof Error ? e.message : 'Please try again.');
     } finally {
       setSaving(false);
     }
-  }, [userId, form, truck, editId, navigation]);
+  }, [userId, truck, editId, navigation]);
+
+  const save = useCallback(() => {
+    if (!userId) return;
+    const result = validateFuelForm(form);
+    setErrors(result.errors);
+    const value = result.value;
+    if (!value) return;
+    // A reading below this truck's earlier one is almost always a typing mistake: it is saved only when confirmed.
+    if (lowerThanBefore) {
+      Alert.alert('Odometer lower than before', `This truck's earlier entry says ${prev} km. Check the reading. Save it only if the odometer was replaced or reset.`, [
+        { text: 'Check again', style: 'cancel' },
+        { text: 'Save anyway', style: 'destructive', onPress: () => { persist(value); } },
+      ]);
+      return;
+    }
+    persist(value);
+  }, [userId, form, lowerThanBefore, prev, persist]);
 
   const remove = () => confirmDialog('Delete this fuel entry?', 'It will be removed from this phone. This cannot be undone.', 'Delete', async () => {
     if (!userId || !editId) return;
@@ -95,7 +109,7 @@ export function FuelEntryScreen({ route, navigation }: MainScreen<'FuelEntry'>) 
 
   return (
     <Screen edges={['left', 'right', 'bottom']} contentStyle={{ paddingBottom: spacing.xl }}
-      footer={<Button title={editId ? 'Save changes' : 'Save entry'} icon="check-circle" onPress={save} loading={saving} />}>
+      footer={<Button title={editId ? 'Save changes' : 'Save entry'} icon="check-circle" onPress={() => save()} loading={saving} />}>
       <View style={{ marginBottom: spacing.md }}><SourceTag source={['DRIVER', 'LOCAL']} /></View>
 
       {trucks.length > 1 ? (
@@ -108,7 +122,7 @@ export function FuelEntryScreen({ route, navigation }: MainScreen<'FuelEntry'>) 
       <Input label="Fuel quantity (litres)" required value={form.quantity} onChangeText={set('quantity')} placeholder="e.g. 120" keyboardType="decimal-pad" error={errors.quantity} />
       <Input label="Amount paid (₹)" required value={form.amount} onChangeText={set('amount')} placeholder="e.g. 11250" keyboardType="decimal-pad" error={errors.amount} />
       <Input label="Odometer reading (km)" required value={form.odometer} onChangeText={set('odometer')} placeholder="e.g. 40500" keyboardType="number-pad" error={errors.odometer} />
-      {lowerThanBefore ? <Notice tone="warning" text={`This reading is lower than your earlier entry (${prev} km). Please check it. You can still save.`} /> : null}
+      {lowerThanBefore ? <Notice tone="warning" text={`This reading is lower than this truck's earlier entry (${prev} km). Please check it.`} /> : null}
       <Input label="Fuel station name" required value={form.station} onChangeText={set('station')} placeholder="e.g. HP Petrol Pump, Kini" autoCapitalize="words" error={errors.station} />
 
       {editId ? <Button title="Delete entry" icon="delete-outline" variant="ghost" onPress={remove} style={{ marginTop: spacing.sm }} /> : null}

@@ -591,3 +591,7 @@ CREATE TABLE IF NOT EXISTS food_places (
   lng         DOUBLE PRECISION NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_food_places_position ON food_places(lat, lng);
+
+-- Numbers for request and ticket ids (lib/ids.js).
+CREATE SEQUENCE IF NOT EXISTS request_number;
+CREATE SEQUENCE IF NOT EXISTS ticket_number;

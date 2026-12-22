@@ -78,6 +78,14 @@ export function MechanicDetailScreen({ route, navigation }: MainScreen<'Mechanic
       <SectionHeader title="Request assistance" />
       {serverConfig?.requestsEnabled === false ? (
         <Notice tone="info" text="Requests to mechanics cannot be sent yet because the request service is not connected. Please call the mechanic or open directions." />
+      ) : m.id.startsWith('sm-') ? (
+        // SaarthiMitra's own list: help is asked for with Emergency SOS, which reaches the registered mechanics nearby.
+        <>
+          <Notice tone="info" text={m.id.startsWith('sm-mech-')
+            ? 'This mechanic is registered on SaarthiMitra. Use Emergency SOS: it reaches this mechanic and the other registered mechanics near you, and the first one free accepts.'
+            : 'This garage is not on the SaarthiMitra app yet. Call them, or use Emergency SOS to reach the registered mechanics near you.'} />
+          <Button title="Emergency SOS" icon="alarm-light" variant="danger" onPress={() => navigation.navigate('Sos')} />
+        </>
       ) : m.isAvailable === false ? <Notice tone="danger" text="This mechanic is marked unavailable right now. Choose another mechanic or use Emergency SOS." /> : !requesting ? (
         <Button title="Request this mechanic" icon="wrench" onPress={() => setRequesting(true)} />
       ) : (

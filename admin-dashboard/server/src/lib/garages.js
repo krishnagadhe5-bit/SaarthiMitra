@@ -226,8 +226,40 @@ export async function garagesNear(db, center, radiusKm) {
     return { ...g, distanceKm: away, comesTo: areas.includes(g.travel_area) ? TRAVEL_AREAS[g.travel_area].label : inOwnRange ? `${g.travel_km} km` : null };
   });
   const byDistance = (a, b) => (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9) || String(a.ref ?? '').localeCompare(String(b.ref ?? '')) || a.id - b.id;
+  const registered = await registeredNear(db, center, radiusKm);
+  // A surveyed garage that has since registered in the app is shown once, as the registered mechanic.
+  const known = new Set(registered.map((m) => last10(m.phone)).filter(Boolean));
+  const listed = all.filter((g) => !known.has(last10(g.phone)));
   return [
-    ...all.filter((g) => g.comesTo).sort(byDistance),
-    ...all.filter((g) => !g.comesTo && g.distanceKm != null && g.distanceKm <= radiusKm).sort(byDistance),
+    ...listed.filter((g) => g.comesTo).sort(byDistance),
+    ...registered,
+    ...listed.filter((g) => !g.comesTo && g.distanceKm != null && g.distanceKm <= radiusKm).sort(byDistance),
   ].slice(0, MAX_NEARBY);
+}
+
+const last10 = (phone) => String(phone ?? '').replace(/\D/g, '').slice(-10) || null;
+const MAX_SERVICE_KM = 200; // the largest service distance the mechanic app accepts
+
+/**
+ * Mechanics who registered in the app and were approved: those whose own service distance reaches the driver (they
+ * get the driver's SOS) and those within radiusKm. Available ones first, then nearest. Listed by their garage pin,
+ * never by the phone's live position.
+ */
+async function registeredNear(db, center, radiusKm) {
+  const reach = Math.max(radiusKm, MAX_SERVICE_KM);
+  const dLat = reach / 111.32;
+  const dLng = reach / (111.32 * Math.max(Math.cos((center.lat * Math.PI) / 180), 0.01));
+  const rows = await db.prepare(`SELECT m.id, m.name, m.business_name, m.phone, m.area, m.city, m.lat, m.lng, m.service_radius_km, m.availability,
+      (SELECT string_agg(c.name, ', ' ORDER BY c.sort_order) FROM mechanic_categories mc JOIN service_categories c ON c.id = mc.category_id
+        WHERE mc.mechanic_id = m.id) AS skills
+    FROM mechanics m WHERE m.is_demo = 0 AND m.verification_status = 'verified' AND m.lat BETWEEN ? AND ? AND m.lng BETWEEN ? AND ?`)
+    .all(center.lat - dLat, center.lat + dLat, center.lng - dLng, center.lng + dLng);
+  return rows.map((m) => ({ m, away: distanceKm(center, { lat: Number(m.lat), lng: Number(m.lng) }) }))
+    .filter(({ m, away }) => away <= m.service_radius_km || away <= radiusKm)
+    .sort((a, b) => (a.m.availability === 'online' ? 0 : 1) - (b.m.availability === 'online' ? 0 : 1) || a.away - b.away)
+    .map(({ m, away }) => ({
+      id: m.id, registered: true, available: m.availability === 'online', name: m.business_name || m.name, owner_name: m.name, phone: m.phone,
+      address: [m.area, m.city].filter(Boolean).join(', ') || null, city: m.city, repairs: m.skills, lat: m.lat, lng: m.lng,
+      distanceKm: away, comesTo: away <= m.service_radius_km ? `${m.service_radius_km} km` : null,
+    }));
 }

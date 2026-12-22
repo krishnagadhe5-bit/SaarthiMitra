@@ -45,7 +45,7 @@ async function newMechanic(mobile, fullName, location = { lat: 18.46, lng: 73.85
   const token = reg.json.token;
   const patch = {
     garage: { type: 'own', name: `${fullName} Garage`, address: 'Katraj Bypass, NH-48', city: 'Pune', district: 'Pune', state: 'Maharashtra', pin: '411046', location, photos: [PNG], phone: mobile, staffCount: '2' },
-    skills: { selected: ['engine', 'brake'], experience: {}, vehicleTypes: ['Heavy truck'], tools: '', roadside: true, hasServiceVehicle: false },
+    skills: { selected: ['engine', 'brake', 'tyre'], experience: {}, vehicleTypes: ['Heavy truck'], tools: '', roadside: true, hasServiceVehicle: false },
     availability: { days: ['Mon', 'Tue'], from: '08:00', to: '20:00', emergency247: false, serviceAreas: 'Pune, NH-48', maxDistanceKm: 30, available: true },
     documents: { idType: 'Aadhaar', idProof: { name: 'aadhaar.png', data: PNG }, certificates: [] },
   };
@@ -190,7 +190,7 @@ test('SOS: raised once, offered in range without contact details, accepted by on
   const feed = (await app('GET', '/mechanic/requests', { token: a.token })).json;
   const offer = feed.requests.find((r) => r.id === id);
   assert.ok(offer, 'offered to approved, available mechanics in range');
-  assert.deepEqual([offer.driver.name, offer.driver.phone, offer.breakdownType, offer.status, offer.photos.length], ['Lifecycle Driver', '', 'Vehicle Overheating', 'open', 1]);
+  assert.deepEqual([offer.driver.name, offer.driver.phone, offer.breakdownType, offer.status, offer.photos.length], ['Truck driver', '', 'Vehicle Overheating', 'open', 1]);
   assert.ok(offer.distanceKm > 0 && offer.distanceKm < 5);
   assert.equal((await fetch(offer.photos[0])).status, 200, 'the mechanic can load the breakdown photo');
   const ops = await login('operations_manager');

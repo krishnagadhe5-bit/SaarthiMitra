@@ -35,7 +35,7 @@ const PRIVACY: Section[] = [
       '• Account details: your name, mobile number, email address, address, city, state and emergency contact. We use them to run your account, log you in with a code sent to your email and contact you about your requests.',
       '• Licence and truck details and the documents you upload (licence photos, RC, truck photo, profile photo), for verification by SaarthiMitra reviewers.',
       '• Service requests: the problem, photos you attach, your truck details and your location, so a mechanic can find and help you.',
-      '• Location: collected only when you use location features, raise a request or turn on live location sharing. You can switch sharing off in Settings.',
+      '• Location: collected only when you use location features, raise a request or turn on live location sharing. You can switch it off at any time in your phone’s settings for this app.',
       '• Fuel, journey and FASTag entries you type are kept on your phone. We do not read your real FASTag balance.',
       "• Technical data: your phone's notification token and when you were last active.",
     ],
@@ -43,7 +43,8 @@ const PRIVACY: Section[] = [
   {
     title: 'Who can see your data',
     lines: [
-      '• The mechanic handling your request sees your name, phone number, truck and location for that request only. Other drivers never see your data.',
+      '• When you send a request, available mechanics nearby see the problem, your photos, your truck model and your approximate area.',
+      '• Only the mechanic who accepts it sees your name, phone number, truck number and exact location, for that request only. Other drivers never see your data.',
       '• Authorised SaarthiMitra staff see your profile, documents and requests to verify accounts, give support and resolve complaints.',
       '• Service providers that help us run the app may process data for us: hosting and file storage, push notifications (Firebase), map and place data (such as OpenStreetMap), usage analytics, an email delivery service (for verification codes) and, once connected, an SMS provider. They may use it only to provide those services.',
       '• We do not sell your personal data. We share it with authorities only where the law requires.',
@@ -58,7 +59,7 @@ const PRIVACY: Section[] = [
   {
     title: 'Your rights and Delete Account',
     lines: [
-      'You can see and correct your details in Profile, and withdraw location consent in Settings.',
+      'You can see and correct your details in Profile, and withdraw location permission in your phone’s settings.',
       'To delete your account go to Profile → Settings → Account Management → Delete Account. You confirm with a code sent to your email. Deletion is immediate and cannot be undone.',
       '• Deleted: your profile, licence and documents, trucks, photo, notifications, saved notification tokens and all logins.',
       '• Removed or anonymised: your name, phone and other personal details on past records. The same number can register again later.',

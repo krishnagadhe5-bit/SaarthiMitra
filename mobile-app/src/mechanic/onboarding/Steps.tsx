@@ -147,6 +147,7 @@ export function AvailabilityStep({ value: a, onChange, errors }: StepProps<"avai
           <LabelBlock label="Working days" required error={errors.days}><Chips options={DAYS} value={a.days} onChange={(v) => set("days", DAYS.filter((d) => v.includes(d)))} /></LabelBlock>
           <SelectField label="Opening time" required value={a.from} onChange={(v) => set("from", v)} options={TIMES} error={errors.hours} />
           <SelectField label="Closing time" required value={a.to} onChange={(v) => set("to", v)} options={TIMES} />
+          {a.from && a.to && a.to < a.from ? <Notice tone="blue" title="Night shift">You work from {a.from} until {a.to} the next morning.</Notice> : null}
         </>
       )}
       <TextField label="Preferred service areas" required multiline lines={2} value={a.serviceAreas} onChange={(v) => set("serviceAreas", v)} error={errors.serviceAreas} placeholder="e.g. Gurugram, Manesar, NH-48 up to Jaipur" />

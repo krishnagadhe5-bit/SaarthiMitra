@@ -12,6 +12,8 @@ import { track } from '../../lib/analytics.js';
 import { randomToken } from '../../lib/security.js';
 import { garagesNear } from '../../lib/garages.js';
 import { foodNear } from '../../lib/foodPlaces.js';
+import { nextNumberedId } from '../../lib/ids.js';
+import { retryOnIdClash } from '../../lib/money.js';
 import { throttle, otpSendCap } from '../../lib/throttle.js';
 import { DELETE_PURPOSE, deletionBlocker, deleteDriverAccount } from '../../lib/accountDeletion.js';
 import { emailConfigured } from '../../lib/email.js';
@@ -21,7 +23,7 @@ import { startSupabaseEmail, confirmedEmailOf, pendingRegistration, finishSupaba
 import { livePosition, bestDistance, distanceKm } from '../../lib/location.js';
 import {
   AppError, invalid, notFoundApp, isIndianMobile, storedPhone, phoneDigits, createOtp, verifyOtp, issueSession, rotateSession,
-  endSession, appAuth, notifyApp, notifyMechanic, pushNewRequestToMechanics, registerDevice, unregisterDevice, sniffType, storeFile, addRequestMedia, mediaPath, nextRequestId, addRequestEvent,
+  endSession, appAuth, notifyApp, notifyMechanic, pushNewRequestToMechanics, registerDevice, unregisterDevice, sniffType, storeFile, addRequestMedia, mediaPath, addRequestEvent,
   BREAKDOWN_CATEGORIES, MAX_FILE_BYTES, smsConnected, CANCEL_LOCKED_MESSAGE, MEDIA_SCOPE, contactOpen,
 } from '../../lib/mobile.js';
 import { linkValid } from '../../lib/signedLinks.js';
@@ -145,6 +147,11 @@ router.post('/auth/verify-otp', phoneLogin, async (req, res) => {
 
 const accountsByEmail = (db, email) =>
   db.prepare('SELECT * FROM users WHERE lower(trim(email)) = ? AND is_demo = 0 AND deleted_at IS NULL').all(email);
+/**
+ * True when an account proved this address with a code. An address only typed into someone's profile does not count,
+ * so it can never stop the real owner from registering; their registration takes it over (completeEmailAuth).
+ */
+const emailClaimed = async (db, email) => (await accountsByEmail(db, email)).some((u) => u.email_verified_at);
 const EMAIL_TAKEN = () => new AppError(409, 'This email address already has an account. Please log in.', 'ALREADY_REGISTERED');
 const PHONE_TAKEN = () => new AppError(409, 'This mobile number already has an account. If you cannot log in with your email, contact SaarthiMitra support to add it.', 'ALREADY_REGISTERED');
 
@@ -174,7 +181,7 @@ router.post('/auth/email/register', async (req, res) => {
   checkRegistration(fields);
   const db = getDb();
   if (await findUser(db, fields.phone)) throw PHONE_TAKEN();
-  if ((await accountsByEmail(db, fields.email)).length) throw EMAIL_TAKEN();
+  if (await emailClaimed(db, fields.email)) throw EMAIL_TAKEN();
   // Listed demo emails get the demo password step instead of an emailed code (lib/demoLogin.js).
   res.json(demoLoginFor(fields.email) ? await startDemoLogin(fields.email, 'REGISTER', fields) : await createEmailCode(fields.email, 'REGISTER', fields));
 });
@@ -186,7 +193,7 @@ router.post('/auth/email/send-code', async (req, res) => {
   const db = getDb();
   if (purpose === 'LOGIN') await loginAccount(db, email);
   else {
-    if ((await accountsByEmail(db, email)).length) throw EMAIL_TAKEN();
+    if (await emailClaimed(db, email)) throw EMAIL_TAKEN();
     const pending = await db.prepare("SELECT payload FROM app_email_codes WHERE email = ? AND purpose = 'REGISTER'").get(email);
     if (!pending?.payload) throw new AppError(400, 'Please fill the registration form again.', 'REGISTRATION_MISSING');
   }
@@ -203,12 +210,14 @@ async function completeEmailAuth(db, email, purpose, f, method) {
   if (purpose === 'REGISTER') {
     if (!f) throw new AppError(400, 'Registration data missing. Please register again.', 'REGISTRATION_MISSING');
     if (await findUser(db, f.phone)) throw PHONE_TAKEN();
-    if ((await accountsByEmail(db, email)).length) throw EMAIL_TAKEN();
+    if (await emailClaimed(db, email)) throw EMAIL_TAKEN();
     const now = nowIso();
     const id = Number((await db.prepare('INSERT INTO users (name, email, email_verified_at, phone, city, registered_at, last_active_at) VALUES (?,?,?,?,?,?,?) RETURNING id')
       .run(f.fullName, email, now, storedPhone(f.phone), f.city, now, now)).lastInsertRowid);
     await db.prepare('INSERT INTO driver_profiles (user_id, data) VALUES (?,?)').run(id, JSON.stringify(defaultProfile(f)));
     await db.prepare('UPDATE app_email_codes SET payload = NULL WHERE email = ?').run(email);
+    // Whoever only typed this address into their profile loses it: the new driver just proved it is theirs.
+    await db.prepare('UPDATE users SET email = NULL WHERE lower(trim(email)) = ? AND email_verified_at IS NULL AND id <> ?').run(email, id);
     user = { id, blocked: 0 };
     isNewUser = true;
   } else {
@@ -248,7 +257,7 @@ router.post('/auth/email/supabase/start', async (req, res) => {
     if (!isEmail(fields.email)) throw invalid('Enter a valid email address');
     checkRegistration(fields);
     if (await findUser(db, fields.phone)) throw PHONE_TAKEN();
-    if ((await accountsByEmail(db, fields.email)).length) throw EMAIL_TAKEN();
+    if (await emailClaimed(db, fields.email)) throw EMAIL_TAKEN();
     return res.json(demoLoginFor(fields.email) ? await startDemoLogin(fields.email, 'REGISTER', fields) : await startSupabaseEmail(fields.email, 'REGISTER', fields));
   }
   const email = emailOf(req);
@@ -314,6 +323,9 @@ async function profileOf(db, userId) {
 
 router.get('/drivers/me', auth, async (req, res) => res.json(await profileOf(getDb(), req.user.id)));
 
+/** True for an existing calendar day written YYYY-MM-DD (2026-99-99 and 2026-02-30 are not). */
+const realDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
+
 router.put('/drivers/me', auth, async (req, res) => {
   const b = req.body ?? {};
   const l = b.licence ?? {};
@@ -321,7 +333,7 @@ router.put('/drivers/me', auth, async (req, res) => {
   if (str(b.email) && !isEmail(str(b.email))) throw invalid('Enter a valid email or leave it empty');
   if (str(b.emergencyContact) && !/^\+?\d{10,14}$/.test(str(b.emergencyContact))) throw invalid('Enter a valid emergency contact number');
   if (str(l.number) && !/^[A-Z0-9 -]{8,20}$/.test(str(l.number).toUpperCase())) throw invalid('Enter a valid driving licence number');
-  if (str(l.expiryDate) && !/^\d{4}-\d{2}-\d{2}$/.test(str(l.expiryDate))) throw invalid('Use YYYY-MM-DD');
+  if (str(l.expiryDate) && !realDate(str(l.expiryDate))) throw invalid('Enter a real expiry date (YYYY-MM-DD)');
 
   const out = await tx(async (db) => {
     const id = req.user.id;
@@ -664,7 +676,10 @@ async function providerOf(db, m, showPhone = true) {
 async function requestOf(db, r) {
   const app = await db.prepare('SELECT * FROM request_app WHERE request_id = ?').get(r.id);
   const isTyre = app?.type === 'TYRE';
-  const [status, statusLabel] = (isTyre ? TYRE_STATUS : DRIVER_STATUS)[r.status];
+  const [status, shownLabel] = (isTyre ? TYRE_STATUS : DRIVER_STATUS)[r.status];
+  // "Sent to nearby mechanics" only when at least one was told about it.
+  const statusLabel = r.status === 'pending' && !app?.mechanics_notified
+    ? 'No mechanic is available nearby right now. SaarthiMitra staff can see your request and will try to arrange help.' : shownLabel;
   const tyre = isTyre && app.tyre ? JSON.parse(app.tyre) : null;
   const loc = app?.location ? JSON.parse(app.location) : {};
   const events = await db.prepare('SELECT status, note, actor_type, created_at FROM request_events WHERE request_id = ? ORDER BY created_at, id').all(r.id);
@@ -722,6 +737,8 @@ function locationOf(v) {
   const lat = num(v?.lat);
   const lng = num(v?.lng);
   if (lat == null || lng == null || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw invalid('Your location is needed to send the request.');
+  // 0,0 is in the sea off Africa: it is what a phone reports when it has no position yet.
+  if (lat === 0 && lng === 0) throw invalid('Your location could not be read yet. Wait a moment for GPS, then try again.');
   return {
     lat, lng, address: optStr(v.address), city: optStr(v.city, 80),
     extra: { state: optStr(v.state, 80), source: v.source === 'MANUAL' ? 'MANUAL' : 'GPS', accuracy: num(v.accuracy) },
@@ -738,8 +755,10 @@ async function createRequest(req, res, { type, category, categoryId, priority, d
   if (clientRequestId.length < 8 || clientRequestId.length > 80) throw invalid('Request reference is missing.');
   const loc = locationOf(b.location);
 
-  const out = await tx(async (db) => {
+  const out = await retryOnIdClash(() => tx(async (db) => {
     const u = req.user;
+    // One request per driver at a time: a second tap, or the app's own retry, waits here and then finds the first one.
+    if (!await db.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(u.id)) throw new AppError(401, 'Your session has expired. Please log in again.', 'SESSION_EXPIRED');
     const dup = await db.prepare('SELECT request_id FROM request_app WHERE user_id = ? AND client_request_id = ?').get(u.id, clientRequestId);
     if (dup) return requestOf(db, await loadRequest(db, u.id, dup.request_id));
     if (u.status !== 'active') throw new AppError(403, 'This account is inactive. Contact SaarthiMitra support.', 'ACCOUNT_INACTIVE');
@@ -751,7 +770,7 @@ async function createRequest(req, res, { type, category, categoryId, priority, d
 
     const truckRow = b.truckId ? await db.prepare('SELECT * FROM driver_trucks WHERE id = ? AND user_id = ?').get(str(b.truckId), u.id) : null;
     const truck = truckRow ? truckOf(truckRow) : null;
-    const id = await nextRequestId(db);
+    const id = await nextNumberedId(db, 'requests');
     const now = nowIso();
     await db.prepare(`INSERT INTO requests (id, user_id, category_id, vehicle_type, vehicle_number, vehicle_model, description,
                   address, city, lat, lng, status, priority, created_at, updated_at)
@@ -767,15 +786,16 @@ async function createRequest(req, res, { type, category, categoryId, priority, d
     await notifyApp(db, 'driver', u.id, 'REQUEST', notice[0], notice[1].replace('{id}', id), id);
     track('driver_app', u.id, 'service_request_created', { request_type: type, category, priority });
     // Tyre requests are offered to nearby mechanics just like breakdown SOS; staff can still assign one.
-    const notified = await pushNewRequestToMechanics(db, { id, lat: loc.lat, lng: loc.lng, city: loc.city }, type === 'TYRE' ? 'Tyre burst / replacement' : BREAKDOWN_CATEGORIES[category]?.label ?? 'Breakdown');
+    const notified = await pushNewRequestToMechanics(db, { id, lat: loc.lat, lng: loc.lng, city: loc.city, problem: category }, type === 'TYRE' ? 'Tyre burst / replacement' : BREAKDOWN_CATEGORIES[category]?.label ?? 'Breakdown');
     await db.prepare('UPDATE request_app SET mechanics_notified = ? WHERE request_id = ?').run(notified, id);
     return requestOf(db, await loadRequest(db, u.id, id));
-  });
+  }));
   res.json(out);
 }
 
 router.post('/requests/breakdown', auth, async (req, res) => {
-  const category = BREAKDOWN_CATEGORIES[req.body?.category];
+  // Own keys only: a name like "constructor" must not match something every object has.
+  const category = Object.hasOwn(BREAKDOWN_CATEGORIES, req.body?.category ?? '') ? BREAKDOWN_CATEGORIES[req.body.category] : null;
   if (!category) throw invalid('Choose the type of problem');
   await createRequest(req, res, {
     type: 'BREAKDOWN', category: req.body.category, categoryId: category.categoryId, priority: req.body.category === 'ACCIDENT' ? 'emergency' : 'high',
@@ -830,9 +850,11 @@ router.get('/garages/nearby', auth, async (req, res) => {
   res.json({
     radiusKm,
     items: items.map((g) => ({
-      id: `sm-garage-${g.id}`, name: g.name, phone: g.phone, address: g.address, city: g.city, repairs: g.repairs,
+      id: g.registered ? `sm-mech-${g.id}` : `sm-garage-${g.id}`, name: g.name, phone: g.registered ? phoneDigits(g.phone) : g.phone, address: g.address, city: g.city, repairs: g.repairs,
       location: g.lat == null ? null : { lat: Number(g.lat), lng: Number(g.lng) }, distanceKm: g.distanceKm == null ? null : Math.round(g.distanceKm * 10) / 10,
-      comesTo: g.comesTo, mechanicName: g.comesTo ? g.owner_name : null, // who the driver will be talking to
+      comesTo: g.comesTo, mechanicName: g.comesTo || g.registered ? g.owner_name : null, // who the driver will be talking to
+      // Registered in the mechanic app and approved by SaarthiMitra; `available` is their Available switch.
+      ...(g.registered ? { registered: true, available: g.available } : {}),
     })),
   });
 });
@@ -851,7 +873,10 @@ router.get('/food-places/nearby', auth, async (req, res) => {
 });
 
 // "Request this mechanic" lists places from OpenStreetMap, which are not on SaarthiMitra.
-router.post('/mechanic-requests', auth, () => {
+router.post('/mechanic-requests', auth, (req) => {
+  if (String(req.body?.mechanicId ?? '').startsWith('sm-mech-')) {
+    throw new AppError(400, 'Use Emergency SOS to ask for help. It reaches this mechanic and the other registered mechanics near you, and the first one free accepts.', 'USE_SOS');
+  }
   throw new AppError(400, 'This mechanic is not on SaarthiMitra yet, so the request cannot be sent to them. Call them, or use Emergency SOS to reach registered mechanics.', 'NOT_ON_PLATFORM');
 });
 
@@ -908,7 +933,8 @@ router.post('/requests/:id/media', auth, upload.array('files', 5), async (req, r
   const out = await tx(async (db) => {
     const r = await loadRequest(db, req.user.id, req.params.id);
     if (req.user.status !== 'active') throw new AppError(403, 'This account is inactive. Contact SaarthiMitra support.', 'ACCOUNT_INACTIVE');
-    const have = (await db.prepare("SELECT COUNT(*) AS n FROM request_media WHERE request_id = ? AND kind = 'request'").get(r.id)).n;
+    if (r.status === 'cancelled') throw new AppError(409, 'This request was cancelled, so photos can no longer be added to it.', 'REQUEST_CLOSED');
+    const have =(await db.prepare("SELECT COUNT(*) AS n FROM request_media WHERE request_id = ? AND kind = 'request'").get(r.id)).n;
     const files = req.files ?? [];
     if (!files.length) throw new AppError(400, 'Please choose a photo', 'FILE_REQUIRED');
     if (have + files.length > 8) throw invalid('A request can have at most 8 photos.');
@@ -974,8 +1000,7 @@ const COMPLAINT_LABEL = { INCORRECT_INFO: 'Incorrect service information', MISCO
 async function createComplaint(db, userId, requestId, category, description) {
   const key = COMPLAINT_CATEGORY[category] ? category : 'OTHER';
   const r = requestId ? await db.prepare('SELECT id, mechanic_id FROM requests WHERE id = ? AND user_id = ?').get(requestId, userId) : null;
-  const last = (await db.prepare('SELECT id FROM support_tickets ORDER BY id DESC LIMIT 1').get())?.id;
-  const id = `SM-T-${String((last ? Number(last.slice(5)) : 0) + 1).padStart(6, '0')}`;
+  const id = await nextNumberedId(db, 'support_tickets');
   const now = nowIso();
   await db.prepare(`INSERT INTO support_tickets (id, type, category, subject, description, user_id, request_id, mechanic_id, priority, channel, created_at, updated_at)
               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -991,7 +1016,7 @@ router.post('/services/:id/feedback', auth, async (req, res) => {
   const comment = optStr(req.body?.comment, 1000);
   const complaint = req.body?.complaint;
   if (complaint && str(complaint.description).length < 10) throw invalid('Please describe the problem (at least 10 characters)');
-  const out = await tx(async (db) => {
+  const out = await retryOnIdClash(() => tx(async (db) => {
     const r = await loadRequest(db, req.user.id, req.params.id);
     if (r.status !== 'completed' || !r.mechanic_id) throw new AppError(409, 'You can rate a service after it is completed.', 'NOT_COMPLETED');
     if (await db.prepare('SELECT 1 FROM reviews WHERE request_id = ?').get(r.id)) throw new AppError(409, 'You have already rated this service.', 'ALREADY_RATED');
@@ -1000,14 +1025,14 @@ router.post('/services/:id/feedback', auth, async (req, res) => {
     if (complaint) await createComplaint(db, req.user.id, r.id, complaint.category, str(complaint.description).slice(0, 4000));
     await notifyMechanic(db, r.mechanic_id, 'paid', `${req.user.name} rated job ${r.id} ${stars}/5.`, r.id);
     return requestOf(db, await loadRequest(db, req.user.id, r.id));
-  });
+  }));
   res.json(out);
 });
 
 router.post('/reports', auth, async (req, res) => {
   const description = str(req.body?.description);
   if (description.length < 10) throw invalid('Please describe the problem (at least 10 characters)');
-  const id = await tx(async (db) => await createComplaint(db, req.user.id, optStr(req.body?.requestId, 40), str(req.body?.category), description.slice(0, 4000)));
+  const id = await retryOnIdClash(() => tx(async (db) => await createComplaint(db, req.user.id, optStr(req.body?.requestId, 40), str(req.body?.category), description.slice(0, 4000))));
   res.json({ id, status: 'RECEIVED' });
 });
 

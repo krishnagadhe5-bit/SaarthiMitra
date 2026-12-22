@@ -84,9 +84,9 @@ test('notifications: outbox only, emergency permission, audience validation', as
   const sent = await call('POST', '/notifications', { cookie: ops, body: emergency });
   assert.equal(sent.status, 201);
   assert.equal(sent.json.recipientCount, preview.total);
-  assert.equal(sent.json.delivery, 'awaiting_provider');
+  assert.equal(sent.json.delivery, 'in_app', 'without push the announcement goes into the apps');
   const statuses = (await getDb().prepare('SELECT DISTINCT status FROM notification_recipients WHERE notification_id = ?').all(sent.json.id)).map((s) => s.status);
-  assert.deepEqual(statuses, ['awaiting_provider'], 'nothing is marked delivered without a provider');
+  assert.deepEqual(statuses, ['sent'], 'each driver has it in the in-app list');
   assert.equal((await call('POST', '/notifications', { cookie: ops, body: { ...msg, kind: 'general', audience: { type: 'city_users', city: 'Nowhere' } } })).status, 400);
   assert.equal((await call('GET', '/notifications', { cookie: await login('analyst') })).status, 403);
 });

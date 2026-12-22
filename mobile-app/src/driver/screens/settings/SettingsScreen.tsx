@@ -66,8 +66,8 @@ export function SettingsScreen() {
           <Text style={{ fontSize: 16, color: colors.text }}>Location permission</Text>
           <Badge label={PERMISSION_LABEL[locationPermission]} tone={locationPermission === 'granted' ? 'success' : locationPermission === 'blocked' ? 'danger' : 'warning'} />
         </View>
-        <Toggle label="Share my location with assigned providers" description="Only the mechanic or shop handling your active request can see it."
-          value={profile.locationSharingConsent} onChange={(v) => update({ locationSharingConsent: v }, 'Location consent')} />
+        <Text style={{ fontSize: 16, color: colors.text, marginTop: spacing.sm }}>Who can see your location</Text>
+        <Text style={{ color: colors.textMuted, marginBottom: spacing.md }}>When you send a request, available mechanics nearby see the problem, your photos and your approximate area. Only the mechanic who accepts it sees your name, phone number, truck number and exact location.</Text>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <Button small title="Check permission" variant="secondary" onPress={() => refreshLocation(true)} style={{ flex: 1 }} />
           <Button small title="Phone settings" variant="ghost" onPress={openSettings} style={{ flex: 1 }} />

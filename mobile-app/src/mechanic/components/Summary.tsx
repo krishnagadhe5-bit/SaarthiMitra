@@ -30,7 +30,7 @@ export function PersonalSummary({ d }: { d: Draft }) {
   return (
     <View style={{ gap: space.sm }}>
       {p.photo ? <Image source={{ uri: p.photo }} style={{ width: 72, height: 72, borderRadius: 36 }} accessibilityLabel="Profile photo" /> : null}
-      <KV rows={[["Full name", p.fullName], ["Mobile", "+91 " + p.mobile + " (verified)"], ["Email", p.email],["Language", p.language], ["Experience", p.experienceYears && p.experienceYears + " years"], ["About", p.bio]]} />
+      <KV rows={[["Full name", p.fullName], ["Mobile", "+91 " + p.mobile], ["Email", p.email],["Language", p.language], ["Experience", p.experienceYears && p.experienceYears + " years"], ["About", p.bio]]} />
     </View>
   );
 }
@@ -70,7 +70,7 @@ export function SkillsSummary({ d, detailed }: { d: Draft; detailed?: boolean })
 export function AvailabilitySummary({ d, detailed }: { d: Draft; detailed?: boolean }) {
   const a = d.availability;
   const areas = a.serviceAreas.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
-  return <KV rows={[["24/7 emergency", yn(a.emergency247)], ["Working days", a.emergency247 ? "All days" : a.days.join(", ")], ["Working hours", a.emergency247 ? "24 hours" : `${a.from} to ${a.to}`],
+  return <KV rows={[["24/7 emergency", yn(a.emergency247)], ["Working days", a.emergency247 ? "All days" : a.days.join(", ")], ["Working hours", a.emergency247 ? "24 hours" : `${a.from} to ${a.to}${a.to < a.from ? " (next day)" : ""}`],
     ["Service areas", detailed && areas.length ? <Pills items={[...new Set(areas)]} /> : a.serviceAreas], ["Max travel distance", a.maxDistanceKm + " km"]]} />;
 }
 export function DocsSummary({ d }: { d: Draft }) {

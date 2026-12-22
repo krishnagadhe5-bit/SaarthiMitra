@@ -7,6 +7,7 @@ import { useAuth } from "../../mechanic/context/Auth";
 import { useToast } from "../../mechanic/context/Toast";
 import * as api from "../../mechanic/lib/api";
 import { acceptSafely } from "../../mechanic/lib/retry";
+import { confirmAccept } from "../../mechanic/lib/confirm";
 import { Button, ErrorState, Notice, Screen } from "../../mechanic/components/ui";
 import { FeedState, FeedSummary, RequestListCard, RequestSkeleton } from "../../mechanic/components/requests";
 import { useLoad } from "../../mechanic/components/useLoad";
@@ -77,7 +78,7 @@ export default function Requests() {
         <View style={{ gap: space.md }}>
           {feed.requests.map((r, i) => (
             <RequestListCard key={r.id} r={r} nearest={i === 0} accepting={busyId === r.id} locked={busyId !== null || feed.blocked === "busy"} distanceFrom={feed.distanceFrom}
-              onView={() => router.push(`/mechanic/request/${r.id}` as Href)} onAccept={() => accept(r.id)} />
+              onView={() => router.push(`/mechanic/request/${r.id}` as Href)} onAccept={() => confirmAccept(() => accept(r.id))} />
           ))}
           <Text style={{ fontSize: font.sm - 1, lineHeight: 18, color: colors.muted, textAlign: "center" }}>Requests beyond your {maxKm} km limit are hidden.</Text>
         </View>

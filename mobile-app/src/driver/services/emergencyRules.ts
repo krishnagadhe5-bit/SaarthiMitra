@@ -47,3 +47,22 @@ export function smsRecipient(sosNumber: string | null | undefined, emergencyCont
   if (b) return { number: b, fallback: false };
   return { number: helpline, fallback: true };
 }
+
+type SendError = { status: number; code?: string; isNetworkError?: boolean };
+
+/**
+ * True when an SOS did not get through and must be kept on the phone and tried again: no internet, a server error, an
+ * expired login. False only when the server understood it and refused it (e.g. the driver already has an active SOS).
+ * Sending again is always safe: the server recognises the same SOS.
+ */
+export function notDelivered(e: SendError): boolean {
+  if (e.isNetworkError) return true;
+  return !(e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status));
+}
+
+/** Why it was not sent, for the message to the driver. */
+export function whyNotSent(e: SendError | undefined): 'noService' | 'login' | 'server' | 'offline' {
+  if (e?.code === 'NO_SERVICE') return 'noService';
+  if (e?.status === 401) return 'login';
+  return e && !e.isNetworkError && e.status > 0 ? 'server' : 'offline';
+}

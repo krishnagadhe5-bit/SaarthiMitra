@@ -58,7 +58,7 @@ export default function MechanicDetailPage() {
     start_review: { title: 'Start review?', description: `Moves ${m.name}'s application to Under Review so the team knows it's being checked.`, label: 'Start review' },
     approve: {
       title: 'Approve this mechanic?', label: 'Approve',
-      description: <>Confirm you have checked {m.name}'s identity proof and driving license. Once verified, they can be assigned assistance requests.</>,
+      description: <>Confirm you have checked {m.name}'s identity proof, garage photos and any certificates. Once verified, they can be assigned assistance requests.</>,
       reason: { label: 'Review note', required: false, placeholder: 'e.g. Documents checked against originals on video call' },
     },
     reject: { title: 'Reject application?', label: 'Reject application', danger: true, description: `${m.name}'s application will be marked as rejected. The reason is kept on record.`, reason: { label: 'Reason for rejection', required: true, minLength: 10 } },

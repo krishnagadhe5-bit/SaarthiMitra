@@ -67,19 +67,32 @@ export const KEYS = {
   sosDraft: 'sm_draft_sos',
   tyreDraft: 'sm_draft_tyre',
   pendingEmergencies: 'sm_pending_emergencies',
+  /** Whose unsent SOS was kept when their login expired (see clearUserData). */
+  pendingOwner: 'sm_pending_owner',
   offlineQueue: 'sm_offline_queue',
   fatigue: 'sm_fatigue',
   onboardingSeen: 'sm_onboarding_seen',
 };
 
-/** Clears all user-specific data on logout (keeps language preference). */
-export async function clearUserData() {
+/**
+ * Clears all user-specific data on logout (keeps language preference). When the login merely expired the driver did
+ * not ask for this, so an SOS that nobody has received yet stays on the phone until the same driver logs in again.
+ */
+export async function clearUserData({ keepUnsentSos = false } = {}) {
+  if (keepUnsentSos) await setJson(KEYS.pendingOwner, (await getJson<{ id?: string } | null>(KEYS.profileCache, null))?.id ?? null);
   const keys = [KEYS.profileCache, KEYS.trucksCache, KEYS.activeCache, KEYS.notificationsCache, KEYS.sosDraft, KEYS.tyreDraft,
-    KEYS.pendingEmergencies, KEYS.offlineQueue, KEYS.fatigue, KEYS.lastLocation, KEYS.zonesCache,
+    ...(keepUnsentSos ? [] : [KEYS.pendingEmergencies, KEYS.pendingOwner]), KEYS.offlineQueue, KEYS.fatigue, KEYS.lastLocation, KEYS.zonesCache,
     ...['active', 'pending', 'completed', 'cancelled', 'all'].map(KEYS.historyCache)];
   try {
     await AsyncStorage.multiRemove(keys);
   } catch {
     /* ignore */
   }
+}
+
+/** After a login: a kept SOS belongs to the driver who wrote it and is never sent from someone else's account. */
+export async function claimUnsentSos(driverId: string) {
+  const owner = await getJson<string | null>(KEYS.pendingOwner, null);
+  if (owner && owner !== driverId) await remove(KEYS.pendingEmergencies);
+  await remove(KEYS.pendingOwner);
 }

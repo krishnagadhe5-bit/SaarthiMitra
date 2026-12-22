@@ -119,7 +119,7 @@ export default function DashboardPage() {
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <Stat label="Assistance requests" value={s?.totalRequests} hint="All time" icon={<ClipboardList className="size-4" />} to={can('requests.view') ? '/requests' : undefined} />
             <Stat label="Active requests" value={s?.activeRequests} hint="Pending through in progress" icon={<Activity className="size-4" />} to={can('requests.view') ? '/requests/active' : undefined} />
-            <Stat label="Waiting too long" value={s?.waitingRequests} hint="No mechanic after a couple of hours" icon={<Activity className="size-4" />} to={can('requests.view') ? '/requests/active?waiting=1' : undefined} />
+            <Stat label="Waiting too long" value={s?.waitingRequests} hint="No mechanic after 20 minutes" icon={<Activity className="size-4" />} to={can('requests.view') ? '/requests/active?waiting=1' : undefined} />
             <Stat label="Completed" value={s?.completedRequests} hint={s ? `${pct(s.completedRequests, s.totalRequests)} completion rate` : undefined} icon={<CheckCircle2 className="size-4" />} to={can('requests.view') ? '/requests/completed' : undefined} />
             {summary.data?.unrecordedPayments && <Stat label="Payments not recorded" value={summary.data.unrecordedPayments.overdue} hint={`Completed ${summary.data.unrecordedPayments.alertDays}+ days ago`} icon={<Activity className="size-4" />} to={can('finance.manage') ? '/finance/transactions' : undefined} />}
             <Stat label="Cancelled" value={s?.cancelledRequests} hint={s ? `${pct(s.cancelledRequests, s.totalRequests)} of all requests` : undefined} icon={<XCircle className="size-4" />} to={can('requests.view') ? '/requests/cancelled' : undefined} />
